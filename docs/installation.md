@@ -172,6 +172,8 @@ For local-only config, copy `.env.example` to `.env` and set `OBSIDIAN_VAULT_PAT
 6. **GitHub sync** (optional) — see [Configuration → Syncing your vault to GitHub](configuration.md#syncing-your-vault-to-github)
 7. **Timezone** (optional) — `--timezone America/Detroit`, or answer the one-time prompt for a new vault; every stamp the wiki writes then carries that zone. See [Memory Surface → Timestamps](memory.md#timestamps-and-the-vaults-timezone)
 
+On Windows, `zoneinfo` may not find IANA zones because the runtime lacks the `tzdata` package. If setup rejects a valid zone such as `Asia/Shanghai`, run `pip install tzdata` in the same Python environment used to install the CLI, then retry.
+
 `obsidian-wiki setup` and `setup.sh` share one implementation, so pip and source installs produce the identical result.
 
 ## Install as a Claude Code plugin

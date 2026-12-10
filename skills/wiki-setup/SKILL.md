@@ -49,6 +49,7 @@ If `.env` doesn't exist, create it from `.env.example`. Ask the user for:
    - Optional. An IANA name such as `America/Detroit`; blank means UTC in the `Z` spelling.
    - Lives in the vault so it applies to every writer (CLI, server, Python API) and travels with it.
    - Written by `obsidian-wiki setup --timezone <name>` (step 3 below) or by hand; `obsidian-wiki memory now` prints stamps in it.
+   - On Windows, if an IANA name is rejected as unknown, install `tzdata` into the CLI's Python environment and retry; this is the usual missing-Windows-timezone-data failure.
    - If using CLI mode, set `QMD_CLI_SEARCH_MODE=quality` by default; suggest `balanced` if reranking is too slow.
    - If unsure, skip for now — both skills fall back to `Grep` automatically.
    - Install instructions: see `.env.example` (QMD section).
