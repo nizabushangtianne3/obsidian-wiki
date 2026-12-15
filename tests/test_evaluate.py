@@ -25,10 +25,14 @@ BENCH_GOLD = BENCH / "gold.jsonl"
 #: Measured on the checked-in fixture (2026-09, pure lexical index), minus a
 #: small margin. Raise these when retrieval genuinely improves — an embedding
 #: index should move recall@5 and MRR well past them.
+#: Re-measured on 2026-12-15 after `_raw/` notes joined the index and three
+#: `_raw` cases were added to the gold set: recall@1 0.870, recall@5 0.957,
+#: mrr 0.913. The floors below keep their original shape with a wider margin,
+#: and now also guard the `_raw` default: deleting it drops recall@1 to 0.783.
 BASELINE = {
-    "recall@1": 0.80,
-    "recall@5": 0.90,
-    "mrr": 0.85,
+    "recall@1": 0.84,
+    "recall@5": 0.92,
+    "mrr": 0.88,
     "intent_accuracy": 1.00,
 }
 
@@ -257,7 +261,7 @@ def test_eval_cli_emits_json_and_exits_zero() -> None:
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["status"] == "pass"
-    assert payload["cases"] == 26
+    assert payload["cases"] == 29
     assert payload["gold"] == str(BENCH_GOLD)
 
 

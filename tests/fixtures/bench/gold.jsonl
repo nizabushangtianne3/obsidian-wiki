@@ -29,3 +29,9 @@
 # Event time — the same question, two answers, depending on when you ask
 {"q": "which api gateway do we run?", "expect": ["references/gateway-envoy.md"]}
 {"q": "which api gateway did we run?", "as_of": "2025-06-01", "expect": ["references/gateway-nginx.md"]}
+# Raw evidence — the unpromoted notes under `_raw/`. Retrieval includes them by
+# default (`--skip-raw` opts out), so a question whose detail only ever lived in
+# a rough note must still land there.
+{"q": "what made the per-client bucket cap at 30 instead of the negotiated 60?", "expect": ["_raw/2026-05-11-rate-limit-pricing-spike.md", "concepts/rate-limiting.md"]}
+{"q": "why did the edge answer 429 for every internal load test request during the cutover?", "expect": ["_raw/2026-04-02-gateway-cutover-429-storm.md", "references/gateway-envoy.md"]}
+{"q": "which api gateway do we run today after the cutover?", "expect": ["references/gateway-envoy.md", "_raw/2026-04-02-gateway-cutover-429-storm.md"]}
