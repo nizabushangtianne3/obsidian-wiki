@@ -111,10 +111,17 @@ class TestBuildIndex:
         idx = build_index(vault)
         assert idx == {}
 
-    def test_skips_raw_dir(self, vault):
+    def test_indexes_raw_dir_by_default(self, vault):
         (vault / "_raw").mkdir()
         _page(vault / "_raw", "draft", title="Draft")
         idx = build_index(vault)
+        # The index key is the slug; `path` carries the vault-relative note.
+        assert idx["draft"]["path"] == "_raw/draft.md"
+
+    def test_skips_raw_dir_when_not_wanted(self, vault):
+        (vault / "_raw").mkdir()
+        _page(vault / "_raw", "draft", title="Draft")
+        idx = build_index(vault, include_raw=False)
         assert "draft" not in idx
 
     def test_reads_folded_block_scalar_summary(self, vault):
@@ -509,6 +516,58 @@ def test_query_scope_empty_vault_and_prefix_boundary(tmp_path):
     out = query(tmp_path, "page", path_prefix="projects/a/")
     assert out["scope"] == {"path_prefix": "projects/a", "searched": 1, "indexed": 2}
     assert [c["page"] for c in out["candidates"]] == ["projects/a/page.md"]
+
+
+# ---------------------------------------------------------------------------
+# _raw retrieval (on by default; `include_raw=False` opts out)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def raw_vault(vault):
+    (vault / "concepts").mkdir(parents=True)
+    _page(vault, "concepts/canonical", title="Rate limiting",
+          summary="Token bucket rate limiting for APIs.", tags=["api"], tier="core")
+    raw = vault / "_raw" / "2026-12-15-pricing-notes.md"
+    raw.parent.mkdir(parents=True)
+    # A raw note is rough: it carries an H1 and no tidy frontmatter summary.
+    raw.write_text("---\ntitle: Pricing notes\n---\n# Pricing notes\n"
+                   "Rate limiting pricing experiments and API tiers.\n", encoding="utf-8")
+    return vault
+
+
+def test_raw_notes_are_skipped_by_default(raw_vault):
+    # The rough notes hold the most detailed original evidence, so they are part
+    # of a search by default; `include_raw=False` is the deliberate opt-out.
+    result = query(raw_vault, "rate limiting pricing")
+    pages = [c["page"] for c in result["candidates"]]
+    assert "_raw/2026-12-15-pricing-notes.md" in pages
+    assert any(c["raw"] is True for c in result["candidates"])
+
+
+def test_include_raw_false_keeps_the_knowledge_pages_only(raw_vault):
+    result = query(raw_vault, "rate limiting pricing", include_raw=False)
+    assert [c["page"] for c in result["candidates"]] == ["concepts/canonical.md"]
+    assert all(c["raw"] is False for c in result["candidates"])
+
+
+def test_raw_hits_are_flagged_and_the_canonical_page_still_leads(raw_vault):
+    result = query(raw_vault, "rate limiting pricing", include_raw=True)
+    pages = [c["page"] for c in result["candidates"]]
+    assert "concepts/canonical.md" in pages
+    assert "_raw/2026-12-15-pricing-notes.md" in pages
+
+    raw_hit = next(c for c in result["candidates"] if c["page"].startswith("_raw/"))
+    assert raw_hit["raw"] is True
+    assert raw_hit["title"] == "Pricing notes"
+    # A raw note is evidence for where the detail lives, never a distilled answer:
+    # the canonical page still wins.
+    assert pages[0] == "concepts/canonical.md"
+
+
+def test_include_raw_without_a_raw_dir_changes_nothing(vault):
+    before = query(vault, "attention mechanism")
+    after = query(vault, "attention mechanism", include_raw=False)
+    assert [c["page"] for c in after["candidates"]] == [c["page"] for c in before["candidates"]]
 
 
 def _scoped_vault(root):

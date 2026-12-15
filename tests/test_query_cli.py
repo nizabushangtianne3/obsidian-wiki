@@ -64,3 +64,35 @@ def test_query_cli_requires_vault_when_unconfigured(tmp_path: Path) -> None:
 
     assert proc.returncode == 1
     assert "vault not configured" in proc.stderr
+
+
+def test_query_cli_searches_raw_notes_by_default_and_can_skip_them(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/canonical", title="Transformer Architecture",
+          summary="Self-attention model.")
+    raw = vault / "_raw" / "notes.md"
+    raw.parent.mkdir(parents=True)
+    raw.write_text("---\ntitle: Transformer notes\n---\n# Transformer notes\n"
+                   "Transformer architecture experiments.\n", encoding="utf-8")
+
+    config_dir = home / ".obsidian-wiki"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config").write_text(f'OBSIDIAN_VAULT_PATH="{vault}"\n', encoding="utf-8")
+
+    by_default = json.loads(_run(home, "query", "transformer architecture", "--json").stdout)
+    pages = [c["page"] for c in by_default["candidates"]]
+    assert "_raw/notes.md" in pages
+
+    raw_hit_default = next(c for c in by_default["candidates"] if c["page"] == "_raw/notes.md")
+    assert raw_hit_default["raw"] is True
+
+    skipped = json.loads(_run(home, "query", "transformer architecture", "--json", "--skip-raw").stdout)
+    pages_skipped = [c["page"] for c in skipped["candidates"]]
+    assert "_raw/notes.md" not in pages_skipped
+
+    with_raw = json.loads(_run(home, "query", "transformer architecture", "--json").stdout)
+    raw_pages = [c["page"] for c in with_raw["candidates"]]
+    assert "_raw/notes.md" in raw_pages
+    raw_hit = next(c for c in with_raw["candidates"] if c["page"] == "_raw/notes.md")
+    assert raw_hit["raw"] is True

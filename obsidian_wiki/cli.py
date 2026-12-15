@@ -1571,6 +1571,7 @@ def cmd_graph_query(args: argparse.Namespace) -> int:
                 as_of=args.as_of,
                 include_historical=args.include_historical,
                 path_prefix=args.path_prefix,
+                include_raw=not args.skip_raw,
             )
     except ValueError as exc:
         print(f"error: --as-of {args.as_of!r} is not a date: {exc}", file=sys.stderr)
@@ -2877,6 +2878,7 @@ def cmd_query(args: argparse.Namespace) -> int:
             as_of=args.as_of,
             include_historical=args.include_historical,
             path_prefix=args.path_prefix,
+            include_raw=not args.skip_raw,
         )
     except ValueError as exc:
         print(f"error: --as-of {args.as_of!r} is not a date: {exc}", file=sys.stderr)
@@ -3898,6 +3900,12 @@ def build_parser() -> argparse.ArgumentParser:
     gq.add_argument("--path-prefix", default="", metavar="DIR",
                     help="only search pages under this vault folder, e.g. projects/acme")
     gq.add_argument(
+        "--skip-raw",
+        action="store_true",
+        dest="skip_raw",
+        help="restrict the search to distilled pages, leaving the rough notes under _raw/ out",
+    )
+    gq.add_argument(
         "--include-historical",
         action="store_true",
         help="also rank pages whose valid_until has passed",
@@ -4383,6 +4391,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     qq.add_argument("--path-prefix", default="", metavar="DIR",
                     help="only search pages under this vault folder, e.g. projects/acme")
+    qq.add_argument(
+        "--skip-raw",
+        action="store_true",
+        dest="skip_raw",
+        help="restrict the search to distilled pages, leaving the rough notes under _raw/ out",
+    )
     qq.add_argument(
         "--include-historical",
         action="store_true",

@@ -72,6 +72,35 @@ def test_mixed_chinese_and_ascii_prompts_still_match_ascii_words(vault: Path) ->
     assert "[[concepts/rate-limiting]]" in brief
 
 
+def test_the_rough_raw_notes_are_recalled_too(tmp_path: Path) -> None:
+    # `_raw/` is the ingest staging area and the knowledge-page walk skips it,
+    # but it is also where the most detailed original evidence still lives. A
+    # note that never got promoted is exactly the one an agent cannot find.
+    root = tmp_path / "vault"
+    _note(root, "concepts/canonical.md", "Rate limiting", "Token bucket rate limiting for APIs.", "[api]")
+    _note(root, "_raw/2026-12-15-pricing-notes.md", "Rate limiting pricing",
+          "Token bucket pricing experiments over rate limiting APIs.")
+
+    brief = recall_brief(root, "rate limiting")
+    assert "[[_raw/2026-12-15-pricing-notes]]" in brief
+    assert "[[concepts/canonical]]" in brief
+
+
+def test_a_raw_note_still_has_to_clear_the_same_score_gate(tmp_path: Path) -> None:
+    # One overlapping word is a coincidence: the gate that keeps ordinary
+    # recall quiet applies to `_raw/` exactly as it does to knowledge pages.
+    root = tmp_path / "vault"
+    _note(root, "_raw/2026-12-15-draft.md", "Draft", "Rate limiting draft.")
+    assert recall_brief(root, "rate limiting") == ""
+
+
+def test_bookkeeping_names_under_raw_are_still_dropped(tmp_path: Path) -> None:
+    root = tmp_path / "vault"
+    _note(root, "_raw/hot.md", "Rate limiting hot", "Rate limiting hot cache.", "[api]")
+    _note(root, "_raw/real-note.md", "Rate limiting", "Token bucket rate limiting for APIs.", "[api]")
+    assert recall_brief(root, "rate limiting") == "- [[_raw/real-note]] — Token bucket rate limiting for APIs."
+
+
 def test_the_brief_respects_its_note_and_character_caps(vault: Path) -> None:
     for index in range(10):
         _note(vault, f"concepts/limits-{index}.md", f"Rate limiting {index}", "Rate limiting notes " + "x" * 300)

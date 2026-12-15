@@ -102,6 +102,11 @@ def _page_slug(path: Path, root: Path) -> str:
 #: this list also covers the non-hidden equivalents (`venv/`, `node_modules/`).
 SKIP_DIRS = VAULT_SKIP_DIRS | {"_meta", "_readouts"}
 
+#: `_raw` holds the un-promoted rough notes an ingest works from. It is skipped
+#: for graph analysis (its pages are not yet knowledge pages), but a search may
+#: ask for it: `query --include-raw` / `recall --include-raw`.
+RAW_DIR = "_raw"
+
 #: Vault bookkeeping files at the vault ROOT. They link to (almost) every page,
 #: so leaving them in makes every pair of pages look ~2 hops apart and lets a
 #: table of contents outrank real knowledge in every degree/centrality ranking.
@@ -127,6 +132,21 @@ def iter_pages(vault: Path) -> list[Path]:
     """All knowledge pages in the vault, in stable sorted order."""
     return [p for p in iter_md(vault, SKIP_DIRS) if is_wiki_page(p, vault)]
 
+
+def iter_raw_pages(vault: Path) -> list[Path]:
+    """Every `.md` note under `<vault>/_raw/`, the ingest staging area.
+
+    `iter_pages` skips `_raw` on purpose: those notes are rough, and their
+    links are not part of the knowledge graph. A search that wants the
+    original detail (`query --include-raw`) walks it explicitly.
+    """
+    root = vault / RAW_DIR
+    if not root.is_dir():
+        return []
+    return sorted(
+        p for p in root.rglob("*.md")
+        if not any(part.startswith(".") for part in p.relative_to(root).parts)
+    )
 
 def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Parse all .md pages and return (outgoing_edges, page_tags).

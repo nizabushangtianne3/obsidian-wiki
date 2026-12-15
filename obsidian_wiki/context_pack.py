@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
-from obsidian_wiki.vault import BLOCK_SCALAR_RE, iter_md, split_frontmatter
+from obsidian_wiki.graph_analysis import iter_raw_pages  # noqa: E402
+from obsidian_wiki.vault import BLOCK_SCALAR_RE, iter_md, split_frontmatter  # noqa: E402
 
 
 DEFAULT_BUDGET = 8_000
@@ -236,6 +237,22 @@ def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
         if not public_only or not BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             pages.append(page)
     return pages
+
+
+def load_raw_pages(vault: Path) -> list[PageRecord]:
+    """The rough notes under `_raw/`, as `PageRecord`s.
+
+    `load_pages` skips them on purpose (they are rough, and their links are
+    not part of the knowledge graph). `recall_brief` adds them separately:
+    an unpromoted note is where the most detailed evidence still lives, and
+    without it an agent cannot find that detail at all. Control files and
+    bookkeeping names are dropped here too, so a draft called `hot.md` under
+    `_raw/` never shows up.
+    """
+    if not vault.is_dir():
+        raise ContextError("vault_not_found", f"vault not found: {vault}")
+    return [page for page in (_page_from_path(path, vault) for path in iter_raw_pages(vault))
+            if page.path.rsplit("/", 1)[-1] not in SKIP_FILES]
 
 
 def _stem(raw: str) -> str:
@@ -594,7 +611,10 @@ def recall_brief(
     if not terms:
         return ""
     scored = []
-    for page in load_pages(vault):
+    # Knowledge pages first, then the rough `_raw/` notes: an unpromoted note
+    # is where the most detailed original evidence still lives, and the
+    # same score gate applies, so nothing is listed that would not rank.
+    for page in [*load_pages(vault), *load_raw_pages(vault)]:
         title = _query_terms(page.title) | _query_terms(" ".join(page.aliases))
         tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)
         page_cjk = _cjk_page_terms(page.title, page.aliases, page.tags, page.summary)

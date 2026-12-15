@@ -51,6 +51,7 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
     _node_for,
     _slug,
     frontmatter_tags,
+    iter_raw_pages,
     iter_pages,
     shortest_path,
 )
@@ -95,11 +96,16 @@ def _extract_scalar(front: str, key: str) -> str:
     return ""
 
 
-def build_index(vault: Path) -> dict[str, dict]:
+def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
     """Build a lightweight index dict from vault frontmatter and wikilinks.
 
     Returns:
         {slug: {title, tags, summary, category, tier, out_links, in_links, path}}
+
+    The rough notes under `_raw/` are indexed too (see `iter_raw_pages`): they
+    hold the most detailed original evidence, and a note that never got
+    promoted is exactly the one an agent cannot find otherwise. Pass
+    `include_raw=False` for the knowledge-page-only view.
     """
     pages: dict[str, dict] = {}
 
@@ -109,6 +115,8 @@ def build_index(vault: Path) -> dict[str, dict]:
     # including it made almost any two pages look 2 hops apart and produced
     # meaningless "A -> index -> B" paths.
     md_files = iter_pages(vault)
+    if include_raw:
+        md_files = md_files + iter_raw_pages(vault)
     rels = {page: page.relative_to(vault).as_posix() for page in md_files}
     page_index = PageIndex(rels.values())
 
@@ -649,8 +657,9 @@ def query(
     as_of: Any = None,
     include_historical: bool = False,
     path_prefix: str = "",
+    include_raw: bool = True,
 ) -> dict[str, Any]:
-    index = build_index(vault)
+    index = build_index(vault, include_raw=include_raw)
     prefix = path_prefix.strip().strip("/")
     if not index:
         return {
@@ -773,6 +782,10 @@ def query(
                 "score": round(c["score"], 2),
                 "summary": c["summary"],
                 "tier": c["tier"],
+                # A hit from `_raw/` is the original rough note, not a distilled
+                # page — the agent should prefer to promote or read the canonical
+                # page, and treat this one as evidence for where the detail lives.
+                "raw": c["page"].startswith("_raw/"),
                 **_temporal_fields(index[c["slug"]]),
             }
             for c in candidates
