@@ -675,6 +675,38 @@ def test_bulk_write_rejects_the_whole_batch_before_writing_anything(client, tmp_
     assert not (tmp_path / "concepts/fresh.md").exists() and not (tmp_path / "concepts/same.md").exists()
 
 
+def test_non_ascii_titles_and_categories_get_their_own_page(client, tmp_path):
+    # All of these used to land on `untitled`, so each write replaced the one before it.
+    pages = [("개념", "개요"), ("참고", "개요"), ("concepts", "데이터베이스 선택"), ("concepts", "登入政策"), ("_초안", "개요")]
+    for category, title in pages:
+        written = client.post("/v1/pages", json=_body(title, category=category, content=f"{category}/{title}")).json()
+        assert written["path"] == f"{category}/{title.replace(' ', '-')}.md"
+    for category, title in pages:
+        page = client.get(f"/v1/pages/{category}/{title.replace(' ', '-')}.md").json()
+        assert page["markdown"].endswith(f"\n{category}/{title}\n")
+
+
+def test_bulk_write_takes_several_non_ascii_titles(client):
+    out = client.post("/v1/pages/bulk", json=[_body("JWT 만료 정책"), _body("JWT 저장 위치")])
+    assert out.status_code == 200
+    assert [p["path"] for p in out.json()["written"]] == ["concepts/jwt-만료-정책.md", "concepts/jwt-저장-위치.md"]
+
+
+def test_a_long_non_ascii_title_fits_a_file_name(client, tmp_path):
+    paths = [client.post("/v1/pages", json=_body("가" * 200 + end)).json()["path"] for end in ("나", "다")]
+    assert len(set(paths)) == 2 and all((tmp_path / path).is_file() for path in paths)
+
+
+def test_a_page_saved_under_its_old_ascii_name_is_still_updated(client, tmp_path):
+    old = _page(tmp_path, "concepts/untitled.md",
+                "---\ntitle: >-\n  로그인 정책\ncreated: 2020-01-02\n---\n\nOld body.\n")
+    assert client.post("/v1/pages", json=_body("데이터베이스 선택")).json()["path"] == "concepts/데이터베이스-선택.md"
+    assert "Old body." in old.read_text(encoding="utf-8")
+    assert client.post("/v1/pages", json=_body("로그인 정책", upsert=False)).status_code == 409
+    written = client.post("/v1/pages", json=_body("로그인 정책")).json()
+    assert (written["path"], written["created"]) == ("concepts/untitled.md", "2020-01-02")
+
+
 def test_bulk_write_is_a_write_tool_only(client):
     import anyio
 
@@ -708,6 +740,18 @@ def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     for bad in ("index.md", "_meta/profile.md", "../outside.md", "concepts/missing.md", "AGENTS.md", "concepts/node_modules/x.md"):
         with pytest.raises(HTTPException):
             server.forget_page(bad)
+
+
+def test_memory_read_lists_the_pages_that_link_here(client, tmp_path):
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/Offline first.md", "---\ntitle: o\n---\nSelf [[Offline first]].\n")
+    _page(tmp_path, "concepts/wiki.md", "---\ntitle: w\n---\nSee [[Offline first|it]].\n")
+    _page(tmp_path, "notes/md.md", "---\ntitle: m\n---\nSee [it](../concepts/Offline%20first.md#why).\n")
+    _page(tmp_path, "concepts/code.md", "---\ntitle: c\n---\nNot a link: `[[Offline first]]`.\n")
+    _page(tmp_path, "_raw/draft.md", "---\ntitle: d\n---\n[[Offline first]]\n")
+    out = server.read_page_with_backlinks("concepts/Offline first.md")
+    assert out["backlinks"] == ["concepts/wiki.md", "notes/md.md"] and "Self" in out["markdown"]
+    assert server.read_page_with_backlinks("_raw/draft.md")["backlinks"] == []
 
 
 def test_read_only_server_does_not_expose_memory_forget(client):

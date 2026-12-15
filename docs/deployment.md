@@ -102,7 +102,7 @@ plugin. Syncthing or any other folder sync on a bind-mounted vault works too. Le
 Set `WIKI_READ_KEY` to a second, different key and hand it to agents that should consult the vault
 but not edit it (a CI job, a shared team bot, a hosted product you're trying out):
 
-- Over **MCP** that key sees four tools: `memory_search`, `memory_read`, `memory_context_pack`
+- Over **MCP** that key sees four tools: `memory_search`, `memory_read` (which also lists the pages that link to the one it reads), `memory_context_pack`
   and `memory_recap`. The write tools are not listed at all, so the agent never plans around one it
   can't call.
 - Over **REST**, every write route answers **403**.
@@ -396,6 +396,14 @@ and append a line to `log.md` through the shared memory writer, so an API write 
 parseable like every other operation. `created:` is preserved across updates. Use `category: "_raw"` for a
 rough capture you intend to promote with `wiki-ingest` later — the same role `_raw/` plays for the
 `wiki-capture` skill.
+
+The slug keeps letters and digits of every script (`JWT 만료 정책` → `jwt-만료-정책.md`), for the
+category folder too. A non-ASCII name that would pass 180 bytes is cut and ends in a short hash, and a title
+with no letter or digit, such as an emoji, becomes `untitled-<hash>.md`. Earlier versions kept only `a-z0-9`:
+a page they saved as, say, `jwt.md` or `untitled.md` is still the one updated when you write its exact title
+to the same category. Pages in a category whose folder name changed (`개념` was `untitled/`) stay in the
+old folder, and writing one again creates a second copy in the new folder; `obsidian-wiki lint` lists
+such pairs under `duplicate_titles`.
 
 `POST /v1/pages` writes exactly what you send. It does not distil, dedupe, or cross-link — those are
 the agent's job, via the `wiki-capture` and `cross-linker` skills. Call `POST /v1/memory/sync`

@@ -50,7 +50,7 @@ The deterministic `lint`, `trust-record`, and `trust-check` commands use the sam
 | Variable | What it does | Default |
 |---|---|---|
 | `OBSIDIAN_VAULT_PATH` | **Required.** Absolute path to your vault | — |
-| `OBSIDIAN_WIKI_REPO` | Where this repo is cloned (set by setup; used for skill/asset lookups) | *auto* |
+| `OBSIDIAN_WIKI_REPO` | Where this repo is cloned (set by setup; used for skill/asset lookups). If your version manager keeps a stable alias to the install, such as mise's `latest`, set this to the path through the alias and run `obsidian-wiki setup`: skill links then use it, and upgrades keep it while it still leads to the running install | *auto* |
 | `OBSIDIAN_SOURCES_DIR` | Comma-separated source directories to ingest documents from | *(empty)* |
 | `OBSIDIAN_CATEGORIES` | Wiki page categories (directories created in the vault) | `concepts,entities,skills,references,synthesis,journal` |
 | `OBSIDIAN_MAX_PAGES_PER_INGEST` | Max pages created or updated per ingest | `15` |
@@ -113,7 +113,8 @@ See [Memory Surface](memory.md#session-lifecycle) for what the recap contains an
 
 | Variable | What it does | Default |
 |---|---|---|
-| `WIKI_STAGED_WRITES` | When `true`, LLM-written pages land in `_staging/` for human review instead of the live vault. Promote them with `/wiki-stage-commit` | *(unset — direct writes)* |
+| `WIKI_STAGED_WRITES` | When `true`, LLM-written pages land in `_staging/` for human review instead of the live vault. Promote them with `/wiki-stage-commit`. When `risky`, only pages that need a person wait there (low confidence, a contradiction, missing frontmatter) and the rest go live | *(unset — direct writes)* |
+| `WIKI_REVIEW_MIN_CONFIDENCE` | With `WIKI_STAGED_WRITES=risky`, hold pages whose `base_confidence` is below this number (0 to 1). One forum post or unknown site scores 0.37 and one blog post 0.45, so `0.5` also holds pages built from a single blog post | `0.4` |
 | `OBSIDIAN_TRUST_STRICT` | When `1`, `obsidian-wiki lint` treats missing trust fields, ledger errors, stale reviews, and score mismatches as failures rather than warnings. Same as `lint --strict-trust` | *(unset)* |
 | `OBSIDIAN_ALLOWED_LIFECYCLES` | Comma-separated lifecycle extensions for this resolved vault | *(framework defaults only)* |
 | `OBSIDIAN_ALLOWED_RELATIONSHIP_TYPES` | Comma-separated relationship-type extensions for this resolved vault | *(framework defaults only)* |
