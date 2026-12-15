@@ -51,6 +51,27 @@ def test_generic_prompts_and_single_word_overlaps_abstain(vault: Path) -> None:
     assert recall_brief(vault, "") == ""
 
 
+def test_unsegmented_chinese_is_recalled_by_character_bigrams(tmp_path: Path) -> None:
+    # Chinese has no spaces to split on, so a whole sentence used to be one
+    # "word" that matched no title, and every Chinese prompt recalled nothing.
+    root = tmp_path / "vault"
+    _note(root, "skills/store-takedown.md", "闲鱼全店下架操作记录", "26 件在售、25 件下架成功；有在途订单的商品无下架按钮。")
+    _note(root, "concepts/knowledge-base.md", "本地知识库架构", "Obsidian Wiki、Magpie 共享指令与同步链路。")
+
+    brief = recall_brief(root, "闲鱼全店下架怎么操作")
+    assert brief.splitlines() == ["- [[skills/store-takedown]] — 26 件在售、25 件下架成功；有在途订单的商品无下架按钮。"]
+
+    assert "[[concepts/knowledge-base]]" in recall_brief(root, "知识库同步链路")
+
+    # Unrelated Chinese still abstains rather than matching on a stray bigram.
+    assert recall_brief(root, "今天天气怎么样") == ""
+
+
+def test_mixed_chinese_and_ascii_prompts_still_match_ascii_words(vault: Path) -> None:
+    brief = recall_brief(vault, "怎么给 api 做 rate limiting")
+    assert "[[concepts/rate-limiting]]" in brief
+
+
 def test_the_brief_respects_its_note_and_character_caps(vault: Path) -> None:
     for index in range(10):
         _note(vault, f"concepts/limits-{index}.md", f"Rate limiting {index}", "Rate limiting notes " + "x" * 300)

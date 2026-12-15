@@ -199,6 +199,16 @@ def _score(slug: str, entry: dict, terms: list[str]) -> float:
     tags_lower = [t.lower() for t in entry["tags"]]
     for term in terms:
         t = term.lower()
+        if _is_cjk(t[:1]):
+            # CJK runs have no word boundaries (`\b` never fires between two
+            # ideographs), so a CJK term is matched anywhere it occurs.
+            if t in title_lower:
+                score += 6.0
+            elif any(t in tag for tag in tags_lower):
+                score += 4.0
+            elif t in summary_lower:
+                score += 2.0
+            continue
         # Prefix word-boundary match: `\b{t}` rather than a bare substring, so
         # a short function word ("ich", "den") can't hit inside an unrelated
         # longer word ("tatsächlich", "Herausfinden"). Prefix (not `\bt\b`) is
@@ -392,11 +402,45 @@ def _split_terms(text: str) -> list[str]:
     return [t for t in (w.strip(_TERM_PUNCT) for w in text.split()) if t]
 
 
+def _is_cjk(char: str) -> bool:
+    """True for a CJK ideograph, where spaces never delimit words."""
+    code = ord(char)
+    return (
+        0x4E00 <= code <= 0x9FFF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x3040 <= code <= 0x30FF
+        or 0xAC00 <= code <= 0xD7AF
+    )
+
+
+def _cjk_bigrams(word: str) -> list[str]:
+    """Bigrams over every maximal CJK run inside *word*; mixed text keeps its runs apart."""
+    grams: list[str] = []
+    run = ""
+    for char in word:
+        if _is_cjk(char):
+            run += char
+        else:
+            if run:
+                grams.extend(run[i : i + 2] for i in range(len(run) - 1))
+                if len(run) == 1:
+                    grams.append(run)
+                run = ""
+    if run:
+        grams.extend(run[i : i + 2] for i in range(len(run) - 1))
+        if len(run) == 1:
+            grams.append(run)
+    return grams
+
+
 def classify_query(question: str) -> tuple[str, list[str]]:
     """Return (answer_type, extracted_terms).
 
     answer_type: "path" | "impact" | "bridges" | "hubs" | "clusters"
                  | "surprising" | "gap" | "list" | "direct"
+
+     CJK text has no spaces to split on, so CJK runs are extracted as
+     character bigrams.
     """
     m = _PATH_PATTERNS.search(question)
     if m:
@@ -421,8 +465,17 @@ def classify_query(question: str) -> tuple[str, list[str]]:
         terms = _split_terms(re.sub(r"(?:list|show|find|give me) (?:all|every|pages about)", "", question, flags=re.IGNORECASE))
         return "list", terms
 
-    # Default: extract meaningful terms (drop stop words)
-    terms = [w.strip(_TERM_PUNCT) for w in question.split() if w.lower().strip(_TERM_PUNCT) not in _STOP_WORDS and len(w) > 2]
+    # Default: extract meaningful terms (drop stop words); CJK runs yield bigrams,
+    # since an unsegmented Chinese sentence is one "word" to str.split().
+    terms = []
+    for raw in question.split():
+        word = raw.strip(_TERM_PUNCT)
+        if not word:
+            continue
+        if _cjk_bigrams(word):
+            terms.extend(_cjk_bigrams(word))
+        elif word.lower() not in _STOP_WORDS and len(word) > 2:
+            terms.append(word)
     return "direct", terms
 
 

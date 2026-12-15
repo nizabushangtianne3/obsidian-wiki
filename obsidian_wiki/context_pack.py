@@ -525,6 +525,45 @@ _RECALL_STOP_WORDS = _STOP_WORDS | frozenset({
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 
+def _is_cjk(char: str) -> bool:
+    """True for a CJK ideograph (Chinese/Japanese kana/Hangul), where spaces never delimit words."""
+    code = ord(char)
+    return (
+        0x4E00 <= code <= 0x9FFF      # CJK Unified Ideographs
+        or 0x3400 <= code <= 0x4DBF   # Extension A
+        or 0x3040 <= code <= 0x30FF   # Hiragana + Katakana
+        or 0xAC00 <= code <= 0xD7AF   # Hangul syllables
+    )
+
+
+def _bigrams(word: str) -> set[str]:
+    """CJK bigrams of an unspaced run; a single character yields nothing."""
+    return {word[i : i + 2] for i in range(len(word) - 1)} if len(word) > 1 else set()
+
+
+def _query_terms(text: str) -> set[str]:
+    """Words plus CJK bigrams, so an unsegmented Chinese prompt can match a page."""
+    terms: set[str] = set()
+    for word in _WORD_RE.findall(text):
+        if _is_cjk(word[0]):
+            terms |= {gram.casefold() for gram in _bigrams(word)}
+            if len(word) == 1:
+                terms.add(word.casefold())
+        else:
+            terms.add(word.casefold())
+    return terms
+
+
+def _cjk_page_terms(title: str, aliases: Iterable[str], tags: Iterable[str], summary: str) -> set[str]:
+    """A page's CJK bigrams: title, aliases, tags and summary, indexed the way the prompt is."""
+    return (
+        _query_terms(title)
+        | _query_terms(" ".join(aliases))
+        | _query_terms(" ".join(tags))
+        | _query_terms(summary)
+    )
+
+
 def _words(text: str) -> set[str]:
     return {word.casefold() for word in _WORD_RE.findall(text)}
 
@@ -542,18 +581,26 @@ def recall_brief(
     Built for a per-prompt hook, so abstaining is the default: a page counts
     only on whole-word hits in its title, aliases, tags, or summary (never the
     body, where common words match everything), from at least two distinct
-    prompt words, and it must clear *min_score* on those alone. Injecting nothing beats injecting noise on every turn.
+    prompt words, and it must clear *min_score* on those alone. CJK text has
+    no spaces to split on, so it is matched by character bigrams on both
+    sides. Injecting nothing beats injecting noise on every turn.
     """
     # ponytail: scans every page per prompt; fine to a few thousand pages, index it past that.
-    terms = {term for term in _words(prompt) if len(term) >= 3 and term not in _RECALL_STOP_WORDS}
+    terms = {
+        term
+        for term in _query_terms(prompt)
+        if len(term) >= (2 if _is_cjk(term[0]) else 3) and term not in _RECALL_STOP_WORDS
+    }
     if not terms:
         return ""
     scored = []
     for page in load_pages(vault):
-        title = _words(page.title) | _words(" ".join(page.aliases))
-        tags, summary = _words(" ".join(page.tags)), _words(page.summary)
+        title = _query_terms(page.title) | _query_terms(" ".join(page.aliases))
+        tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)
+        page_cjk = _cjk_page_terms(page.title, page.aliases, page.tags, page.summary)
         hits = [
             (5.0 if term in title else 0.0) + (3.0 if term in tags else 0.0) + (2.0 if term in summary else 0.0)
+            + (2.0 if _is_cjk(term[0]) and term in page_cjk else 0.0)
             for term in terms
         ]
         score = sum(hits)

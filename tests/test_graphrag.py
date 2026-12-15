@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from obsidian_wiki.graphrag import (
+    _score,
     build_index,
     classify_query,
     find_path,
@@ -277,10 +278,34 @@ class TestClassifyQuery:
         assert "transformers" in gap_terms
         assert "transformers" in direct_terms
 
+    def test_unsegmented_chinese_yields_character_bigrams(self):
+        # str.split() sees a whole Chinese sentence as one word, which could
+        # never match a title. CJK runs come out as bigrams instead.
+        qt, terms = classify_query("闲鱼全店下架怎么操作")
+        assert qt == "direct"
+        assert terms == ["闲鱼", "鱼全", "全店", "店下", "下架", "架怎", "怎么", "么操", "操作"]
+
+    def test_mixed_text_keeps_the_ascii_word_and_bigrams_only_the_cjk_run(self):
+        _, terms = classify_query("smart-retry 的活动去重键")
+        assert terms == ["smart-retry", "的活", "活动", "动去", "去重", "重键"]
+
 
 # ---------------------------------------------------------------------------
 # query (integration)
 # ---------------------------------------------------------------------------
+
+def test_cjk_terms_match_inside_an_unspaced_title(tmp_path):
+    # `\b` never fires between two ideographs, so a CJK term in the middle of
+    # a title scored 0 before; CJK terms are matched anywhere they occur.
+    _page(tmp_path, "takedown", title="闲鱼全店下架操作记录", summary="有在途订单的商品无下架按钮")
+    index = build_index(tmp_path)
+    entry = next(iter(index.values()))
+    assert _score("takedown", entry, ["全店"]) > 0
+    assert _score("takedown", entry, ["下架"]) > 0
+    assert _score("takedown", entry, ["天气"]) == 0
+
+    ranked = rank_candidates(index, classify_query("闲鱼全店下架怎么操作")[1], top_n=3)
+    assert ranked[0]["page"] == "takedown.md"
 
 class TestQuery:
     def test_returns_required_keys(self, simple_vault):
