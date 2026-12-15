@@ -592,6 +592,7 @@ def recall_brief(
     max_notes: int = 4,
     max_chars: int = 900,
     min_score: float = 7.0,
+    include_raw: bool = True,
 ) -> str:
     """A few vault notes relevant to *prompt*, or "" when nothing clearly is.
 
@@ -614,7 +615,10 @@ def recall_brief(
     # Knowledge pages first, then the rough `_raw/` notes: an unpromoted note
     # is where the most detailed original evidence still lives, and the
     # same score gate applies, so nothing is listed that would not rank.
-    for page in [*load_pages(vault), *load_raw_pages(vault)]:
+    pages = load_pages(vault)
+    if include_raw:
+        pages += load_raw_pages(vault)
+    for page in pages:
         title = _query_terms(page.title) | _query_terms(" ".join(page.aliases))
         tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)
         page_cjk = _cjk_page_terms(page.title, page.aliases, page.tags, page.summary)

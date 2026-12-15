@@ -790,6 +790,25 @@ def test_search_reports_its_scope_and_can_be_limited_to_a_folder(client, tmp_pat
     assert empty["candidates"] == [] and empty["scope"]["searched"] == 0
 
 
+def test_search_includes_chinese_raw_notes_by_default(client, tmp_path):
+    _page(
+        tmp_path,
+        "_raw/知识库私有仓库同步.md",
+        "---\ntitle: 知识库私有仓库同步\n"
+        "summary: 知识库从仅本地改成私有仓库自动备份的完整落地步骤\n"
+        "---\n知识库从仅本地改成私有仓库自动备份的完整落地步骤。\n",
+    )
+
+    result = client.get(
+        "/v1/search",
+        params={"q": "知识库私有仓库同步的完整落地步骤是什么"},
+    ).json()
+
+    assert result["scope"] == {"path_prefix": None, "searched": 1, "indexed": 1}
+    assert result["candidates"][0]["page"] == "_raw/知识库私有仓库同步.md"
+    assert result["candidates"][0]["raw"] is True
+
+
 def test_mcp_servers_carry_instructions_and_read_only_has_no_write_advice(monkeypatch):
     monkeypatch.setenv("WIKI_ALLOW_ANONYMOUS", "1")
     sys.modules.pop("obsidian_wiki.server", None)

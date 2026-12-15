@@ -96,3 +96,28 @@ def test_query_cli_searches_raw_notes_by_default_and_can_skip_them(tmp_path: Pat
     assert "_raw/notes.md" in raw_pages
     raw_hit = next(c for c in with_raw["candidates"] if c["page"] == "_raw/notes.md")
     assert raw_hit["raw"] is True
+
+
+def test_recall_cli_searches_raw_notes_by_default_and_can_skip_them(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/canonical", title="Transformer Architecture",
+          summary="Self-attention model.")
+    raw = vault / "_raw" / "notes.md"
+    raw.parent.mkdir(parents=True)
+    raw.write_text("---\ntitle: Transformer notes\n---\n# Transformer notes\n"
+                   "Transformer architecture experiments.\n", encoding="utf-8")
+
+    config_dir = home / ".obsidian-wiki"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config").write_text(f'OBSIDIAN_VAULT_PATH="{vault}"\n', encoding="utf-8")
+
+    by_default = _run(home, "recall", "transformer architecture")
+    assert by_default.returncode == 0
+    assert "[[_raw/notes]]" in by_default.stdout
+    assert "[[concepts/canonical]]" in by_default.stdout
+
+    skipped = _run(home, "recall", "transformer architecture", "--skip-raw")
+    assert skipped.returncode == 0
+    assert "[[_raw/notes]]" not in skipped.stdout
+    assert "[[concepts/canonical]]" in skipped.stdout

@@ -55,6 +55,12 @@ Before opening any pages, query the compiled graph index:
 obsidian-wiki graph-query "$OBSIDIAN_VAULT_PATH" "<question>" --pretty
 ```
 
+The default index includes rough notes under `_raw/` as original evidence;
+they carry `"raw": true` so you can distinguish them from distilled pages.
+Do not add `--skip-raw` unless the user explicitly asks to exclude unpromoted
+notes. If a raw note has not been promoted, read it only as supporting
+evidence and prefer the distilled page that synthesizes the same answer.
+
 Output fields:
 
 - **`answer_type`**: `direct` | `path` | `list` | `gap` | `impact` | `bridges` | `hubs` | `clusters` | `surprising` — shapes what to do next. The last five are **structural intents**: the question is about the shape of the vault, and the answer comes back fully computed in `graph` (see below) with no page reads at all.

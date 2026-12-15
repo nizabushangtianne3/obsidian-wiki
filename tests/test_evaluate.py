@@ -21,6 +21,9 @@ from obsidian_wiki.evaluate import GoldError, load_goldset, render_text, run_eva
 BENCH = Path(__file__).parent / "fixtures" / "bench"
 BENCH_VAULT = BENCH / "vault"
 BENCH_GOLD = BENCH / "gold.jsonl"
+BENCH_CJK = Path(__file__).parent / "fixtures" / "bench_cjk"
+BENCH_CJK_VAULT = BENCH_CJK / "vault"
+BENCH_CJK_GOLD = BENCH_CJK / "gold.jsonl"
 
 #: Measured on the checked-in fixture (2026-09, pure lexical index), minus a
 #: small margin. Raise these when retrieval genuinely improves — an embedding
@@ -34,6 +37,16 @@ BASELINE = {
     "recall@5": 0.92,
     "mrr": 0.88,
     "intent_accuracy": 1.00,
+}
+
+#: The Chinese benchmark mirrors the user's actual query language. Its seven
+#: cases include two `_raw`-only answers, so this gate protects both CJK
+#: bigram matching and the default inclusion of rough notes in retrieval.
+#: Measured on 2026-12-16: recall@1/3/5 and MRR are all 1.000.
+CJK_BASELINE = {
+    "recall@1": 1.00,
+    "recall@5": 1.00,
+    "mrr": 1.00,
 }
 
 
@@ -229,19 +242,31 @@ def test_bench_vault_meets_baseline() -> None:
     assert not below, f"retrieval regressed (actual, floor): {below}"
 
 
-def test_bench_gold_set_expects_pages_that_exist() -> None:
+def test_bench_cjk_vault_meets_baseline() -> None:
+    report = run_eval(BENCH_CJK_VAULT, load_goldset(BENCH_CJK_GOLD))
+
+    below = {
+        metric: (report["metrics"][metric], floor)
+        for metric, floor in CJK_BASELINE.items()
+        if report["metrics"][metric] is None or report["metrics"][metric] < floor
+    }
+    assert not below, f"Chinese retrieval regressed (actual, floor): {below}"
+
+
+def test_bench_gold_sets_expect_pages_that_exist() -> None:
     """A typo'd `expect` path silently depresses recall forever — catch it here."""
-    stems = {path.stem for path in BENCH_VAULT.rglob("*.md")}
-    paths = {path.relative_to(BENCH_VAULT).as_posix() for path in BENCH_VAULT.rglob("*.md")}
+    for vault, gold in ((BENCH_VAULT, BENCH_GOLD), (BENCH_CJK_VAULT, BENCH_CJK_GOLD)):
+        stems = {path.stem for path in vault.rglob("*.md")}
+        paths = {path.relative_to(vault).as_posix() for path in vault.rglob("*.md")}
 
-    missing = [
-        item
-        for case in load_goldset(BENCH_GOLD)
-        for item in case["expect"]
-        if item not in paths and Path(item).stem not in stems
-    ]
+        missing = [
+            item
+            for case in load_goldset(gold)
+            for item in case["expect"]
+            if item not in paths and Path(item).stem not in stems
+        ]
 
-    assert missing == []
+        assert missing == []
 
 
 # --- CLI -------------------------------------------------------------------

@@ -1,0 +1,10 @@
+# 中文检索 — 用户的实际提问语言。CJK 文本没有空格分词，靠字符二元组匹配，
+# 所以这些用例锁住的是"中文提问能召回且排在正确页"这条链路。
+{"q": "知识库要同步到 GitHub 吗，走什么网络路径", "expect": ["concepts/obsidian-wiki-architecture.md"]}
+{"q": "对话开始为什么必须先检索知识库", "expect": ["concepts/2026-12-15.md"]}
+{"q": "每次对话结束要保存什么，寒暄要不要保存", "expect": ["concepts/每次对话完成自动沉淀规则.md"]}
+{"q": "smart-retry 的活动去重键是怎么做的", "expect": ["skills/smart-retry.md"]}
+{"q": "中文召回为空是什么根因", "expect": ["concepts/2026-12-15.md"]}
+# 中文提问命中 _raw/ 原始笔记 —— 蒸馏页没记的细节，agent 仍要能找到。
+{"q": "知识库私有仓库同步的完整落地步骤是什么", "expect": ["_raw/2026-12-14-obsidian-vault-github-private-sync-setup.md"]}
+{"q": "活动去重键二进制化的两个根因是什么", "expect": ["_raw/2026-12-14-smart-retry-active-dedup-key-binary.md"]}

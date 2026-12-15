@@ -86,6 +86,18 @@ def test_the_rough_raw_notes_are_recalled_too(tmp_path: Path) -> None:
     assert "[[concepts/canonical]]" in brief
 
 
+def test_raw_notes_can_be_excluded(tmp_path: Path) -> None:
+    root = tmp_path / "vault"
+    _note(root, "concepts/canonical.md", "Rate limiting", "Token bucket rate limiting for APIs.", "[api]")
+    _note(root, "_raw/2026-12-15-pricing-notes.md", "Rate limiting pricing",
+          "Token bucket pricing experiments over rate limiting APIs.")
+
+    brief = recall_brief(root, "rate limiting", include_raw=False)
+
+    assert "[[_raw/2026-12-15-pricing-notes]]" not in brief
+    assert "[[concepts/canonical]]" in brief
+
+
 def test_a_raw_note_still_has_to_clear_the_same_score_gate(tmp_path: Path) -> None:
     # One overlapping word is a coincidence: the gate that keeps ordinary
     # recall quiet applies to `_raw/` exactly as it does to knowledge pages.

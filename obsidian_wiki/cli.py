@@ -3775,7 +3775,13 @@ def cmd_recall(args: argparse.Namespace) -> int:
     if vault is None:
         return 1
     try:
-        brief = recall_brief(vault, prompt, max_notes=args.max_notes, max_chars=args.max_chars)
+        brief = recall_brief(
+            vault,
+            prompt,
+            max_notes=args.max_notes,
+            max_chars=args.max_chars,
+            include_raw=not args.skip_raw,
+        )
     except ContextError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -4673,6 +4679,12 @@ need quoting: query="how do transformers work".""",
     rc.add_argument("--hook", action="store_true", help="read a Claude Code UserPromptSubmit payload from stdin")
     rc.add_argument("--max-notes", type=int, default=4, help="most notes to list (default: 4)")
     rc.add_argument("--max-chars", type=int, default=900, help="character budget for the brief (default: 900)")
+    rc.add_argument(
+        "--skip-raw",
+        action="store_true",
+        dest="skip_raw",
+        help="restrict the search to distilled pages, leaving the rough notes under _raw/ out",
+    )
     rc.set_defaults(func=cmd_recall)
 
     return p

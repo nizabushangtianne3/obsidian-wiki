@@ -91,6 +91,23 @@ def test_search_returns_a_fetchable_path(memory: Memory) -> None:
     assert memory.get(hit["path"]).startswith("---")
 
 
+def test_search_includes_raw_notes_by_default(memory: Memory) -> None:
+    raw = memory.vault / "_raw" / "private-repository-sync.md"
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_text(
+        "---\n"
+        "title: 知识库私有仓库同步\n"
+        "summary: 知识库从仅本地改成私有仓库自动备份的完整落地步骤\n"
+        "---\n"
+        "知识库从仅本地改成私有仓库自动备份的完整落地步骤。\n",
+        encoding="utf-8",
+    )
+
+    hits = memory.search("知识库私有仓库同步的完整落地步骤是什么")
+
+    assert hits[0]["path"] == "_raw/private-repository-sync.md"
+
+
 def test_add_accepts_openai_shaped_messages(memory: Memory) -> None:
     result = memory.add(
         [{"role": "user", "content": "we use pytest"},
