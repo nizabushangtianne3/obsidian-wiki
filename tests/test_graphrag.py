@@ -570,6 +570,73 @@ def test_include_raw_without_a_raw_dir_changes_nothing(vault):
     assert [c["page"] for c in after["candidates"]] == [c["page"] for c in before["candidates"]]
 
 
+def test_a_raw_note_does_not_outrank_the_page_that_covers_the_question(tmp_path):
+    """A rough note is evidence, not the distilled answer.
+
+    The note quotes the incident end to end and therefore scores higher on the
+    words of the question. The distilled page is the one that actually covers
+    the topic, so it has to lead — otherwise the agent reads the incident log
+    instead of the concept and never learns the topic.
+    """
+    (tmp_path / "concepts").mkdir(parents=True)
+    _page(tmp_path, "concepts/sync-architecture", title="Sync architecture",
+          summary="Knowledge vault sync to GitHub private repository over a local proxy.",
+          tags=["sync"], tier="core")
+    raw = tmp_path / "_raw" / "2026-12-14-sync-setup.md"
+    raw.parent.mkdir(parents=True)
+    raw.write_text(
+        "---\n"
+        "title: Sync setup notes\n"
+        "summary: Knowledge vault sync to GitHub private repository setup details "
+        "with network path and retry behaviour.\n"
+        "---\n"
+        "# Sync setup notes\n"
+        "Knowledge vault sync to GitHub private repository over a local proxy.\n",
+        encoding="utf-8",
+    )
+
+    result = query(tmp_path, "knowledge vault sync to GitHub private repository")
+    pages = [c["page"] for c in result["candidates"]]
+
+    assert pages[0] == "concepts/sync-architecture.md"
+    assert "_raw/2026-12-14-sync-setup.md" in pages
+
+
+def test_a_raw_note_that_holds_the_only_answer_is_not_demoted(tmp_path):
+    """Demotion must not cost recall.
+
+    When no distilled page covers the question, the note *is* the answer: it
+    matched four of the question's words while the only rival matched one
+    incidental word. A shared word is not competition, so the note keeps the
+    lead.
+    """
+    (tmp_path / "concepts").mkdir(parents=True)
+    _page(tmp_path, "concepts/token-bucket", title="Token bucket",
+          summary="A rate limiting algorithm holding a refilling bucket of tokens.",
+          tags=["api"], tier="core")
+    raw = tmp_path / "_raw" / "2026-05-11-pricing-spike.md"
+    raw.parent.mkdir(parents=True)
+    raw.write_text(
+        "---\n"
+        "title: Pricing spike notes\n"
+        "summary: The per-client bucket was enforced at 30 rps instead of the "
+        "negotiated 60 rps because the tier label was missing from the request "
+        "header the internal test harness sends.\n"
+        "---\n"
+        "# Pricing spike notes\n"
+        "The per-client bucket was enforced at 30 rps instead of the negotiated 60 rps.\n",
+        encoding="utf-8",
+    )
+
+    result = query(
+        tmp_path,
+        "what made the per-client bucket cap at 30 instead of the negotiated 60?",
+    )
+    pages = [c["page"] for c in result["candidates"]]
+
+    assert pages[0] == "_raw/2026-05-11-pricing-spike.md"
+
+
 def _scoped_vault(root):
     for rel, links in (("projects/acme/zebra.md", ""), ("other/hub.md", "[[other/x]] [[other/y]]"), ("other/x.md", ""), ("other/y.md", "")):
         f = root / rel
