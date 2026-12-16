@@ -69,7 +69,7 @@ Output fields:
 - **`should_read`**: the pages most worth opening — start here instead of speculatively reading many files. For a multi-term query, a candidate must match at least two distinct terms before it is recommended; one incidental overlap stays visible in `candidates` but is not worth opening. A single-term query keeps its exact match.
 - **`path`**: for multi-hop queries, the shortest wikilink path between the two concepts
 - **`god_nodes_relevant`**: hub pages related to your query terms — always useful context
-- **`index_only`**: if `true`, the top candidate's summary already answers the question — skip page reads
+- **`index_only`**: `true` means the computed graph answer is complete or candidates exist but none is strong enough to justify a body read. No candidates is reported separately as no retrieval evidence. A lexical summary never proves a direct question is answered
 - **`temporal`**: `as_of`, `retrievable`, `excluded_historical` — how many pages the event-time filter held back (see below)
 
 **Structural intents** — these are answered entirely from the graph. The user's phrasing routes automatically:
@@ -87,7 +87,7 @@ Report the `graph` payload directly — do **not** re-derive it by reading pages
 **Decision tree:**
 
 1. If `graph` is non-null → the structural answer is complete. Report it and stop; no page reads.
-2. If `index_only: true` → answer directly from `candidates[0].summary`. Skip Steps 1–4, go to Step 5.
+2. If `index_only: true` → use the computed graph answer when present; otherwise report that no page has enough evidence for a body read. Summaries remain retrieval hints, not a substitute for the answer in the body.
 3. If `answer_type == "path"` and `path` is non-empty → the connection is in `path`. Read only those pages.
 4. Otherwise → open only `should_read` pages (not all candidates). This replaces the speculative 5–10 page reads the old flow required.
 

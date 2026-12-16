@@ -329,15 +329,24 @@ class TestQuery:
         result = query(simple_vault, "How is transformer connected to embedding?")
         assert result["answer_type"] == "path"
 
-    def test_index_only_on_exact_with_summary(self, simple_vault):
+    def test_exact_title_match_still_recommends_the_body(self, simple_vault):
         result = query(simple_vault, "Transformer Architecture")
-        # Title exact match + summary → index_only should be True
-        assert result["index_only"] is True
+        assert result["index_only"] is False
+        assert result["should_read"] == ["transformer.md"]
 
-    def test_should_read_empty_when_index_only(self, simple_vault):
-        result = query(simple_vault, "Transformer Architecture")
-        if result["index_only"]:
-            assert result["should_read"] == []
+    def test_multi_term_question_does_not_stop_at_a_high_scoring_summary(self, tmp_path):
+        (tmp_path / "concepts").mkdir(parents=True)
+        _page(
+            tmp_path,
+            "concepts/sync-guide",
+            title="Vault sync",
+            summary="Vault sync stores knowledge remotely.",
+        )
+
+        result = query(tmp_path, "vault sync network path")
+
+        assert result["should_read"] == ["concepts/sync-guide.md"]
+        assert result["index_only"] is False
 
     def test_empty_vault(self, vault):
         result = query(vault, "anything")

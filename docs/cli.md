@@ -327,6 +327,11 @@ classification, which is how the structural intents are covered.
 | `should_read_precision` | What fraction of pages the agent is told to open are wanted — the token-waste metric |
 | `should_read_redundancy` | What fraction of reading recommendations repeat a body already recommended earlier; ranking is unchanged and duplicates do not consume reading slots |
 
+For direct questions, `index_only` does not infer that a high-scoring summary
+answers the whole question. Strong candidates retain their `should_read`
+recommendations so the agent can verify the body; structural graph answers and
+queries with no strong evidence remain index-only.
+
 Gate any of them in CI with `--min-recall` (recall@5), `--min-mrr`, or
 `--min-intent`, and cap repeated reading with `--max-redundancy` (normally `0`).
 Minimum-gate failures say `below threshold`; maximum-gate failures say
@@ -340,12 +345,12 @@ gated by `tests/test_evaluate.py`. Current baseline on the pure-lexical index:
 
 | Metric | Score |
 |---|---|
-| recall@1 | 0.850 |
-| recall@3 | 0.950 |
-| recall@5 | 0.950 |
-| mrr | 0.900 |
+| recall@1 | 0.870 |
+| recall@3 | 0.957 |
+| recall@5 | 0.957 |
+| mrr | 0.913 |
 | intent_accuracy | 1.000 |
-| should_read_precision | 0.444 |
+| should_read_precision | 0.746 |
 
 ```bash
 obsidian-wiki eval --vault tests/fixtures/bench/vault --gold tests/fixtures/bench/gold.jsonl --verbose

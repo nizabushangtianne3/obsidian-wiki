@@ -892,19 +892,10 @@ def query(
 
     candidates = rank_candidates(retrievable, terms, top_n=top_n)
 
-    # Decide whether page reads are needed
-    top_candidate = candidates[0] if candidates else None
-    index_only = False
-    if top_candidate and top_candidate["score"] >= 10.0 and top_candidate["summary"]:
-        # A high absolute score alone isn't enough evidence: on a well-linked
-        # page even noise terms can clear 10.0 via the degree bonus and tier
-        # weight. Require the top candidate to also clearly lead the runner-up
-        # — a real topical hit does; noise scores cluster together.
-        runner_up = candidates[1]["score"] if len(candidates) > 1 else 0.0
-        if runner_up == 0.0 or top_candidate["score"] >= 2 * runner_up:
-            index_only = True  # Exact title match with a summary — likely answerable from index
-    if graph_answer is not None:
-        index_only = True  # structural answers are complete without page reads
+    # Structural answers are computed from the graph. A lexical summary is
+    # retrieval metadata, not proof that a multi-term question is answered:
+    # the details may exist only in the body, so direct queries keep reading.
+    index_only = graph_answer is not None
 
     distinct_terms = {term.lower() for term in terms}
     required_matches = min(MIN_MATCHED_TERMS, len(distinct_terms))
@@ -924,6 +915,7 @@ def query(
             )
         limit = max_should_read + (2 if path_result else 0)
         should_read = _distinct_reading_list(reading_candidates, limit)
+    index_only = graph_answer is not None or (bool(candidates) and not should_read)
 
     return {
         # What this answer searched, so an agent can tell "nothing there" from "looked in the wrong place".

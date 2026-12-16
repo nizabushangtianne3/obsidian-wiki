@@ -273,7 +273,7 @@ def test_should_read_redundancy_is_unmeasured_without_a_should_read(tmp_path: Pa
     _page(vault, "concepts/alpha.md", "Alpha.")
 
     report = run_eval(vault, [
-        {"q": "alpha", "expect": ["concepts/alpha.md"], "intent": None, "as_of": None},
+        {"q": "configuration deployment", "expect": ["concepts/alpha.md"], "intent": None, "as_of": None},
     ])
 
     assert report["metrics"]["should_read_redundancy"] is None
@@ -373,6 +373,8 @@ def test_bench_vault_meets_baseline() -> None:
         if report["metrics"][metric] is None or report["metrics"][metric] < floor
     }
     assert not below, f"retrieval regressed (actual, floor): {below}"
+    assert report["scored"]["should_read"] >= 19
+    assert report["metrics"]["should_read_precision"] >= 0.74
 
 
 def test_bench_cjk_vault_meets_baseline() -> None:
@@ -384,6 +386,8 @@ def test_bench_cjk_vault_meets_baseline() -> None:
         if report["metrics"][metric] is None or report["metrics"][metric] < floor
     }
     assert not below, f"Chinese retrieval regressed (actual, floor): {below}"
+    assert report["scored"]["should_read"] == 7
+    assert report["metrics"]["should_read_precision"] >= 0.50
 
 
 def test_bench_gold_sets_expect_pages_that_exist() -> None:
