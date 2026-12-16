@@ -66,7 +66,7 @@ Output fields:
 - **`answer_type`**: `direct` | `path` | `list` | `gap` | `impact` | `bridges` | `hubs` | `clusters` | `surprising` — shapes what to do next. The last five are **structural intents**: the question is about the shape of the vault, and the answer comes back fully computed in `graph` (see below) with no page reads at all.
 - **`graph`**: present only for structural intents — the computed answer. `null` otherwise.
 - **`candidates`**: top-ranked pages by title/tag/summary match + degree, with scores and summaries
-- **`should_read`**: the pages most worth opening — start here instead of speculatively reading many files
+- **`should_read`**: the pages most worth opening — start here instead of speculatively reading many files. For a multi-term query, a candidate must match at least two distinct terms before it is recommended; one incidental overlap stays visible in `candidates` but is not worth opening. A single-term query keeps its exact match.
 - **`path`**: for multi-hop queries, the shortest wikilink path between the two concepts
 - **`god_nodes_relevant`**: hub pages related to your query terms — always useful context
 - **`index_only`**: if `true`, the top candidate's summary already answers the question — skip page reads

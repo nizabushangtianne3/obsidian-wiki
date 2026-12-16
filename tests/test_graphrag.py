@@ -637,6 +637,67 @@ def test_a_raw_note_that_holds_the_only_answer_is_not_demoted(tmp_path):
     assert pages[0] == "_raw/2026-05-11-pricing-spike.md"
 
 
+def test_a_single_term_overlap_is_not_recommended_for_reading(tmp_path):
+    (tmp_path / "concepts").mkdir(parents=True)
+    _page(tmp_path, "concepts/runtime-config", title="Runtime configuration",
+          summary="Reference for runtime configuration options.", tags=["runtime"])
+
+    result = query(tmp_path, "configuration deployment")
+
+    assert [c["page"] for c in result["candidates"]] == ["concepts/runtime-config.md"]
+    assert result["should_read"] == []
+
+
+def test_two_term_matches_remain_recommended_for_reading(tmp_path):
+    (tmp_path / "concepts").mkdir(parents=True)
+    _page(tmp_path, "concepts/deployment-guide", title="Deployment guide",
+          summary="Reference for deployment configuration options.")
+
+    result = query(tmp_path, "configuration deployment")
+
+    assert result["should_read"] == ["concepts/deployment-guide.md"]
+
+
+def test_a_single_term_query_can_still_be_recommended(tmp_path):
+    (tmp_path / "concepts").mkdir(parents=True)
+    _page(tmp_path, "concepts/runtime-config", title="Runtime configuration",
+          summary="Reference for runtime configuration options.")
+
+    result = query(tmp_path, "configuration")
+
+    assert result["should_read"] == ["concepts/runtime-config.md"]
+
+
+def test_a_repeated_single_term_query_can_still_be_recommended(tmp_path):
+    (tmp_path / "concepts").mkdir(parents=True)
+    _page(tmp_path, "concepts/runtime-config", title="Runtime configuration",
+          summary="Reference for runtime configuration options.")
+
+    result = query(tmp_path, "configuration configuration")
+
+    assert result["should_read"] == ["concepts/runtime-config.md"]
+
+
+def test_a_raw_note_with_the_only_two_term_answer_is_recommended(tmp_path):
+    raw = tmp_path / "_raw" / "2026-12-15-pricing-experiments.md"
+    raw.parent.mkdir(parents=True)
+    raw.write_text(
+        "---\n"
+        "title: Pricing experiments\n"
+        "---\n"
+        "# Pricing experiments\n"
+        "Rate limiting pricing experiments and API tiers.\n",
+        encoding="utf-8",
+    )
+
+    result = query(tmp_path, "pricing experiments")
+
+    assert [c["page"] for c in result["candidates"]] == [
+        "_raw/2026-12-15-pricing-experiments.md"
+    ]
+    assert result["should_read"] == ["_raw/2026-12-15-pricing-experiments.md"]
+
+
 def _scoped_vault(root):
     for rel, links in (("projects/acme/zebra.md", ""), ("other/hub.md", "[[other/x]] [[other/y]]"), ("other/x.md", ""), ("other/y.md", "")):
         f = root / rel

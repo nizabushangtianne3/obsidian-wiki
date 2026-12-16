@@ -200,6 +200,9 @@ def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
 _TIER_WEIGHT = {"core": 1.3, "supporting": 1.0, "peripheral": 0.7}
 
 
+MIN_MATCHED_TERMS = 2
+
+
 def _score(slug: str, entry: dict, terms: list[str]) -> float:
     return _score_detail(slug, entry, terms)[0]
 
@@ -797,6 +800,7 @@ def query(
         }
 
     answer_type, terms = classify_query(question)
+    terms = list(dict.fromkeys(terms))
     # Hubs, bridges, impact and path questions walk the whole graph, so with a folder
     # scope they would hand back pages from outside it. Scoped queries are ranked search only.
     if prefix and answer_type != "direct":
@@ -887,6 +891,14 @@ def query(
             if p not in should_read:
                 should_read.append(p)
         should_read = should_read[:max_should_read + 2]
+
+    distinct_terms = {term.lower() for term in terms}
+    required_matches = min(MIN_MATCHED_TERMS, len(distinct_terms))
+    strong_pages = {
+        c["page"] for c in candidates
+        if len(c.get("matched_terms") or ()) >= required_matches
+    }
+    should_read = [p for p in should_read if p in strong_pages or p in path_result]
 
     return {
         # What this answer searched, so an agent can tell "nothing there" from "looked in the wrong place".
