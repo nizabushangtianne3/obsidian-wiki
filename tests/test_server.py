@@ -443,6 +443,22 @@ def test_mcp_subcommand_serves_the_vault_over_stdio(tmp_path, monkeypatch):
     assert "The moon pulls the sea." in page.content[0].text
 
 
+def test_mcp_instructions_preserve_body_evidence(client):
+    server = sys.modules["obsidian_wiki.server"]
+
+    assert "every path in should_read" in server._INSTRUCTIONS_READ
+    assert "graph is non-null" in server._INSTRUCTIONS_READ
+    assert "summary is not body evidence" in server._INSTRUCTIONS_READ
+
+
+def test_search_tool_description_tells_the_agent_which_pages_to_read(client):
+    server = sys.modules["obsidian_wiki.server"]
+    tool = next(tool for tool in server._TOOLS if tool[0] == "memory_search")
+
+    assert "Read every path in should_read" in tool[2]
+    assert "candidates without should_read paths are only clues" in tool[2]
+
+
 @pytest.fixture
 def ui_config(tmp_path, monkeypatch):
     """A private global config dir holding one named vault, for the viewer's tools."""

@@ -522,7 +522,7 @@ _EDITS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_worl
 
 #: (name, function, description, annotations, read-only?)
 _TOOLS = (
-    ("memory_search", search, "Search the wiki. Returns ranked pages with summaries and a scope block; pass path_prefix (e.g. projects/acme) to search one folder.", _READS, True),
+    ("memory_search", search, "Search the wiki. Read every path in should_read with memory_read before answering: a high-scoring summary is not body evidence. A non-null graph is the complete structural answer; candidates without should_read paths are only clues. Use scope to tell no evidence from a wrong path_prefix (e.g. projects/acme).", _READS, True),
     ("memory_read", read_page_with_backlinks, "Read one wiki page as markdown, by vault-relative path. `backlinks` lists the pages that link to it: read those next for wider context.", _READS, True),
     ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture.", _OVERWRITES, False),
     ("memory_write_many", write_pages, "Write up to 50 pages in one call; all are checked first, so a bad one rejects the batch. Run memory_sync once after.", _OVERWRITES, False),
@@ -556,8 +556,12 @@ _INSTRUCTIONS_READ = (
     "A markdown knowledge vault. At the start of a session call memory_recap (pass `project` when "
     "working in a repo) and treat the result as background about the owner and their open work. "
     "Before answering anything about past work, decisions, or notes, call memory_search, then "
-    "memory_read the pages you need, and cite page paths. memory_context_pack gives a token-bounded "
-    "bundle on one topic. Search is lexical, so try the words the page would use."
+    "memory_read every path in should_read before answering; a high-scoring summary is not body "
+    "evidence. If graph is non-null, report that complete structural answer without page reads. "
+    "Candidates outside should_read are clues, not proof that their summaries answer the question. "
+    "Use backlinks to follow related evidence when needed and cite page paths. "
+    "memory_context_pack gives a token-bounded bundle on one topic. Search is lexical, so try the "
+    "words the page would use."
 )
 _INSTRUCTIONS_WRITE = (
     _INSTRUCTIONS_READ

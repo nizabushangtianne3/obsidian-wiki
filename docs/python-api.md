@@ -57,7 +57,7 @@ A derived title is deliberately dumb: the opening sentence, capped in words and 
 
 The filename keeps letters and digits of every script: `JWT 만료 정책` becomes `jwt-만료-정책.md`. A page that an earlier version saved under an ASCII-only name (`jwt.md`, `note.md`) is still the one updated when you add its exact title to the same category.
 
-`search` is lexical and index-backed. `should_read` is the index's judgement on which results are worth opening in full; the rest are answerable from the summary.
+`search` is lexical and index-backed. Call `get(path)` for every result whose `should_read` is true before answering: a high-scoring summary is not body evidence. Other candidates remain retrieval clues, not proof that their summaries answer the question.
 
 **Lexical means terms must overlap.** Searching `"database choice"` will not find a page that only ever says "Postgres" and "MySQL" — there is no embedding to bridge the paraphrase. Give pages `tags=` and a `summary=` that use the words you will later search for. This is the main thing a semantic index would fix; see the honesty section below.
 

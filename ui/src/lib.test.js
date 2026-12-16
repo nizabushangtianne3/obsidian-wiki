@@ -63,6 +63,14 @@ test('log lines parse into newest-first entries with quoted fields', () => {
   assert.deepEqual(log[1].fields, { a: '1' })
 })
 
+test('agent instructions require body evidence without forcing structural reads', async () => {
+  const { AGENT_INSTRUCTIONS } = await import('./lib.js')
+  assert.match(AGENT_INSTRUCTIONS, /memory_read` every path in `should_read/)
+  assert.match(AGENT_INSTRUCTIONS, /high-scoring summary is not body evidence/)
+  assert.match(AGENT_INSTRUCTIONS, /`graph` is non-null.*without page reads/)
+  assert.match(AGENT_INSTRUCTIONS, /Candidates outside `should_read` are clues/)
+})
+
 test('connect snippets: valid configs, quoted paths, no embedded key', async () => {
   const { connectSnippets } = await import('./lib.js')
   const env = { python: '/Users/a b/.venv/bin/python', vault: "/Users/a b/my 'vault'", url: 'http://127.0.0.1:3114/mcp/', keyRequired: true }
