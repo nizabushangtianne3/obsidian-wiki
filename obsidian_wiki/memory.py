@@ -41,7 +41,13 @@ from typing import Iterable, Optional, Sequence
 from obsidian_wiki import clock
 from obsidian_wiki.cache import advisory_lock
 from obsidian_wiki.provenance import archive_wikilink_relpath
-from obsidian_wiki.vault import BLOCK_SCALAR_RE, FRONTMATTER_RE, iter_md, split_frontmatter
+from obsidian_wiki.vault import (
+    BLOCK_SCALAR_RE,
+    FRONTMATTER_RE,
+    is_redirect_stub,
+    iter_md,
+    split_frontmatter,
+)
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 
 MEMORY_LOCK_NAME = ".memory.lock"
@@ -461,6 +467,8 @@ def scan_pages(vault: Path) -> list:
     pages = []
     for path in iter_md(vault, SKIP_DIRS):
         if path.name in SKIP_FILES and path.parent == vault:
+            continue
+        if is_redirect_stub(path):
             continue
         try:
             pages.append(page_from_path(path, vault))

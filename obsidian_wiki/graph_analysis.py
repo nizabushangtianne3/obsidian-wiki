@@ -48,7 +48,13 @@ from typing import Any
 from obsidian_wiki.links import PageIndex, strip_code
 from obsidian_wiki.provenance import archive_wikilink_relpath
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
-from obsidian_wiki.vault import iter_md, okignore_patterns, okignored, skipped_dir  # noqa: F401 (re-exported)
+from obsidian_wiki.vault import (  # noqa: F401 (re-exported)
+    iter_md,
+    is_redirect_stub,
+    okignore_patterns,
+    okignored,
+    skipped_dir,
+)
 from obsidian_wiki.vault import split_frontmatter
 
 
@@ -116,7 +122,14 @@ SKIP_ROOT_FILES = frozenset({"index", "log", "hot", "_insights"})
 
 
 def is_wiki_page(path: Path, vault: Path) -> bool:
-    """True if `path` is a knowledge page of `vault` (not staging/bookkeeping)."""
+    """True if `path` is a knowledge page of `vault` (not staging/bookkeeping).
+
+    A `redirects_to:` stub is not a knowledge page either. It only points at
+    the canonical page, so indexing it would put the same content in the
+    search results twice — once under the canonical slug and once under the
+    merged-away slug. `wiki-dedup` writes those stubs, so the search index
+    has to skip them or a merge cannot remove a duplicate candidate.
+    """
     try:
         rel = path.relative_to(vault)
     except ValueError:
@@ -124,6 +137,8 @@ def is_wiki_page(path: Path, vault: Path) -> bool:
     if skipped_dir(rel, SKIP_DIRS):
         return False
     if len(rel.parts) == 1 and path.stem in SKIP_ROOT_FILES:
+        return False
+    if is_redirect_stub(path):
         return False
     return True
 

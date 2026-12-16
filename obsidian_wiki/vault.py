@@ -137,3 +137,19 @@ def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
         and not is_instruction_file(path.relative_to(vault))
         and not okignored(path.relative_to(vault), patterns)
     )
+
+
+#: Frontmatter key that marks a merged-away page as a pointer to its canonical
+#: replacement. `wiki-dedup` writes such a stub; it carries no content of its
+#: own, so every reader must skip it instead of indexing the same page twice.
+REDIRECTS_TO_RE = re.compile(r"^redirects_to\s*:.*$", re.MULTILINE)
+
+
+def is_redirect_stub(path: Path) -> bool:
+    """True if `path` is a `redirects_to:` stub rather than a content page."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    frontmatter = split_frontmatter(text)[0]
+    return bool(REDIRECTS_TO_RE.search(frontmatter))

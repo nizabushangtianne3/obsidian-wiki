@@ -13,7 +13,12 @@ from typing import Any, Iterable
 
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 from obsidian_wiki.graph_analysis import iter_raw_pages  # noqa: E402
-from obsidian_wiki.vault import BLOCK_SCALAR_RE, iter_md, split_frontmatter  # noqa: E402
+from obsidian_wiki.vault import (  # noqa: E402
+    BLOCK_SCALAR_RE,
+    is_redirect_stub,
+    iter_md,
+    split_frontmatter,
+)
 
 
 DEFAULT_BUDGET = 8_000
@@ -232,6 +237,8 @@ def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
     pages: list[PageRecord] = []
     for path in iter_md(vault, SKIP_DIRS):
         if path.name in SKIP_FILES:
+            continue
+        if is_redirect_stub(path):
             continue
         page = _page_from_path(path, vault)
         if not public_only or not BLOCKED_PUBLIC_TAGS.intersection(page.tags):

@@ -657,6 +657,44 @@ class TestPageSelection:
     def test_path_outside_vault_is_not_a_page(self, vault, tmp_path):
         assert not is_wiki_page(tmp_path / "elsewhere.md", vault)
 
+    def test_redirect_stub_is_not_a_page(self, vault):
+        """A `redirects_to:` stub carries no content, so it must not be indexed.
+
+        `wiki-dedup` writes such a stub at the merged-away slug. If the search
+        index kept it, a merge would leave the duplicate candidate in place —
+        the very reason the merge was run.
+        """
+        stub = vault / "skills" / "old-name.md"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            '---\ntitle: Old Name\nredirects_to: "[[skills/new-name]]"\n---\n\n'
+            "This page has been merged into [[skills/new-name]].\n"
+        )
+        canonical = vault / "skills" / "new-name.md"
+        canonical.write_text("---\ntitle: New Name\n---\n# New Name\n")
+
+        assert not is_wiki_page(stub, vault)
+        assert iter_pages(vault) == [canonical]
+
+    def test_redirect_stub_is_skipped_by_every_reader(self, vault):
+        """All three readers must agree: query index, recall pages, index.md."""
+        from obsidian_wiki.context_pack import load_pages
+        from obsidian_wiki.memory import scan_pages
+
+        stub = vault / "skills" / "old-name.md"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            '---\ntitle: Old Name\nredirects_to: "[[skills/new-name]]"\n---\n\n'
+            "This page has been merged into [[skills/new-name]].\n"
+        )
+        canonical = vault / "skills" / "new-name.md"
+        canonical.write_text(
+            "---\ntitle: New Name\nsummary: canonical body\n---\n# New Name\n"
+        )
+
+        assert [p.path for p in load_pages(vault)] == ["skills/new-name.md"]
+        assert [p.path for p in scan_pages(vault)] == ["skills/new-name.md"]
+
 
 class TestGraphFingerprint:
     def test_stable_across_calls(self, simple_vault):
