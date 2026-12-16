@@ -16,7 +16,7 @@ from obsidian_wiki.sync import configure_sync, get_remote, run_sync, run_undo
 
 def _git(repo_dir: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo_dir), *args], check=True,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 @pytest.fixture
