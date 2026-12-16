@@ -2966,6 +2966,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
                 "min_recall": args.min_recall,
                 "min_mrr": args.min_mrr,
                 "min_intent": args.min_intent,
+                "max_redundancy": args.max_redundancy,
             },
         )
     except GoldError as exc:
@@ -4442,6 +4443,11 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--min-recall", type=float, help="fail below this recall@5 (CI gate)")
     ev.add_argument("--min-mrr", type=float, help="fail below this MRR")
     ev.add_argument("--min-intent", type=float, help="fail below this intent accuracy")
+    ev.add_argument(
+        "--max-redundancy",
+        type=float,
+        help="fail above this fraction of duplicate bodies in should_read",
+    )
     ev.add_argument("--verbose", action="store_true", help="list every missed case")
     ev.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     ev.add_argument("--pretty", action="store_true", help="pretty-print JSON output")

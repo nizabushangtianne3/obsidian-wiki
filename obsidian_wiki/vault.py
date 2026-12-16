@@ -37,6 +37,21 @@ def split_frontmatter(text: str) -> tuple[str, str]:
     return (match.group(1), text[match.end():]) if match else ("", text)
 
 
+_NESTED_FRONTMATTER_RE = re.compile(r"\A\s*---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
+
+
+def body_fingerprint(text: str) -> str:
+    """Canonical body text used to detect the same knowledge under two paths.
+
+    Only the body participates: dates and tags in frontmatter must not make two
+    identical bodies look different. Some ingests left a second frontmatter
+    block in the body; strip that metadata too before normalizing whitespace.
+    """
+    body = split_frontmatter(text)[1]
+    body = _NESTED_FRONTMATTER_RE.sub("", body)
+    return " ".join(body.split())
+
+
 def okignore_patterns(vault: Path) -> list[str]:
     """Patterns from the vault-root `.okignore` (gitignore syntax, subset)."""
     try:

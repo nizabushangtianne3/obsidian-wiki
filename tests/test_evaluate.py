@@ -13,10 +13,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from obsidian_wiki.evaluate import GoldError, load_goldset, render_text, run_eval
+from obsidian_wiki.evaluate import (
+    GoldError,
+    _redundant_pages,
+    load_goldset,
+    render_text,
+    run_eval,
+)
 
 BENCH = Path(__file__).parent / "fixtures" / "bench"
 BENCH_VAULT = BENCH / "vault"
@@ -71,6 +78,29 @@ def _page(vault: Path, relpath: str, summary: str) -> None:
             f"summary: {summary}",
             "---",
             f"# {path.stem}",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _page_with_body(
+    vault: Path, relpath: str, summary: str, body: str, *, title: str | None = None
+) -> None:
+    """A page whose body is supplied, so two slugs can carry the same text."""
+    path = vault / relpath
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "\n".join([
+            "---",
+            f"title: {title or path.stem}",
+            "category: concepts",
+            "tags: [test]",
+            "sources: [manual]",
+            "created: 2026-01-01",
+            "updated: 2026-01-01",
+            f"summary: {summary}",
+            "---",
+            body,
         ]) + "\n",
         encoding="utf-8",
     )
@@ -144,6 +174,109 @@ def test_recall_and_mrr_reflect_rank(tmp_path: Path) -> None:
     assert report["metrics"]["recall@1"] == 0.0
     assert report["metrics"]["recall@3"] == 1.0
     assert report["metrics"]["mrr"] == 0.5
+
+
+def test_query_deduplicates_should_read_and_the_redundancy_metric_is_zero(tmp_path: Path) -> None:
+    """A duplicate is removed and its reading slot goes to different evidence."""
+    vault = tmp_path / "vault"
+    body = "# Shared\n\nThe same knowledge, written twice."
+    _page_with_body(vault, "concepts/alpha.md", "Alpha topic.", body)
+    _page_with_body(vault, "concepts/alpha-copy.md", "Alpha topic.", body)
+    _page_with_body(vault, "concepts/beta.md", "Alpha topic.", "# Beta\n\nDifferent knowledge.")
+
+    report = run_eval(vault, [
+        {"q": "alpha topic shared knowledge", "expect": ["concepts/alpha.md"], "intent": None, "as_of": None},
+    ])
+
+    assert report["metrics"]["should_read_redundancy"] == 0.0
+    assert report["cases_detail"][0]["redundant"] == 0
+
+
+def test_redundant_pages_counts_only_repeated_known_bodies() -> None:
+    fingerprints = {"a.md": "same", "b.md": "same", "c.md": "different"}
+
+    assert _redundant_pages(["a.md", "b.md", "c.md", "unindexed.md"], fingerprints) == 1
+
+
+def test_redundancy_maximum_gates_status_and_rendering(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page_with_body(
+        vault, "concepts/alpha.md", "Alpha topic.", "# Alpha\n\nA distinct body.", title="Topic reference"
+    )
+    _page_with_body(
+        vault, "concepts/beta.md", "Alpha topic.", "# Beta\n\nAnother distinct body.", title="Topic reference"
+    )
+
+    cases = [{"q": "topic reference", "expect": ["concepts/alpha.md"], "intent": None, "as_of": None}]
+    report = run_eval(vault, cases, thresholds={"max_redundancy": 0.0})
+
+    assert report["status"] == "pass"
+    assert report["max_thresholds"] == {"should_read_redundancy": 0.0}
+
+    with patch(
+        "obsidian_wiki.graphrag.query",
+        return_value={
+            "candidates": [{"page": "concepts/alpha.md"}, {"page": "concepts/beta.md"}],
+            "should_read": ["concepts/alpha.md", "concepts/beta.md"],
+            "answer_type": "direct",
+        },
+    ), patch(
+        "obsidian_wiki.evaluate._body_fingerprints",
+        return_value={"concepts/alpha.md": "same", "concepts/beta.md": "same"},
+    ):
+        excessive = run_eval(vault, cases, thresholds={"max_redundancy": 0.0})
+
+    assert excessive["metrics"]["should_read_redundancy"] == 0.5
+    assert excessive["violations"] == [
+        {
+            "metric": "should_read_redundancy",
+            "threshold": 0.0,
+            "actual": 0.5,
+            "kind": "max",
+        }
+    ]
+    assert "above maximum: should_read_redundancy 0.500 > 0.000" in render_text(excessive)
+
+    unmeasured = run_eval(
+        vault,
+        [{"q": "what clusters do I have?", "expect": [], "intent": "clusters", "as_of": None}],
+        thresholds={"max_redundancy": 0.0},
+    )
+    assert unmeasured["status"] == "fail"
+    assert unmeasured["violations"] == [
+        {
+            "metric": "should_read_redundancy",
+            "threshold": 0.0,
+            "actual": None,
+            "kind": "max",
+        }
+    ]
+    assert "above maximum: should_read_redundancy" in render_text(unmeasured)
+
+
+def test_should_read_redundancy_is_zero_for_distinct_pages(tmp_path: Path) -> None:
+    """Different bodies are not redundant, even when both are correct."""
+    vault = tmp_path / "vault"
+    _page_with_body(vault, "concepts/alpha.md", "Alpha topic.", "# Alpha\n\nFirst section about alpha.")
+    _page_with_body(vault, "concepts/beta.md", "Alpha topic.", "# Beta\n\nSecond section about beta.")
+
+    report = run_eval(vault, [
+        {"q": "alpha topic beta", "expect": ["concepts/alpha.md"], "intent": None, "as_of": None},
+    ])
+
+    assert report["metrics"]["should_read_redundancy"] == 0.0
+
+
+def test_should_read_redundancy_is_unmeasured_without_a_should_read(tmp_path: Path) -> None:
+    """No `should_read` means nothing to judge — the metric stays unmeasured."""
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", "Alpha.")
+
+    report = run_eval(vault, [
+        {"q": "alpha", "expect": ["concepts/alpha.md"], "intent": None, "as_of": None},
+    ])
+
+    assert report["metrics"]["should_read_redundancy"] is None
 
 
 def test_a_total_miss_scores_zero_and_is_listed_as_a_failure(tmp_path: Path) -> None:
@@ -297,6 +430,21 @@ def test_eval_cli_exits_one_below_threshold() -> None:
 
     assert result.returncode == 1
     assert "below threshold" in result.stdout
+
+
+def test_eval_cli_exits_one_when_redundancy_is_unmeasurable(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", "Alpha.")
+    gold = _write_gold(tmp_path, [
+        '{"q": "what clusters do I have?", "intent": "clusters"}',
+    ])
+
+    result = _run(
+        "eval", "--vault", str(vault), "--gold", str(gold), "--max-redundancy", "0"
+    )
+
+    assert result.returncode == 1
+    assert "above maximum: should_read_redundancy" in result.stdout
 
 
 def test_eval_cli_defaults_the_gold_set_to_vault_meta(tmp_path: Path) -> None:

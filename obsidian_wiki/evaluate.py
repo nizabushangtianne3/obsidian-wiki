@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from obsidian_wiki.graph_analysis import _slug
+from obsidian_wiki.vault import body_fingerprint
 
 #: Cutoffs reported for recall. 5 is the one to quote — it is what comparable
 #: systems report (LongMemEval-style recall@5) and what an agent actually
@@ -41,9 +42,12 @@ THRESHOLD_METRICS = {
     "min_should_read_precision": "should_read_precision",
 }
 
+MAX_METRICS = {"max_redundancy": "should_read_redundancy"}
+
 __all__ = [
     "RECALL_KS",
     "THRESHOLD_METRICS",
+    "MAX_METRICS",
     "GoldError",
     "default_goldset_path",
     "load_goldset",
@@ -131,6 +135,45 @@ def _first_hit_rank(candidates: Sequence[dict], expect: Iterable[str]) -> "int |
     return None
 
 
+def _body_fingerprints(vault: Path) -> dict[str, str]:
+    """Map every indexed page path to a fingerprint of its body text."""
+    from obsidian_wiki.graphrag import build_index
+
+    try:
+        index = build_index(vault)
+    except OSError:
+        return {}
+    return {
+        entry["path"]: entry.get("body_fingerprint") or body_fingerprint("")
+        for entry in index.values()
+        if entry.get("path")
+    }
+
+
+def _redundant_pages(
+    should_read: Sequence[str],
+    fingerprints: dict[str, str],
+) -> int:
+    """How many `should_read` pages repeat content another page already gave.
+
+    Two pages with the same body are the same knowledge under two slugs, so
+    reading the second one costs the agent a slot and tells it nothing new.
+    This is the signal a pure "correct pages / total pages" ratio misses: it
+    cannot tell a duplicate from a genuinely different supporting page.
+    """
+    seen: set[str] = set()
+    redundant = 0
+    for page in should_read:
+        fingerprint = fingerprints.get(str(page))
+        if not fingerprint:
+            continue
+        if fingerprint in seen:
+            redundant += 1
+            continue
+        seen.add(fingerprint)
+    return redundant
+
+
 def _mean(values: Sequence[float]) -> "float | None":
     return round(sum(values) / len(values), 4) if values else None
 
@@ -156,7 +199,9 @@ def run_eval(
     hits_at: dict[int, list[float]] = {k: [] for k in RECALL_KS}
     intent_scores: list[float] = []
     precision_scores: list[float] = []
+    redundancy_scores: list[float] = []
     details: list[dict[str, Any]] = []
+    fingerprints = _body_fingerprints(vault)
 
     for case in cases:
         result = query(
@@ -191,6 +236,9 @@ def run_eval(
                     wanted |= _page_keys(item)
                 hit = sum(1 for page in should_read if _page_keys(page) & wanted)
                 precision_scores.append(hit / len(should_read))
+                redundant = _redundant_pages(should_read, fingerprints)
+                redundancy_scores.append(redundant / len(should_read))
+                detail["redundant"] = redundant
 
         if case["intent"]:
             got_intent = result.get("answer_type")
@@ -207,6 +255,7 @@ def run_eval(
     metrics["mrr"] = _mean(reciprocal_ranks)
     metrics["intent_accuracy"] = _mean(intent_scores)
     metrics["should_read_precision"] = _mean(precision_scores)
+    metrics["should_read_redundancy"] = _mean(redundancy_scores)
 
     thresholds = thresholds or {}
     violations = [
@@ -219,6 +268,17 @@ def run_eval(
         if (limit := thresholds.get(flag)) is not None
         and (metrics.get(metric) is None or metrics[metric] < limit)
     ]
+    violations.extend(
+        {
+            "metric": metric,
+            "threshold": limit,
+            "actual": metrics.get(metric),
+            "kind": "max",
+        }
+        for flag, metric in MAX_METRICS.items()
+        if (limit := thresholds.get(flag)) is not None
+        and (metrics.get(metric) is None or metrics[metric] > limit)
+    )
 
     return {
         "status": "fail" if violations else "pass",
@@ -234,6 +294,11 @@ def run_eval(
             THRESHOLD_METRICS[flag]: limit
             for flag, limit in thresholds.items()
             if flag in THRESHOLD_METRICS and limit is not None
+        },
+        "max_thresholds": {
+            MAX_METRICS[flag]: limit
+            for flag, limit in thresholds.items()
+            if flag in MAX_METRICS and limit is not None
         },
         "violations": violations,
         "failures": [d for d in details if d["failed"]],
@@ -259,6 +324,7 @@ def render_text(report: "dict[str, Any]", *, verbose: bool = False) -> str:
     lines.append(f"mrr                  {_fmt(metrics['mrr'])}")
     lines.append(f"intent_accuracy      {_fmt(metrics['intent_accuracy'])}")
     lines.append(f"should_read_precision {_fmt(metrics['should_read_precision'])}")
+    lines.append(f"should_read_redundancy {_fmt(metrics['should_read_redundancy'])}")
 
     failures = report["failures"]
     if failures:
@@ -279,10 +345,16 @@ def render_text(report: "dict[str, Any]", *, verbose: bool = False) -> str:
             lines.append(f"  ... {len(failures) - len(shown)} more (--verbose to list)")
 
     for violation in report["violations"]:
-        lines.append(
-            f"below threshold: {violation['metric']} "
-            f"{_fmt(violation['actual'])} < {violation['threshold']:.3f}"
-        )
+        if violation.get("kind") == "max":
+            lines.append(
+                f"above maximum: {violation['metric']} "
+                f"{_fmt(violation['actual'])} > {violation['threshold']:.3f}"
+            )
+        else:
+            lines.append(
+                f"below threshold: {violation['metric']} "
+                f"{_fmt(violation['actual'])} < {violation['threshold']:.3f}"
+            )
 
     lines.append("")
     lines.append(f"status: {report['status']}")

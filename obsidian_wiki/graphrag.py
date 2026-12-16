@@ -57,7 +57,7 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
 )
 from obsidian_wiki.links import PageIndex, strip_code  # noqa: E402
 from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
-from obsidian_wiki.vault import BLOCK_SCALAR_RE  # noqa: E402
+from obsidian_wiki.vault import BLOCK_SCALAR_RE, body_fingerprint  # noqa: E402
 from obsidian_wiki.temporal import is_current, parse_date, superseded_target  # noqa: E402
 
 __all__ = ["SKIP_DIRS", "SKIP_ROOT_FILES", "build_index", "classify_query",
@@ -154,6 +154,7 @@ def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
             "category": category,
             "tier": tier,
             "path": page.relative_to(vault).as_posix(),
+            "body_fingerprint": body_fingerprint(text),
             # Event-time validity (see obsidian_wiki.temporal). Absent on every
             # page that doesn't opt in, which `is_current` reads as "current".
             "valid_from": _extract_scalar(front, "valid_from"),
@@ -196,6 +197,26 @@ def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 # Scoring / ranking
 # ---------------------------------------------------------------------------
+
+
+def _distinct_reading_list(candidates: list[dict], limit: int) -> list[str]:
+    """Fill reading slots with distinct bodies, preserving score order.
+
+    Ranked candidates remain unchanged: a duplicate can still be the right
+    answer. Only the pages the agent is asked to open are filtered, and the
+    next different candidate takes a duplicate's slot.
+    """
+    seen: set[str] = set()
+    reading: list[str] = []
+    for candidate in candidates:
+        fingerprint = candidate.get("body_fingerprint") or candidate["page"]
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        reading.append(candidate["page"])
+        if len(reading) == limit:
+            break
+    return reading
 
 _TIER_WEIGHT = {"core": 1.3, "supporting": 1.0, "peripheral": 0.7}
 
@@ -308,6 +329,7 @@ def rank_candidates(
             "summary": entry["summary"],
             "tier": entry["tier"],
             "in_degree": len(entry["in_links"]),
+            "body_fingerprint": entry.get("body_fingerprint", ""),
         }
         for slug, entry in index.items()
     ]
@@ -884,21 +906,24 @@ def query(
     if graph_answer is not None:
         index_only = True  # structural answers are complete without page reads
 
-    should_read = [c["page"] for c in candidates[:max_should_read] if not index_only]
-    if path_result and not index_only:
-        # Add path pages to should_read, deduplicated
-        for p in path_result:
-            if p not in should_read:
-                should_read.append(p)
-        should_read = should_read[:max_should_read + 2]
-
     distinct_terms = {term.lower() for term in terms}
     required_matches = min(MIN_MATCHED_TERMS, len(distinct_terms))
     strong_pages = {
         c["page"] for c in candidates
         if len(c.get("matched_terms") or ()) >= required_matches
     }
-    should_read = [p for p in should_read if p in strong_pages or p in path_result]
+    should_read: list[str] = []
+    if not index_only:
+        reading_candidates = [c for c in candidates if c["page"] in strong_pages]
+        if path_result:
+            by_page = {c["page"]: c for c in candidates}
+            path_candidates = rank_candidates(index, [], top_n=len(index))
+            by_page.update({c["page"]: c for c in path_candidates})
+            reading_candidates.extend(
+                by_page[page] for page in path_result if page in by_page
+            )
+        limit = max_should_read + (2 if path_result else 0)
+        should_read = _distinct_reading_list(reading_candidates, limit)
 
     return {
         # What this answer searched, so an agent can tell "nothing there" from "looked in the wrong place".

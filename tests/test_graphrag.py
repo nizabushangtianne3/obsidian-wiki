@@ -698,6 +698,58 @@ def test_a_raw_note_with_the_only_two_term_answer_is_recommended(tmp_path):
     assert result["should_read"] == ["_raw/2026-12-15-pricing-experiments.md"]
 
 
+def test_should_read_deduplicates_raw_and_distilled_bodies_and_backfills(tmp_path):
+    shared_body = "# Shared evidence\n\nThe same deployment facts.\n"
+    for relpath, title in (
+        ("concepts/deployment-a.md", "Deployment alpha"),
+        ("_raw/deployment-copy.md", "Deployment alpha copy"),
+        ("concepts/deployment-b.md", "Deployment beta"),
+    ):
+        page = tmp_path / relpath
+        page.parent.mkdir(parents=True, exist_ok=True)
+        body = (
+            shared_body
+            if relpath != "concepts/deployment-b.md"
+            else "# Independent evidence\n\nDifferent deployment facts.\n"
+        )
+        page.write_text(
+            f"---\ntitle: {title}\nsummary: Shared deployment configuration evidence.\n---\n{body}",
+            encoding="utf-8",
+        )
+
+    result = query(tmp_path, "shared deployment configuration", max_should_read=2)
+
+    assert result["should_read"] == [
+        "concepts/deployment-a.md",
+        "concepts/deployment-b.md",
+    ]
+    assert len(result["candidates"]) == 3
+
+
+def test_path_reading_deduplicates_a_middle_node_outside_the_candidates(tmp_path):
+    for relpath, title, body, link in (
+        ("concepts/alpha.md", "Alpha", "Shared body", "middle"),
+        ("concepts/middle.md", "Middle", "Shared body", "beta"),
+        ("_raw/beta.md", "Beta", "Different body", ""),
+    ):
+        page = tmp_path / relpath
+        page.parent.mkdir(parents=True, exist_ok=True)
+        link_line = f"[[{link}]]\n" if link else ""
+        page.write_text(
+            f"---\ntitle: {title}\nsummary: {title} bridge topic\n---\n# {title}\n{body}\n{link_line}",
+            encoding="utf-8",
+        )
+
+    result = query(tmp_path, "how is alpha connected to beta", top_n=2)
+
+    assert result["path"] == ["concepts/alpha.md", "concepts/middle.md", "_raw/beta.md"]
+    assert [candidate["page"] for candidate in result["candidates"]] == [
+        "_raw/beta.md",
+        "concepts/alpha.md",
+    ]
+    assert result["should_read"] == ["concepts/alpha.md", "_raw/beta.md"]
+
+
 def _scoped_vault(root):
     for rel, links in (("projects/acme/zebra.md", ""), ("other/hub.md", "[[other/x]] [[other/y]]"), ("other/x.md", ""), ("other/y.md", "")):
         f = root / rel

@@ -16,7 +16,7 @@ from obsidian_wiki.graph_analysis import iter_pages
 from obsidian_wiki.lint import lint_vault
 from obsidian_wiki.memory import scan_pages
 from obsidian_wiki.trust import iter_trust_pages
-from obsidian_wiki.vault import iter_md, split_frontmatter
+from obsidian_wiki.vault import body_fingerprint, iter_md, split_frontmatter
 
 PAGE = (
     "---\ntitle: T\ncategory: concepts\ntags: [a]\nsources: []\n"
@@ -33,6 +33,17 @@ def _write(vault: Path, rel: str, text: str = PAGE) -> None:
 def test_split_frontmatter_handles_crlf() -> None:
     assert split_frontmatter(PAGE.replace("\n", "\r\n"))[0].startswith("title: T")
     assert split_frontmatter("no frontmatter") == ("", "no frontmatter")
+
+
+def test_body_fingerprint_ignores_frontmatter_nested_metadata_and_whitespace() -> None:
+    first = "---\ntitle: First\nupdated: 2026-01-01\n---\n# Shared\n\nA   body.\n"
+    second = (
+        "---\r\ntitle: Second\r\ntags: [other]\r\n---\r\n"
+        "---\r\ntitle: Nested metadata\r\n---\r\n"
+        "# Shared\r\nA body.\r\n"
+    )
+
+    assert body_fingerprint(first) == body_fingerprint(second) == "# Shared A body."
 
 
 def test_every_walker_honors_okignore_and_hidden_dirs(tmp_path: Path) -> None:

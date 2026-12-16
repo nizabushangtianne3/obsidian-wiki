@@ -299,6 +299,7 @@ write, so a ranking change gets compared to a number instead of eyeballed.
 obsidian-wiki eval                                    # uses <vault>/_meta/eval.jsonl
 obsidian-wiki eval --gold bench/gold.jsonl --verbose
 obsidian-wiki eval --min-recall 0.9 --json            # CI gate; exit 1 below it
+obsidian-wiki eval --max-redundancy 0 --json          # fail on repeated reading
 ```
 
 The gold set is JSONL, one case per line. Blank lines and `#` comments are skipped:
@@ -324,9 +325,12 @@ classification, which is how the structural intents are covered.
 | `mrr` | Mean reciprocal rank of the first expected hit |
 | `intent_accuracy` | Did `classify_query` pick the right answer type |
 | `should_read_precision` | What fraction of pages the agent is told to open are wanted — the token-waste metric |
+| `should_read_redundancy` | What fraction of reading recommendations repeat a body already recommended earlier; ranking is unchanged and duplicates do not consume reading slots |
 
 Gate any of them in CI with `--min-recall` (recall@5), `--min-mrr`, or
-`--min-intent`. A metric with no cases to average reads `n/a` and **fails** its
+`--min-intent`, and cap repeated reading with `--max-redundancy` (normally `0`).
+Minimum-gate failures say `below threshold`; maximum-gate failures say
+`above maximum`. A metric with no cases to average reads `n/a` and **fails** its
 threshold rather than passing vacuously.
 
 ### The bundled benchmark
