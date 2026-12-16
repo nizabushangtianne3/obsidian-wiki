@@ -245,7 +245,7 @@ class Memory:
         from obsidian_wiki import graphrag
 
         found = graphrag.query(self.vault, query, top_n=limit)
-        should_read = {str(p).removesuffix(".md") for p in (found.get("should_read") or [])}
+        should_read = {str(p) for p in (found.get("should_read") or [])}
         results = []
         for candidate in (found.get("candidates") or [])[:limit]:
             page = candidate.get("page", "")
@@ -256,7 +256,7 @@ class Memory:
                 "score": candidate.get("score", 0.0),
                 "tier": candidate.get("tier", ""),
                 # graphrag's judgement on which pages are worth opening in full;
-                # the rest are answerable from the summary alone.
+                # other candidates remain retrieval clues, not summary-only answers.
                 "should_read": page in should_read,
             })
         return results

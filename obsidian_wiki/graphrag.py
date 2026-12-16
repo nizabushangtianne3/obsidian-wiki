@@ -16,7 +16,7 @@ And gets back a JSON response:
   "path": ["page-a", "page-b", "page-c"],   # multi-hop, if applicable
   "god_nodes_relevant": ["page", ...],        # hub pages related to query terms
   "should_read": ["page-a.md", "page-b.md"], # pages worth opening for full detail
-  "index_only": true/false                    # true = answer is complete without page reads
+  "index_only": true/false                    # true = graph answer is complete, or candidates lack strong body evidence
 }
 
 The `should_read` list is the key output: it tells the agent exactly which pages

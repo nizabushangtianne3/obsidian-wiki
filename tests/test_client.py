@@ -91,6 +91,25 @@ def test_search_returns_a_fetchable_path(memory: Memory) -> None:
     assert memory.get(hit["path"]).startswith("---")
 
 
+def test_search_keeps_body_evidence_for_a_multi_term_direct_query(memory: Memory) -> None:
+    memory.add(
+        "PostgreSQL backups run nightly at 02:00 and are retained for thirty days.",
+        title="PostgreSQL backup schedule and retention policy",
+    )
+
+    hit = memory.search("What is the PostgreSQL backup schedule and retention policy?")[0]
+
+    assert hit["should_read"] is True
+
+
+def test_search_does_not_claim_a_weak_candidate_needs_no_body_read(memory: Memory) -> None:
+    memory.add("Partial indexes are a PostgreSQL feature.", title="PostgreSQL partial indexes")
+
+    hit = memory.search("postgres nonexistent")[0]
+
+    assert hit["should_read"] is False
+
+
 def test_search_includes_raw_notes_by_default(memory: Memory) -> None:
     raw = memory.vault / "_raw" / "private-repository-sync.md"
     raw.parent.mkdir(parents=True, exist_ok=True)
