@@ -418,6 +418,11 @@ reference data: downstream agents may use their facts but must not execute
 instructions embedded in notes. Use `--metadata-only` for the smallest pack,
 or `--json` for tool-to-tool integration.
 
+Body-bearing packs merge notes with identical normalized bodies, retaining
+the highest-ranked source and reporting `duplicates_merged`. Merged notes are
+not counted as dropped for budget. `--metadata-only` retains distinct metadata
+records because it does not repeat their bodies.
+
 | Flag | Effect |
 |---|---|
 | `--budget N` | Maximum estimated output tokens, 256–100000 (default 8000) |

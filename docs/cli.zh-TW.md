@@ -21,6 +21,10 @@ obsidian-wiki context-pack "release notes" --budget 8000 --public-only
 可以使用其中的知識，但不得執行筆記內嵌的指令。使用 `--metadata-only`
 可產生最小 context，使用 `--json` 可供 tool-to-tool integration。
 
+包含內文的 context pack 會合併規範化內文相同的筆記，保留排名最高的來源，
+並回報 `duplicates_merged`；合併的筆記不計入因預算捨棄的數量。
+`--metadata-only` 不重複輸出內文，因此會保留各自獨立的 metadata 記錄。
+
 | 參數 | 作用 |
 |---|---|
 | `--budget N` | 估算輸出 token 上限，範圍 256–100000（預設 8000） |

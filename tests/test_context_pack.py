@@ -435,6 +435,88 @@ def test_metadata_only_omits_page_body(tmp_path: Path) -> None:
     assert "Sensitive implementation detail." not in markdown
 
 
+def test_context_pack_merges_identical_bodies_and_preserves_distinct_evidence(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    shared = "# Authentication\n\nUse short-lived access tokens.\n"
+    write_note(
+        vault,
+        "concepts/auth.md",
+        "---\ntitle: Authentication\nsummary: Canonical authentication policy.\n---\n" + shared,
+    )
+    write_note(
+        vault,
+        "concepts/auth-copy.md",
+        "---\ntitle: Authentication copy\nsummary: An older copy of the policy.\n---\n" + shared,
+    )
+    write_note(
+        vault,
+        "concepts/session.md",
+        "---\ntitle: Session expiry\nsummary: Session authentication lifetime.\n---\n"
+        "# Session expiry\n\nAuthentication sessions expire after thirty minutes.\n",
+    )
+
+    pack = build_context_pack(vault, "authentication", budget=1200)
+
+    assert pack["candidate_pages"] == 3
+    assert pack["pages_included"] == 2
+    assert pack["pages_dropped"] == 0
+    assert pack["duplicates_merged"] == 1
+    assert [page["path"] for page in pack["pages"]] == [
+        "concepts/auth.md", "concepts/session.md",
+    ]
+    assert "merged 1 duplicate pages" in render_markdown(pack)
+
+
+def test_metadata_only_pack_does_not_merge_pages_with_different_metadata(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    body = "# Authentication\n\nUse short-lived access tokens.\n"
+    write_note(vault, "concepts/auth.md", "---\ntitle: Authentication\nsummary: Current policy.\n---\n" + body)
+    write_note(vault, "concepts/auth-copy.md", "---\ntitle: Authentication copy\nsummary: Historical policy.\n---\n" + body)
+
+    pack = build_context_pack(vault, "authentication", budget=1200, metadata_only=True)
+
+    assert pack["pages_included"] == 2
+    assert pack["duplicates_merged"] == 0
+    assert pack["pages_dropped"] == 0
+
+
+def test_duplicate_bodies_stay_bounded_at_minimum_budget(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    body = "# Agent Context\n\n" + ("shared context detail " * 200)
+    for index in range(6):
+        write_note(vault, f"concepts/page-{index}.md", body)
+    write_note(vault, "concepts/unique.md", "# Agent Context\n\nDistinct evidence.")
+
+    pack = build_context_pack(vault, "agent context", budget=256)
+    markdown = render_markdown(pack)
+
+    assert pack["candidate_pages"] == 7
+    assert pack["duplicates_merged"] == 5
+    assert pack["pages_included"] + pack["pages_dropped"] + pack["duplicates_merged"] == 7
+    assert "merged 5 duplicate pages" in markdown
+    assert pack["estimated_tokens"] == estimate_tokens(markdown) <= 256
+
+
+def test_body_fingerprint_normalizes_nested_frontmatter_and_whitespace(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(
+        vault,
+        "concepts/auth.md",
+        "---\ntitle: Auth\n---\n# Authentication\n\nUse   short-lived tokens.\n",
+    )
+    write_note(
+        vault,
+        "concepts/auth-copy.md",
+        "---\ntitle: Auth Copy\n---\n---\ntitle: Nested metadata\n---\n"
+        "# Authentication\nUse short-lived tokens.\n",
+    )
+
+    pack = build_context_pack(vault, "authentication", budget=1200)
+
+    assert pack["duplicates_merged"] == 1
+    assert pack["pages_included"] == 1
+
+
 @pytest.mark.parametrize("budget", [0, 255, 100_001])
 def test_budget_range_is_validated(tmp_path: Path, budget: int) -> None:
     vault = tmp_path / "vault"

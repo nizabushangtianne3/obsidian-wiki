@@ -15,6 +15,7 @@ from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 from obsidian_wiki.graph_analysis import iter_raw_pages  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
+    body_fingerprint,
     is_redirect_stub,
     iter_md,
     split_frontmatter,
@@ -441,7 +442,8 @@ def _render_parts(pack: dict[str, Any]) -> list[str]:
     parts.extend((
         "\n---\n",
         f"Included {pack['pages_included']} of {pack['candidate_pages']} "
-        f"candidate pages; dropped {pack['pages_dropped']} for budget.",
+        f"candidate pages; dropped {pack['pages_dropped']} for budget; "
+        f"merged {pack['duplicates_merged']} duplicate pages.",
     ))
     return parts
 
@@ -453,7 +455,9 @@ def render_markdown(pack: dict[str, Any]) -> str:
 
 def _set_counters(pack: dict[str, Any]) -> None:
     pack["pages_included"] = len(pack["pages"])
-    pack["pages_dropped"] = pack["candidate_pages"] - pack["pages_included"]
+    pack["pages_dropped"] = (
+        pack["candidate_pages"] - pack["pages_included"] - pack["duplicates_merged"]
+    )
 
 
 def _fits_budget(pack: dict[str, Any]) -> bool:
@@ -496,12 +500,20 @@ def build_context_pack(
         "candidate_pages": len(ranked),
         "pages_included": 0,
         "pages_dropped": len(ranked),
+        "duplicates_merged": 0,
         "pages": [],
     }
     if not _fits_budget(pack):
         raise ContextError("budget_too_small", "budget cannot fit the context safety header")
 
+    seen_bodies: dict[str, str] = {}
     for page, score in ranked:
+        fingerprint = "" if metadata_only else body_fingerprint(page.body)
+        if fingerprint:
+            if fingerprint in seen_bodies:
+                pack["duplicates_merged"] += 1
+                continue
+            seen_bodies[fingerprint] = page.path
         metadata = _page_block(page, "")
         candidate = {
             "path": page.path,
