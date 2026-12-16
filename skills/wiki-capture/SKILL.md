@@ -52,6 +52,9 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
    ```
    Quick mode deliberately does **not** write the manifest, `index.md`, `log.md`, `hot.md`, or refresh QMD — promotion via `/wiki-ingest` handles all of that. **Stop here; do not run the full-mode steps below.**
 
+   Stop-hook sync commits use a Chinese subject and detailed body listing actual
+   changed knowledge paths by change type, not an English timestamp-only message.
+
 ---
 
 ## Correction Mode (`--correction`)

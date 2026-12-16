@@ -121,6 +121,38 @@ def _stage(vault_path: Path) -> subprocess.CompletedProcess:
     return _git(vault_path, "reset", "-q", "--", *paths) if paths else add
 
 
+def _commit_message(vault_path: Path, label: str | None = None) -> str:
+    """Describe the staged knowledge changes, including their actual paths."""
+    fields = _git(
+        vault_path, "diff", "--cached", "--name-status", "--no-renames", "-z",
+    ).stdout.split("\0")
+    entries = [
+        (status[:1], path)
+        for status, path in zip(fields[::2], fields[1::2])
+        if status and path
+    ]
+    lines = []
+    for title, predicate in (
+        ("新增知识页", lambda status: status == "A"),
+        ("更新知识页", lambda status: status == "M"),
+        ("调整知识库文件", lambda status: status == "D"),
+    ):
+        paths = [path for status, path in entries if predicate(status)]
+        if paths:
+            lines.append(f"- {title}：{', '.join(f'`{path}`' for path in paths)}")
+    if not lines:
+        lines.append("- 调整知识库文件：同步已暂存的页面、索引与配置变更")
+    source = {"server": "服务端双向同步", "hook": "Codex Stop 钩子"}.get(label, label or "知识库同步")
+    subject = f"同步(知识库): 保存{len(entries)}项变更（{source}）"
+    return "\n\n".join([
+        subject,
+        "\n".join(lines),
+        f"同步方式：{source}\n"
+        f"提交时间：{datetime.now():%Y-%m-%d %H:%M}\n"
+        "提交说明：保留本轮有效结论、决策与经验；同步索引、热缓存和操作日志。",
+    ])
+
+
 def run_sync(vault_path: Path, wait: float = 300) -> tuple[int, str]:
     """Commit and push any pending vault changes. Returns (exit_code, message).
 
@@ -143,8 +175,7 @@ def run_sync(vault_path: Path, wait: float = 300) -> tuple[int, str]:
     if diff.returncode == 0:
         return 0, "wiki-sync: nothing to commit"
 
-    commit_msg = f"sync {datetime.now():%Y-%m-%d %H:%M}"
-    commit = _git(vault_path, "commit", "-m", commit_msg)
+    commit = _git(vault_path, "commit", "-m", _commit_message(vault_path, "manual"))
     if commit.returncode != 0:
         return 1, f"wiki-sync: git commit failed: {commit.stderr.strip()}"
 
@@ -336,8 +367,7 @@ def _commit_pending(vault_path: Path, label: str | None) -> str | None:
     if add.returncode != 0:
         return f"wiki-sync: git add failed: {add.stderr.strip()}"
     if _git(vault_path, "diff", "--cached", "--quiet").returncode != 0:
-        message = f"sync {datetime.now():%Y-%m-%d %H:%M}" + (f" ({label})" if label else "")
-        commit = _git(vault_path, "commit", "-q", "-m", message)
+        commit = _git(vault_path, "commit", "-q", "-m", _commit_message(vault_path, label))
         if commit.returncode != 0:
             return f"wiki-sync: git commit failed: {commit.stderr.strip()}"
     return None
@@ -423,7 +453,12 @@ def run_undo(vault_path: Path, pending: bool = False) -> tuple[int, str]:
 
     if pending:
         _stage(vault_path)
-        commit = _git(vault_path, "commit", "-m", f"checkpoint before undo {datetime.now():%Y-%m-%d %H:%M}")
+        commit = _git(
+            vault_path, "commit", "-m",
+            "回滚(知识库): 保存撤销前的可恢复快照\n\n"
+            + _commit_message(vault_path)
+            + "\n\n用途：在执行 undo 前保留当前变更，回滚后仍可通过历史恢复。",
+        )
         if commit.returncode != 0:
             return 1, f"wiki-undo: git commit failed: {commit.stderr.strip()}"
 

@@ -238,6 +238,9 @@ def test_edits_on_both_sides_meet(tmp_path, remote):
     code, message = vault_sync.pull_and_push(server)
     assert code == 0, message
     assert (server / "concepts" / "paxos.md").is_file()
+    commit_message = _git(server, "log", "-1", "--format=%B")
+    assert "同步(知识库): 保存1项变更（服务端双向同步）" in commit_message
+    assert "- 新增知识页：`concepts/gossip.md`" in commit_message
 
     _git(laptop, "pull", "-q")
     assert (laptop / "concepts" / "gossip.md").read_text() == "Gossip.\n"

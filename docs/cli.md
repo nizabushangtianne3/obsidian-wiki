@@ -720,6 +720,10 @@ Jobs with no cost recorded show `-`; the report never estimates a figure. `wiki-
 
 ## Vault syncing
 
+Automatic sync commits use a Chinese subject and a detailed body listing the
+staged knowledge paths by change type, so session-end commits retain an
+auditable description rather than only an English timestamp.
+
 | Command | What it does |
 |---|---|
 | `sync [--vault PATH\|@name] [--hook]` | Commit, pull and push. Notes merge by the wiki's rules; what still collides is kept as a `*.sync-conflict-*` copy. `@work` syncs the vault from `config.work`, so each named vault pushes to its own repo. `--hook` is what the auto-sync hook runs: quiet, one run per vault at a time, never fails |

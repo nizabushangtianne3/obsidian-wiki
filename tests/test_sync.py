@@ -125,8 +125,10 @@ class TestRunSync:
         code, message = run_sync(vault)
         assert code == 0
         assert "pushed to" in message
-        log = _git(vault, "log", "--oneline").stdout
-        assert "sync " in log
+        log = _git(vault, "log", "-1", "--format=%B").stdout
+        assert "同步(知识库): 保存2项变更（知识库同步）" in log
+        assert "- 新增知识页：`.gitignore`, `note.md`" in log
+        assert "同步方式：知识库同步" in log
 
     def test_never_commits_env_or_plugin_keys(self, vault, remote_repo):
         configure_sync(vault, str(remote_repo))
@@ -232,6 +234,10 @@ class TestRunUndo:
         (repo / "a.md").write_text("changed")
         (repo / "new.md").write_text("new")
         assert run_undo(repo, pending=True)[0] == 0
+        checkpoint = _git(repo, "log", "-1", "--skip=1", "--format=%B").stdout
+        assert "回滚(知识库): 保存撤销前的可恢复快照" in checkpoint
+        assert "- 更新知识页：`a.md`" in checkpoint
+        assert "- 新增知识页：`new.md`" in checkpoint
         assert (repo / "a.md").read_text() == "one"
         assert not (repo / "new.md").exists()
 
