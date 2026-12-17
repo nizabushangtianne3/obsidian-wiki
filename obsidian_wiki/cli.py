@@ -1391,17 +1391,27 @@ def cmd_setup(args: argparse.Namespace) -> int:
     hooks_line = "skipped (--vault-only)" if vault_only else "skipped (--no-hooks)"
     if not args.no_hooks and not vault_only:
         try:
-            from obsidian_wiki import hooks as _hooks
+            if args.hooks_agent == "codex":
+                from obsidian_wiki import codex_hooks as _hooks
 
-            outcome = _hooks.install()
-            registered = len(outcome["added"]) + len(outcome["already"])
-            hooks_line = f"{registered} registered"
-            if outcome["missing"]:
-                hooks_line += f", {len(outcome['missing'])} missing — reinstall obsidian-wiki"
-            elif not _hooks.reachability()["reachable"]:
-                hooks_line += " (not reachable — see `obsidian-wiki hooks status`)"
+                outcome = _hooks.install(vault=str(Path(vault_path).expanduser().resolve()) if vault_path else "")
+                registered = len(outcome["added"]) + len(outcome["already"]) + len(outcome["updated"])
+                hooks_line = f"{registered} registered for Codex — run `obsidian-wiki codex-hooks status`"
+                if outcome.get("migrated"):
+                    hooks_line += f", {len(outcome['migrated'])} legacy hook(s) migrated"
+            else:
+                from obsidian_wiki import hooks as _hooks
+
+                outcome = _hooks.install()
+                registered = len(outcome["added"]) + len(outcome["already"])
+                hooks_line = f"{registered} registered for Claude Code"
+                if outcome["missing"]:
+                    hooks_line += f", {len(outcome['missing'])} missing — reinstall obsidian-wiki"
+                elif not _hooks.reachability()["reachable"]:
+                    hooks_line += " (not reachable — see `obsidian-wiki hooks status`)"
         except Exception as exc:  # never fail setup over an optional extra
-            hooks_line = f"could not register ({exc}) — run `obsidian-wiki hooks install`"
+            command = "codex-hooks" if args.hooks_agent == "codex" else "hooks"
+            hooks_line = f"could not register ({exc}) — run `obsidian-wiki {command} install`"
 
     print("\n───────────────────────────────────────────────────")
     print(" Setup complete!\n")
@@ -3735,6 +3745,52 @@ def cmd_hooks(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_codex_hooks(args: argparse.Namespace) -> int:
+    """Install the four Codex lifecycle hooks and inspect real Codex trust."""
+    from obsidian_wiki import codex_hooks as hooks
+
+    try:
+        if args.hooks_action == "install":
+            result = hooks.install(only=args.only, vault=args.vault or "")
+            lines = [f"settings: {result['settings']}"]
+            lines += [f"  + registered {name}" for name in result["added"]]
+            lines += [f"  ~ updated {name}" for name in result["updated"]]
+            lines += [f"  ~ migrated {name}" for name in result.get("migrated", [])]
+            lines += [f"  = already registered {name}" for name in result["already"]]
+            if result.get("backup"):
+                lines.append(f"  backup: {result['backup']}")
+            payload, rc = result, 0
+        elif args.hooks_action == "uninstall":
+            result = hooks.uninstall(only=args.only)
+            lines = [f"settings: {result['settings']}"]
+            lines += [f"  - removed {name}" for name in result["removed"]] or ["  nothing to remove"]
+            payload, rc = result, 0
+        else:
+            entries = hooks.status()
+            lines = []
+            for entry in entries:
+                healthy = entry.registered and entry.enabled and entry.trust_status == "trusted"
+                detail = entry.trust_status if entry.registered else "NOT registered"
+                if entry.registered and not entry.enabled:
+                    detail += ", disabled"
+                if entry.runtime_error and entry.trust_status in {"unverified", "unregistered"}:
+                    detail += f" (runtime not checked: {entry.runtime_error})"
+                lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
+            lines.append("If trust is untrusted/modified, review the four commands in hooks.json and approve them in Codex.")
+            payload = {"hooks": [entry.__dict__ for entry in entries]}
+            rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted" for entry in entries) else 1
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(payload, indent=2 if args.pretty else None, ensure_ascii=False))
+    else:
+        for line in lines:
+            print(line)
+    return rc
+
+
 def cmd_context_pack(args: argparse.Namespace) -> int:
     from obsidian_wiki.context_pack import ContextError, build_context_pack, render_markdown
 
@@ -4495,6 +4551,21 @@ def build_parser() -> argparse.ArgumentParser:
     hk.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     hk.set_defaults(func=cmd_hooks)
 
+    ch = sub.add_parser(
+        "codex-hooks",
+        help="install and inspect Codex start, per-prompt retrieval, end capture and sync hooks",
+    )
+    ch.add_argument("hooks_action", choices=["install", "uninstall", "status"], help="what to do")
+    ch.add_argument(
+        "--only",
+        choices=["SessionStart", "UserPromptSubmit", "Stop", "capture", "sync"],
+        help="act on one handler only; Stop installs capture and sync together",
+    )
+    ch.add_argument("--vault", metavar="PATH", help="absolute vault path pinned into installed commands")
+    ch.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    ch.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
+    ch.set_defaults(func=cmd_codex_hooks)
+
     mc = sub.add_parser("mcp", help="serve the vault's memory tools over stdio (needs the [server] extra)")
     mc.add_argument("--vault", help="vault path (default: resolved from .env or the global config)")
     mc.set_defaults(func=cmd_mcp)
@@ -4740,7 +4811,13 @@ def _add_setup_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument(
         "--no-hooks",
         action="store_true",
-        help="skip registering the SessionStart/Stop hooks in ~/.claude/settings.json",
+        help="skip registering lifecycle hooks in the selected agent's settings",
+    )
+    sp.add_argument(
+        "--hooks-agent",
+        choices=["claude", "codex"],
+        default="claude",
+        help="install lifecycle hooks for one agent (default: claude); avoids duplicate Stop handlers",
     )
     sp.add_argument(
         "--remote",
@@ -4783,7 +4860,7 @@ def main(argv: list[str] | None = None) -> int:
     # and `info` (which calls _check_stale itself with richer output).
     # `memory` runs from the SessionStart hook and from every write skill, and
     # `hooks` is what fixes the thing the nag is about; nagging there is noise.
-    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "update-check", None):
+    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "update-check", None):
         _check_stale()
         line = _update_notice()
         if line:

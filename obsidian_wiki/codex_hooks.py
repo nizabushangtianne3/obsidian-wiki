@@ -1,0 +1,573 @@
+"""Install and run the Codex session hooks without another runtime.
+
+Codex reads ``~/.codex/hooks.json`` and sends a JSON payload on stdin. These
+handlers reuse the local Python memory APIs: no Node shim, model, API key, or
+background service is needed. ``setup --hooks-agent codex`` opts into Codex;
+the existing Claude installer remains unchanged for backwards compatibility.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+MARKER = "obsidian-wiki"
+CODEX_HOME_ENV = "CODEX_HOME"
+EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+CAPTURE = "capture"
+SYNC = "sync"
+STOP_HOOKS = (CAPTURE, SYNC)
+EVENT_KEYS = {"SessionStart": "session_start", "UserPromptSubmit": "user_prompt_submit", "Stop": "stop"}
+RUNTIME_TIMEOUT = 15
+LEGACY_SCRIPTS = {
+    ("SessionStart", ""): "codex-session-recap.mjs",
+    ("UserPromptSubmit", ""): "codex-prompt-recall.mjs",
+    ("Stop", CAPTURE): "codex-stop-capture.mjs",
+    ("Stop", SYNC): "codex-stop-sync.mjs",
+}
+SKIP_RE = re.compile(
+    r"(?:^|\n)\s*(?:SKIP(?:\s*[:：]\s*(?:本次|knowledge|沉淀|capture)[^\n]*)?"
+    r"|跳过\s*[:：]?\s*本次[^\n]*)\s*(?=\n|$)",
+    re.IGNORECASE,
+)
+PROMPT_PREFIX = (
+    "本地知识库可能相关的页面（线索，不能替代主动检索）：\n"
+)
+NO_HIT_HINT = (
+    "本地知识库自动召回未命中。必须先用 wiki-memory memory_search 或 "
+    "`obsidian-wiki query` 主动检索，再用 memory_read 阅读全部 should_read 页面；"
+    "回复开头说明「已检索知识库：命中/未命中 + 用到的页面」。"
+)
+EVIDENCE_RULE = (
+    "必须主动调用 wiki-memory memory_search（或 obsidian-wiki query）复核，"
+    "并用 memory_read 阅读全部 should_read 页面；回复开头说明检索是否命中及所用页面。"
+)
+CAPTURE_REASON = (
+    "结束前必须按 wiki-capture 规则检查并保存有效结论、决策和可复用经验。"
+    "不要保存寒暄或临时调试过程，也不要重复写入已有知识。"
+    "若本轮确实没有沉淀价值，最终回复末尾单独写 `SKIP: <原因>`。"
+    "完成保存或明确 SKIP 后再结束。"
+)
+
+
+@dataclass(frozen=True)
+class HookStatus:
+    event: str
+    name: str
+    registered: bool
+    enabled: bool
+    trust_status: str
+    current_hash: str = ""
+    key: str = ""
+    runtime_error: str = ""
+
+
+def codex_home(home: Optional[Path] = None) -> Path:
+    if home is not None:
+        return Path(home).expanduser()
+    configured = os.environ.get(CODEX_HOME_ENV, "").strip()
+    return Path(configured).expanduser() if configured else Path.home() / ".codex"
+
+
+def settings_path(home: Optional[Path] = None) -> Path:
+    return codex_home(home) / "hooks.json"
+
+
+def config_path(home: Optional[Path] = None) -> Path:
+    return codex_home(home) / "config.toml"
+
+
+def _load(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    if not isinstance(data.get("hooks", {}), dict):
+        raise ValueError(f"{path} hooks must contain a JSON object")
+    for event, groups in data.get("hooks", {}).items():
+        if not isinstance(groups, list) or any(not isinstance(group, dict) for group in groups):
+            raise ValueError(f"{path} hook event {event} must contain matcher objects")
+        for group in groups:
+            if not isinstance(group.get("hooks", []), list):
+                raise ValueError(f"{path} hook event {event} hooks must be a list")
+    return data
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _command(event: str, name: str = "", vault: str = "") -> str:
+    arguments = [sys.executable, "-m", "obsidian_wiki.codex_hooks", event]
+    if event == "Stop":
+        arguments.append(name)
+    if vault:
+        arguments.extend(["--vault", vault])
+    return subprocess.list2cmdline(arguments)
+
+
+def _is_managed(entry: dict, event: str, name: str = "") -> bool:
+    if not isinstance(entry, dict) or entry.get("type") != "command":
+        return False
+    command = str(entry.get("command", ""))
+    marker = "obsidian_wiki.codex_hooks"
+    if marker not in command:
+        return False
+    if event != "Stop":
+        return True
+    command_windows = str(entry.get("commandWindows", ""))
+    return any(f"obsidian_wiki.codex_hooks Stop {name}" in candidate.replace('"', "")
+               for candidate in (command, command_windows))
+
+
+def _matching_entries(data: dict, event: str, name: str = "") -> list[dict]:
+    found = []
+    for group in data.get("hooks", {}).get(event, []) or []:
+        if not isinstance(group, dict):
+            continue
+        for entry in group.get("hooks", []) or []:
+            if _is_managed(entry, event, name):
+                found.append(entry)
+    return found
+
+
+def _remove_managed(data: dict, event: str, name: str = "") -> bool:
+    removed = False
+    kept_groups = []
+    for group in data.get("hooks", {}).get(event, []) or []:
+        if not isinstance(group, dict):
+            kept_groups.append(group)
+            continue
+        kept = [entry for entry in group.get("hooks", []) or [] if not _is_managed(entry, event, name)]
+        if len(kept) != len(group.get("hooks", []) or []):
+            removed = True
+        if kept:
+            kept_groups.append({**group, "hooks": kept})
+    if removed:
+        if kept_groups:
+            data["hooks"][event] = kept_groups
+        else:
+            data["hooks"].pop(event, None)
+    return removed
+
+
+def _remove_legacy(data: dict, event: str, name: str = "") -> bool:
+    """Remove only the four documented Node shims, never arbitrary Node hooks."""
+    script = LEGACY_SCRIPTS[(event, name)]
+    removed = False
+    groups = []
+    for group in data.get("hooks", {}).get(event, []) or []:
+        if not isinstance(group, dict):
+            groups.append(group)
+            continue
+        kept = [entry for entry in group.get("hooks", []) or []
+                if not (isinstance(entry, dict) and entry.get("type") == "command"
+                        and script in str(entry.get("command", "")).replace("/", "\\").split("\\"))]
+        if len(kept) != len(group.get("hooks", []) or []):
+            removed = True
+        if kept:
+            groups.append({**group, "hooks": kept})
+    if removed:
+        if groups:
+            data["hooks"][event] = groups
+        else:
+            data["hooks"].pop(event, None)
+    return removed
+
+
+def _event_names(event: str, only: str = "") -> list[str]:
+    if only:
+        return [only]
+    return list(STOP_HOOKS) if event == "Stop" else [""]
+
+
+def _desired(event: str, name: str = "", vault: str = "") -> dict:
+    timeout = 5 if name == SYNC else 10
+    limit = 3000 if event == "SessionStart" else 900
+    entry = {
+        "type": "command",
+        "command": _command(event, name, vault),
+        "timeout": timeout,
+    }
+    if event != "Stop":
+        entry["additionalContextLimit"] = limit
+    return {"matcher": "", "hooks": [entry]}
+
+
+def install(home: Optional[Path] = None, *, only: str = "", vault: str = "") -> dict:
+    """Install or update only this package's handlers; preserve other hooks."""
+    if only and only not in {*EVENTS, *STOP_HOOKS}:
+        raise ValueError(f"unknown Codex hook: {only}")
+    path = settings_path(home)
+    data = _load(path)
+    backup = None
+    if path.is_file():
+        backup = path.with_name(path.name + ".obsidian-wiki-backup")
+    hooks = data.setdefault("hooks", {})
+    added, updated, already, migrated = [], [], [], []
+    for event in EVENTS:
+        if only and only != event and not (event == "Stop" and only in STOP_HOOKS):
+            continue
+        for name in _event_names(event, only if event == "Stop" else ""):
+            desired = _desired(event, name, str(Path(vault).expanduser().resolve()) if vault else "")
+            existing = _matching_entries(data, event, name)
+            label = f"{event}:{name}" if name else event
+            if existing:
+                wanted = desired["hooks"][0]
+                matching = [entry for entry in existing if _declaration_matches(entry, wanted)]
+                if matching:
+                    already.append(label)
+                else:
+                    _remove_managed(data, event, name)
+                    hooks.setdefault(event, []).append(desired)
+                    updated.append(label)
+            else:
+                if _remove_legacy(data, event, name):
+                    migrated.append(label)
+                hooks.setdefault(event, []).append(desired)
+                added.append(label)
+    if added or updated or migrated:
+        if backup is not None and not backup.exists():
+            backup.write_bytes(path.read_bytes())
+        _write_json(path, data)
+    return {"settings": str(path), "added": added, "updated": updated, "already": already,
+            "migrated": migrated, "backup": str(backup) if backup else ""}
+
+
+def uninstall(home: Optional[Path] = None, *, only: str = "") -> dict:
+    if only and only not in {*EVENTS, *STOP_HOOKS}:
+        raise ValueError(f"unknown Codex hook: {only}")
+    path = settings_path(home)
+    data = _load(path)
+    removed = []
+    for event in EVENTS:
+        if only and only != event and not (event == "Stop" and only in STOP_HOOKS):
+            continue
+        for name in _event_names(event, only if event == "Stop" else ""):
+            if _remove_managed(data, event, name):
+                removed.append(f"{event}:{name}" if name else event)
+    if removed:
+        _write_json(path, data)
+    return {"settings": str(path), "removed": removed}
+
+
+def _trust_key(path: Path, event: str, index: int) -> str:
+    return f"{path.resolve()}:{EVENT_KEYS[event]}:{index}:0"
+
+
+def _declaration_matches(entry: dict, wanted: dict) -> bool:
+    comparable = {key: value for key, value in entry.items()
+                  if key in wanted or key in {"onFailure", "statusMessage", "commandWindows"}}
+    return comparable == wanted and "timeoutSec" not in entry
+
+
+def _trust_states(home: Optional[Path]) -> dict[str, dict]:
+    config = config_path(home)
+    if not config.is_file():
+        return {}
+    import tomllib
+
+    try:
+        states = tomllib.loads(config.read_text(encoding="utf-8")).get("hooks", {}).get("state", {})
+        return states if isinstance(states, dict) else {}
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        return {}
+
+
+def runtime_status(home: Optional[Path] = None, *, cwd: Optional[Path] = None, timeout: float = RUNTIME_TIMEOUT) -> dict:
+    """Ask Codex itself for normalized declarations and per-handler trust.
+
+    Codex hashes a normalized TOML declaration, not a command string. Reimplementing
+    that private representation here would give a false health signal; the official
+    app-server API is the authority when it is installed.
+    """
+    executable = shutil.which("codex")
+    if not executable:
+        return {"available": False, "error": "Codex executable not found on PATH"}
+    try:
+        return _runtime_status_request(executable, home, cwd, timeout)
+    except (OSError, ValueError) as exc:
+        return {"available": False, "error": str(exc)}
+
+
+def _runtime_status_request(executable: str, home: Optional[Path], cwd: Optional[Path], timeout: float) -> dict:
+    process = subprocess.Popen(
+        [executable, "app-server", "--stdio", "--enable", "hooks"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, encoding="utf-8", errors="replace",
+        env={**os.environ, CODEX_HOME_ENV: str(codex_home(home).resolve())},
+        cwd=str(cwd or Path.home()),
+    )
+    try:
+        requests = (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "clientInfo": {"name": "obsidian-wiki", "title": None, "version": "0"}, "capabilities": {},
+            }},
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "hooks/list", "params": {"cwds": [str(Path(cwd or Path.home()).resolve())]}},
+        )
+        assert process.stdin is not None and process.stdout is not None
+        for request in requests:
+            process.stdin.write(json.dumps(request) + "\n")
+        process.stdin.flush()
+        executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            return executor.submit(_read_hooks_response, process.stdout).result(timeout=timeout)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+    except Exception as exc:
+        return {"available": False, "error": f"Codex app-server hooks/list failed: {exc}"}
+    finally:
+        if process.stdin is not None:
+            process.stdin.close()
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+
+
+def _read_hooks_response(stream) -> dict:
+    for line in stream:
+        message = json.loads(line)
+        if message.get("id") != 2:
+            continue
+        if "error" in message:
+            return {"available": False, "error": str(message["error"])}
+        entries = [hook for item in message.get("result", {}).get("data", [])
+                   for hook in item.get("hooks", [])]
+        return {"available": True, "entries": entries, "error": ""}
+    return {"available": False, "error": "Codex app-server returned no hooks/list response"}
+
+
+def status(home: Optional[Path] = None, *, runtime: Optional[dict] = None) -> list[HookStatus]:
+    path = settings_path(home)
+    data = _load(path)
+    states = _trust_states(home)
+    runtime = runtime_status(home) if runtime is None else runtime
+    discovered = {}
+    runtime_error = runtime.get("error", "")
+    if runtime.get("available"):
+        resolved = str(path.resolve())
+        discovered = {entry["key"]: entry for entry in runtime.get("entries", [])
+                      if entry.get("sourcePath") == resolved}
+    else:
+        runtime_error = runtime_error or "Codex runtime status unavailable"
+    entries = []
+    for event in EVENTS:
+        names = STOP_HOOKS if event == "Stop" else ("",)
+        for name in names:
+            found = _matching_entries(data, event, name)
+            records = _managed_locations(path, data, event, name)
+            registered = bool(records)
+            duplicate = registered and not any(key in discovered for _entry, key in records)
+            if duplicate and runtime.get("available"):
+                runtime_error = "Codex did not discover a registered command; check its declaration"
+            statuses = []
+            for entry, key in records:
+                state = states.get(key, {}) if isinstance(states.get(key, {}), dict) else {}
+                actual = discovered.get(key)
+                if actual is not None:
+                    statuses.append(HookStatus(event, name or "handler", True,
+                                               actual.get("enabled", True), actual.get("trustStatus", "unknown"),
+                                               actual.get("currentHash", ""), key))
+                else:
+                    trust = "untrusted"
+                    if state.get("trusted_hash"):
+                        trust = "unverified" if not runtime.get("available") else "modified"
+                    statuses.append(HookStatus(event, name or "handler", True,
+                                               state.get("enabled", True) is not False, trust,
+                                               key=key, runtime_error=runtime_error))
+            if statuses:
+                entries.extend(statuses)
+            else:
+                entries.append(HookStatus(event, name or "handler", False, False, "unregistered",
+                                          runtime_error=runtime_error))
+    return entries
+
+
+def _managed_locations(path: Path, data: dict, event: str, name: str) -> list[tuple[dict, str]]:
+    result = []
+    for group_index, group in enumerate(data.get("hooks", {}).get(event, []) or []):
+        if not isinstance(group, dict):
+            continue
+        for handler_index, entry in enumerate(group.get("hooks", []) or []):
+            if _is_managed(entry, event, name):
+                key = f"{path.resolve()}:{EVENT_KEYS[event]}:{group_index}:{handler_index}"
+                result.append((entry, key))
+    return result
+
+
+def _resolve_vault(explicit: str = "") -> Path:
+    from obsidian_wiki import client
+
+    return client.resolve_vault(explicit or None)
+
+
+def _memory(vault: Path):
+    from obsidian_wiki.client import Memory
+
+    return Memory(str(vault))
+
+
+def _recap(payload: dict, vault: Path) -> dict:
+    if os.environ.get("WIKI_SESSION_RECAP", "").strip().lower() in ("0", "false", "off", "no"):
+        return {}
+    text = _memory(vault).recap().strip()
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+
+
+def _prompt(payload: dict, vault: Path) -> dict:
+    if os.environ.get("WIKI_PROMPT_RECALL", "").strip().lower() in ("0", "false", "off", "no"):
+        return {}
+    prompt = str(payload.get("prompt", "")).strip()
+    if not prompt:
+        return {}
+    from obsidian_wiki.context_pack import recall_brief
+    from obsidian_wiki.graphrag import query
+
+    brief = recall_brief(vault, prompt, max_notes=4, max_chars=900)
+    lines = [line for line in brief.splitlines() if line.startswith("- [[")]
+    if not lines:
+        result = query(vault, prompt, top_n=4, max_should_read=2)
+        for candidate in result.get("candidates", [])[:4]:
+            if float(candidate.get("score", 0)) > 0:
+                page = str(candidate.get("page", "")).removesuffix(".md")
+                lines.append(f"- [[{page}]] — {candidate.get('summary') or candidate.get('title', '')}")
+    context = PROMPT_PREFIX + "\n".join(lines) + "\n" + EVIDENCE_RULE if lines else NO_HIT_HINT
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
+def _capture(payload: dict, vault: Path) -> dict:
+    if os.environ.get("WIKI_STOP_CAPTURE", "").strip().lower() in ("0", "false", "off", "no"):
+        return {}
+    if payload.get("stop_hook_active") is True:
+        return {}
+    if SKIP_RE.search(str(payload.get("last_assistant_message", ""))[-1200:]):
+        return {}
+    recap = _memory(vault).recap().strip()
+    reason = CAPTURE_REASON + (f"\n\nCurrent vault context:\n{recap}" if recap else "")
+    return {"decision": "block", "reason": reason}
+
+
+def _auto_sync(vault: Path) -> None:
+    from obsidian_wiki.cli import _read_config_value
+    from obsidian_wiki.sync import get_remote
+
+    setting = os.environ.get("OBSIDIAN_AUTO_SYNC") or _read_config_value("OBSIDIAN_AUTO_SYNC")
+    if setting.strip().lower() in ("0", "false", "off", "no") or get_remote(vault) is None:
+        return
+
+    # The worker is launched with creationflags rather than Start-Process. No
+    # shell, visible window, extra Node runtime, or task-specific watcher file.
+    worker = [sys.executable, "-m", "obsidian_wiki.codex_hooks", "sync-worker", "--vault", str(vault)]
+    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(worker, **kwargs)
+
+
+def _sync_settled(vault: Path) -> bool:
+    from obsidian_wiki.sync import _git, get_remote
+
+    if get_remote(vault) is None:
+        return True
+    if _git(vault, "status", "--porcelain").stdout.strip():
+        return False
+    upstream = _git(vault, "rev-parse", "--abbrev-ref", "@{u}")
+    if upstream.returncode != 0:
+        return False
+    ahead = _git(vault, "rev-list", "--count", "@{u}..HEAD")
+    return ahead.returncode == 0 and ahead.stdout.strip() == "0"
+
+
+def _sync_worker(vault: Path) -> None:
+    from obsidian_wiki.cli import _sync_from_hook
+    from obsidian_wiki.sync import get_remote
+
+    deadline = time.monotonic() + 360
+    delay = 8
+    while get_remote(vault) is not None:
+        _sync_from_hook(vault, wait=120)
+        if _sync_settled(vault):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, 60)
+
+
+def run(argv: list[str], *, stdin=None, stdout=None) -> int:
+    """Protocol entry point. Fail closed for output, open for the session."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m obsidian_wiki.codex_hooks")
+    parser.add_argument("event", choices=[*EVENTS, "sync-worker"])
+    parser.add_argument("name", nargs="?", choices=STOP_HOOKS)
+    parser.add_argument("--vault", default="")
+    args = parser.parse_args(argv)
+    stdin = stdin if stdin is not None else sys.stdin
+    stdout = stdout if stdout is not None else sys.stdout
+    try:
+        raw = stdin.read()
+        try:
+            payload = json.loads(raw or "{}")
+            if not isinstance(payload, dict):
+                payload = {}
+        except (TypeError, json.JSONDecodeError):
+            payload = {}
+        vault = _resolve_vault(args.vault)
+        if args.event == "sync-worker":
+            _sync_worker(vault)
+            return 0
+        if args.event == "SessionStart":
+            result = _recap(payload, vault)
+        elif args.event == "UserPromptSubmit":
+            result = _prompt(payload, vault)
+        elif args.name == SYNC:
+            _auto_sync(vault)
+            return 0
+        else:
+            result = _capture(payload, vault)
+        if result:
+            stdout.write(json.dumps(result, ensure_ascii=False))
+        return 0
+    except Exception as exc:
+        if os.environ.get("WIKI_HOOK_DEBUG"):
+            print(f"obsidian-wiki Codex hook: {exc}", file=sys.stderr)
+        return 0
+
+
+def main() -> None:
+    raise SystemExit(run(sys.argv[1:]))
+
+
+if __name__ == "__main__":
+    main()

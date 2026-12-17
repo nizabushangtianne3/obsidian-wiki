@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from obsidian_wiki import codex_hooks as ch
+
+
+@pytest.fixture()
+def home(tmp_path: Path) -> Path:
+    return tmp_path / "home with spaces"
+
+
+def _data(home: Path) -> dict:
+    return json.loads(ch.settings_path(home).read_text(encoding="utf-8"))
+
+
+def test_install_registers_four_handlers_and_preserves_unrelated_hooks(home: Path) -> None:
+    path = ch.settings_path(home)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"other": True, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}), encoding="utf-8")
+    result = ch.install(home)
+    assert result["added"] == ["SessionStart", "UserPromptSubmit", "Stop:capture", "Stop:sync"]
+    data = _data(home)
+    assert data["other"] is True
+    assert data["hooks"]["Stop"][0]["hooks"][0]["command"] == "echo mine"
+    commands = [entry["command"] for group in data["hooks"]["Stop"][1:] for entry in group["hooks"]]
+    assert len(commands) == 2
+    assert all("obsidian_wiki.codex_hooks" in command for command in commands)
+    assert any(" capture" in command for command in commands)
+    assert any(" sync" in command for command in commands)
+    assert all(sys.executable in command for command in commands)
+
+
+def test_install_is_idempotent_and_repairs_only_managed_entries(home: Path) -> None:
+    ch.install(home)
+    before = _data(home)
+    assert ch.install(home)["added"] == []
+    assert len(ch.install(home)["already"]) == 4
+    assert _data(home) == before
+    data = _data(home)
+    data["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] = 45
+    data["hooks"]["SessionStart"][0]["hooks"][0]["timeoutSec"] = 10
+    data["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "echo mine"})
+    ch.settings_path(home).write_text(json.dumps(data), encoding="utf-8")
+    result = ch.install(home)
+    assert "SessionStart" in result["updated"]
+    assert any(entry["command"] == "echo mine" for entry in _data(home)["hooks"]["Stop"][0]["hooks"])
+    assert '"timeout": 45' in Path(result["backup"]).read_text(encoding="utf-8")
+
+
+def test_only_stop_capture_and_uninstall_preserve_other_handlers(home: Path) -> None:
+    ch.install(home)
+    assert ch.uninstall(home, only="capture")["removed"] == ["Stop:capture"]
+    assert [entry.name for entry in ch.status(home, runtime={"available": False}) if entry.registered] == ["handler", "handler", "sync"]
+    assert ch.uninstall(home)["removed"] == ["SessionStart", "UserPromptSubmit", "Stop:sync"]
+    assert not ch.settings_path(home).exists() or not _data(home).get("hooks")
+
+
+def test_status_requires_codex_runtime_trust_and_does_not_guess_it(home: Path) -> None:
+    ch.install(home)
+    states = {entry.key: {"trusted_hash": "sha256:" + "a" * 64} for entry in ch.status(home, runtime={"available": False})}
+    assert all(entry.trust_status == "untrusted" for entry in ch.status(home, runtime={"available": False}))
+    lines = [f"[hooks.state.{json.dumps(key, ensure_ascii=False)}]\ntrusted_hash = '{value['trusted_hash']}'\n"
+             for key, value in states.items()]
+    ch.config_path(home).write_text("\n".join(lines), encoding="utf-8")
+    assert all(entry.trust_status == "unverified" for entry in ch.status(home, runtime={"available": False}))
+    key = ch.status(home, runtime={"available": False})[0].key
+    runtime = {"available": True, "entries": [{"key": key, "sourcePath": str(ch.settings_path(home).resolve()),
+                                              "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}]}
+    assert ch.status(home, runtime=runtime)[0].trust_status == "trusted"
+
+
+def test_install_uses_real_timeout_and_migrates_only_known_legacy_hooks(home: Path) -> None:
+    path = ch.settings_path(home)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "node C:\\legacy\\codex-stop-capture.mjs", "timeoutSec": 10},
+        {"type": "command", "command": "node C:\\other\\mine.mjs", "timeoutSec": 10},
+    ]}]}}), encoding="utf-8")
+    result = ch.install(home)
+    assert result["migrated"] == ["Stop:capture"]
+    assert Path(result["backup"]).is_file()
+    entries = [entry for group in _data(home)["hooks"]["Stop"] for entry in group["hooks"]]
+    assert any("mine.mjs" in entry["command"] for entry in entries)
+    assert not any("codex-stop-capture" in entry["command"] for entry in entries)
+    for entry in entries:
+        if "obsidian_wiki.codex_hooks" in entry["command"]:
+            assert entry["timeout"] in (5, 10)
+            assert "timeoutSec" not in entry
+
+
+def test_status_reports_registration_that_codex_did_not_discover(home: Path) -> None:
+    ch.install(home)
+    entries = ch.status(home, runtime={"available": True, "entries": []})
+    assert all("did not discover" in entry.runtime_error for entry in entries)
+
+
+def test_windows_command_alias_cannot_leave_a_stale_handler(home: Path) -> None:
+    ch.install(home)
+    path = ch.settings_path(home)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entry = data["hooks"]["SessionStart"][0]["hooks"][0]
+    entry["commandWindows"] = entry["command"].replace("SessionStart", "obsolete")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    result = ch.install(home)
+    assert "SessionStart" in result["updated"]
+    entry = json.loads(path.read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]
+    assert "commandWindows" not in entry
+
+
+def test_command_quotes_interpreter_and_vault(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(ch.sys, "executable", str(tmp_path / "python dir" / "python.exe"))
+    command = ch._command("Stop", "sync", str(tmp_path / "vault dir"))
+    assert '" sync"' not in command
+    assert subprocess.list2cmdline([str(tmp_path / "python dir" / "python.exe")]) in command
+    assert '"--vault"' not in command
+    assert str(tmp_path / "vault dir") in command
+
+
+def _invoke(event: str, payload: dict, vault: Path, name: str = "") -> tuple[int, dict]:
+    output = io.StringIO()
+    args = [event, *([name] if name else []), "--vault", str(vault)]
+    code = ch.run(args, stdin=io.StringIO(json.dumps(payload)), stdout=output)
+    return code, json.loads(output.getvalue() or "{}")
+
+
+def _vault(tmp_path: Path) -> Path:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "index.md").write_text("---\ntitle: Wiki Index\n---\n", encoding="utf-8")
+    return vault
+
+
+def test_session_recap_uses_existing_memory_api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self: "# Vault memory\nhello\n"})())
+    code, output = _invoke("SessionStart", {}, vault)
+    assert code == 0
+    assert output["hookSpecificOutput"]["additionalContext"] == "# Vault memory\nhello"
+
+
+def test_prompt_includes_raw_and_fallback_and_never_invents_a_page(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: "- [[_raw/evidence]] — 原始证据")
+    code, output = _invoke("UserPromptSubmit", {"prompt": "中文提问"}, vault)
+    assert code == 0
+    assert "_raw/evidence" in output["hookSpecificOutput"]["additionalContext"]
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: "")
+    monkeypatch.setattr("obsidian_wiki.graphrag.query", lambda *args, **kwargs: {"candidates": [{"page": "concepts/evidence.md", "score": 4, "summary": "摘要"}]})
+    _, output = _invoke("UserPromptSubmit", {"prompt": "中文提问"}, vault)
+    assert "concepts/evidence" in output["hookSpecificOutput"]["additionalContext"]
+    monkeypatch.setattr("obsidian_wiki.graphrag.query", lambda *args, **kwargs: {"candidates": []})
+    _, output = _invoke("UserPromptSubmit", {"prompt": "不存在"}, vault)
+    assert "memory_search" in output["hookSpecificOutput"]["additionalContext"]
+
+
+def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self: "context"})())
+    _, output = _invoke("Stop", {"last_assistant_message": "Found a durable fix."}, vault, "capture")
+    assert output["decision"] == "block" and "wiki-capture" in output["reason"]
+    assert _invoke("Stop", {"stop_hook_active": True}, vault, "capture")[1] == {}
+    assert _invoke("Stop", {"last_assistant_message": "SKIP: 本次只有寒暄"}, vault, "capture")[1] == {}
+    assert _invoke("Stop", {"last_assistant_message": "SKIP_DIRS must not trigger skip"}, vault, "capture")[1]["decision"] == "block"
+
+
+def test_sync_is_detached_and_worker_retries_until_settled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    calls = []
+    monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: "origin")
+    monkeypatch.setattr(ch.subprocess, "Popen", lambda *args, **kwargs: calls.append((args, kwargs)))
+    code, output = _invoke("Stop", {}, vault, "sync")
+    assert code == 0 and output == {}
+    args, kwargs = calls[0]
+    assert args[0][1:4] == ["-m", "obsidian_wiki.codex_hooks", "sync-worker"]
+    assert kwargs["close_fds"] is True
+    if os.name == "nt":
+        assert kwargs["creationflags"] & subprocess.CREATE_NO_WINDOW
+    attempts = []
+    monkeypatch.setattr("obsidian_wiki.cli._sync_from_hook", lambda *args, **kwargs: attempts.append(1) or 0)
+    monkeypatch.setattr(ch, "_sync_settled", lambda _: len(attempts) >= 3)
+    monkeypatch.setattr(ch.time, "sleep", lambda _: None)
+    ch._sync_worker(vault)
+    assert len(attempts) == 3
+
+
+def test_invalid_payload_and_vault_errors_do_not_break_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = io.StringIO()
+    assert ch.run(["SessionStart", "--vault", str(tmp_path / "missing")], stdin=io.StringIO("not json"), stdout=output) == 0
+    assert output.getvalue() == ""
+    monkeypatch.setattr(ch, "_memory", lambda _: (_ for _ in ()).throw(OSError("unreadable")))
+    code, output = _invoke("Stop", {"last_assistant_message": "durable"}, _vault(tmp_path), "capture")
+    assert code == 0 and output == {}
+
+
+def test_invalid_settings_are_not_overwritten(home: Path) -> None:
+    path = ch.settings_path(home)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"hooks": {"Stop": "wrong"}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="matcher objects"):
+        ch.install(home)
+    assert json.loads(path.read_text(encoding="utf-8"))["hooks"]["Stop"] == "wrong"
+
+
+def test_real_python_entrypoint_emits_protocol_json(tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]), PYTHONUTF8="1")
+    result = subprocess.run(
+        [sys.executable, "-m", "obsidian_wiki.codex_hooks", "SessionStart", "--vault", str(vault)],
+        input="{}", text=True, capture_output=True, encoding="utf-8", env=env, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+
+
+def _cli(home: Path, *args: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home),
+               PYTHONPATH=str(Path(__file__).resolve().parents[1]), PYTHONUTF8="1",
+               OBSIDIAN_VAULT_PATH="")
+    return subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", *args],
+                          text=True, capture_output=True, encoding="utf-8", env=env, timeout=30)
+
+
+def test_cli_install_status_and_uninstall(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    result = _cli(home, "codex-hooks", "install", "--vault", str(tmp_path / "vault"), "--json")
+    assert result.returncode == 0, result.stderr
+    assert len(json.loads(result.stdout)["added"]) == 4
+    monkeypatch.setattr(ch, "runtime_status", lambda *args, **kwargs: {"available": False, "error": "not installed"})
+    assert ch.status()[0].trust_status == "untrusted"
+    result = _cli(home, "codex-hooks", "uninstall", "--json")
+    assert result.returncode == 0
+    assert len(json.loads(result.stdout)["removed"]) == 4
+
+
+def test_setup_codex_pins_vault_without_installing_claude_hooks(home: Path, tmp_path: Path) -> None:
+    vault = tmp_path / "brain"
+    result = _cli(home / "setup", "setup", "--vault", str(vault), "--project-only", "--hooks-agent", "codex")
+    assert result.returncode == 0, result.stderr
+    assert "Codex" in result.stdout
+    data = json.loads((home / "setup" / "hooks.json").read_text(encoding="utf-8"))
+    commands = [entry["command"] for groups in data["hooks"].values() for group in groups for entry in group["hooks"]]
+    assert len(commands) == 4 and all(str(vault.resolve()) in command for command in commands)
+    assert not (home / ".claude" / "settings.json").exists()
+
+
+def test_setup_default_keeps_claude_and_no_hooks_works(home: Path, tmp_path: Path) -> None:
+    result = _cli(home / "setup", "setup", "--vault", str(tmp_path / "brain"), "--project-only", "--no-hooks")
+    assert result.returncode == 0, result.stderr
+    assert "skipped (--no-hooks)" in result.stdout
+    assert not (home / ".codex" / "hooks.json").exists()
+
+
+def test_sync_worker_stops_when_remote_is_unsettled_after_deadline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: "origin")
+    monkeypatch.setattr("obsidian_wiki.cli._sync_from_hook", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(ch, "_sync_settled", lambda _: False)
+    clock = iter([0, 1, 400])
+    monkeypatch.setattr(ch.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(ch.time, "sleep", lambda _: None)
+    ch._sync_worker(vault)

@@ -263,9 +263,12 @@ obsidian-wiki doctor
 
 `obsidian-wiki setup` registers two Claude Code hooks: memory is injected at session start, and findings are captured at session end. Pass `--no-hooks` to skip them.
 
+For Codex, explicitly select `obsidian-wiki setup --vault /path/to/brain --hooks-agent codex`. It installs four Python handlers: SessionStart recap, UserPromptSubmit retrieval plus an active-search instruction, Stop capture, and detached Stop sync. This choice does not also install the Claude hooks. `obsidian-wiki codex-hooks status` checks registration and the current Codex trust state; approve the reviewed commands in Codex when it reports `untrusted` or `modified`.
+
 ```bash
 obsidian-wiki hooks status     # confirm, and check the hooks can reach the package
 obsidian-wiki hooks install    # wire them up later if you skipped
+obsidian-wiki codex-hooks status   # Codex equivalent; four handlers
 ```
 
 Without the hooks the vault, the CLI, and the MCP tools all still work — but nothing is injected when a session starts. `doctor` reports it either way. See [Memory Surface → Session lifecycle](memory.md#session-lifecycle).

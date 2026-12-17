@@ -280,6 +280,17 @@ Report the results, including the resolved absolute `WRITING_PROFILE` path, and 
 
 ## Optional: Install the Stop Hook (Auto-Capture)
 
+For Codex, use the dedicated installer instead of the Claude JSON procedure below:
+
+```bash
+obsidian-wiki setup --vault /absolute/path/to/brain --hooks-agent codex
+# Or, after setup:
+obsidian-wiki codex-hooks install --vault /absolute/path/to/brain
+obsidian-wiki codex-hooks status
+```
+
+This registers SessionStart recap, UserPromptSubmit active retrieval (Chinese and `_raw` included), Stop capture, and detached Stop sync. It preserves unrelated hooks, backs up `hooks.json` once, and pins the installing interpreter and vault path. Codex must trust the current commands; `status` uses its app-server `hooks/list`, so `untrusted`/`modified` means the reviewed commands need Codex approval before they run. The JSON field is `timeout`, not `timeoutSec`.
+
 Ask the user: **"Want to auto-capture findings at session end?"**
 
 If yes, install the Stop hook into their global Claude Code settings so that every session

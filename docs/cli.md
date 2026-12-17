@@ -15,6 +15,7 @@ Running `obsidian-wiki` with no subcommand defaults to `setup`.
 | Command | What it does |
 |---|---|
 | `setup` | Install skills into your agents and write the global config |
+| `codex-hooks` | Install, remove, and inspect Codex start, prompt retrieval, capture, and sync hooks |
 | `install-hermes` | Install skills through Hermes Skills Hub into one explicit profile; native check/update provenance |
 | `info` | Show install paths, version, and resolved config |
 | `update-check` | Print one line if a newer release is on PyPI (cached; checks at most once a day) |
@@ -34,13 +35,14 @@ obsidian-wiki setup --project-only     # skip the global install (use with --pro
 obsidian-wiki setup --copy             # copy skill files instead of symlinking
 obsidian-wiki setup --remote https://github.com/you/my-wiki.git   # configure sync non-interactively
 obsidian-wiki setup --timezone America/Detroit   # stamp the wiki in this zone (timezone: in index.md)
+obsidian-wiki setup --hooks-agent codex          # lifecycle hooks for Codex instead of Claude Code
 
 obsidian-wiki doctor --json --pretty
 obsidian-wiki doctor --vault /other/vault --project .
 obsidian-wiki doctor --strict          # exit non-zero on warnings too
 ```
 
-After an upgrade, the next command other than `setup`, `info`, `doctor`, `memory`, and `hooks` refreshes the skills in every agent directory setup already installed into, in the same symlink or copy mode, and records the new version. It never adds skills to an agent you didn't set up. Those commands also print a one-line notice when a newer release is on PyPI. The check runs at most once a day, fails silently offline, and is off in CI or with `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1`.
+After an upgrade, the next command other than `setup`, `info`, `doctor`, `memory`, `hooks`, and `codex-hooks` refreshes the skills in every agent directory setup already installed into, in the same symlink or copy mode, and records the new version. It never adds skills to an agent you didn't set up. Those commands also print a one-line notice when a newer release is on PyPI. The check runs at most once a day, fails silently offline, and is off in CI or with `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1`.
 
 ### Hermes profile installation
 `install-hermes` accepts `--hermes-home` (or requires `HERMES_HOME`), repeatable
@@ -74,6 +76,28 @@ obsidian-wiki hooks install    # if you ran setup --no-hooks and changed your mi
 `hooks status` is the answer to "why is nothing being injected?". Both hooks exit silently on every failure so they can never break a session, which also means a missing registration or an unreachable package is invisible from inside one. `doctor` runs the same check. Set `WIKI_RECAP_DEBUG=1` to have the recap hook explain each silent exit on stderr.
 
 A malformed `settings.json` is refused rather than overwritten.
+
+### Codex lifecycle hooks
+
+`setup --hooks-agent codex` installs four handlers into `$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`) instead of Claude Code's hooks. The default `setup` remains Claude-only; select one agent so two Stop capture gates do not compete.
+
+```bash
+obsidian-wiki setup --vault ~/brain --hooks-agent codex
+obsidian-wiki codex-hooks install --vault ~/brain
+obsidian-wiki codex-hooks status
+obsidian-wiki codex-hooks uninstall
+```
+
+- **SessionStart** injects the memory recap.
+- **UserPromptSubmit** recalls up to four distilled or `_raw` pages, including Chinese CJK-bigram matches. Every non-empty prompt also reminds the agent to run `memory_search`/`query` actively and read every `should_read` body; automatic clues are not the answer. A miss emits an explicit search reminder.
+- **Stop capture** blocks completion with a `wiki-capture` instruction. Re-entry through `stop_hook_active` and an explicit standalone `SKIP`/`跳过：本次…` line allow completion without looping.
+- **Stop sync** launches a detached worker which uses the same locked, Chinese-detailed-commit sync as the CLI and retries with bounded backoff until the vault is clean and has no commits ahead of its upstream.
+
+The commands pin the installing Python interpreter and, when supplied, the absolute vault path. They require no Node runtime, model, or API key. Install preserves unrelated hooks and a one-time `hooks.json.obsidian-wiki-backup`; it only migrates the four known legacy `codex-*.mjs` shims. Codex command hooks use `timeout` (seconds), not `timeoutSec`.
+
+`codex-hooks status` asks the installed Codex `app-server` for `hooks/list`, so `trusted` means Codex accepted the current normalized declaration hash. A `sha256` string in `config.toml` alone is not health evidence: `untrusted`, `modified`, and `disabled` fail status. Without a Codex executable, status reports runtime trust as unverified rather than guessing. Review the installed commands and approve them through Codex's hook trust UI after installation or an intentional command change.
+
+Handlers fail open on malformed input or local errors so a broken vault does not prevent a session. Set `WIKI_HOOK_DEBUG=1` for diagnostics on stderr. `WIKI_SESSION_RECAP=off`, `WIKI_PROMPT_RECALL=off`, `WIKI_STOP_CAPTURE=off`, and `OBSIDIAN_AUTO_SYNC=off` disable their respective handlers.
 
 ### Upgrading the framework
 

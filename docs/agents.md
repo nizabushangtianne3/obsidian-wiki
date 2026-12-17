@@ -64,6 +64,8 @@ Reads `AGENTS.md` for project context. `setup.sh` installs skills globally to `~
 ```bash
 cd /path/to/obsidian-wiki && codex "set up my wiki"
 ```
+
+For the complete session lifecycle, run `obsidian-wiki setup --vault /absolute/path/to/brain --hooks-agent codex` or `obsidian-wiki codex-hooks install --vault /absolute/path/to/brain`. These install SessionStart recap, per-prompt Chinese/`_raw` retrieval, Stop capture, and Stop sync directly in Python. Check `obsidian-wiki codex-hooks status`; Codex must trust the current commands before they run. The active-search instruction still requires the agent to call the retrieval tools and read `should_read` pages.
 </details>
 
 <details>
