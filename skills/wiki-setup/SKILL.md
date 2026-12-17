@@ -291,6 +291,8 @@ obsidian-wiki codex-hooks status
 
 This registers SessionStart recap, UserPromptSubmit active retrieval (Chinese and `_raw` included), Stop capture, and detached Stop sync. It preserves unrelated hooks, backs up `hooks.json` once, and pins the installing interpreter and vault path. Codex must trust the current commands; `status` uses its app-server `hooks/list`, so `untrusted`/`modified` means the reviewed commands need Codex approval before they run. The JSON field is `timeout`, not `timeoutSec`.
 
+When testing setup through a child Python process, set `XDG_CONFIG_HOME` inside the temporary HOME and remove external vault/config overrides. Setting only `HOME` can leak a test vault into the real Linux global config and contaminate later tests. On Python 3.9, `status` conservatively reports local TOML trust as `untrusted` when `tomllib` is unavailable; an available Codex `hooks/list` response still supplies the authoritative trust state. Do not add a partial TOML parser or infer trust from a stored hash.
+
 Ask the user: **"Want to auto-capture findings at session end?"**
 
 If yes, install the Stop hook into their global Claude Code settings so that every session
