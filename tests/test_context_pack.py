@@ -733,6 +733,109 @@ Keep this page available for lint to repair.
     assert [page["path"] for page in pack["pages"]] == ["references/gateway.md"]
 
 
+def write_raw_evidence(vault: Path) -> None:
+    write_note(vault, "concepts/gateway.md", """---
+title: Gateway policy
+summary: Gateway routing uses a per-client bucket limit.
+---
+The distilled routing policy.
+""")
+    write_note(vault, "_raw/gateway-incident.md", """---
+title: Gateway incident evidence
+summary: Gateway per-client bucket was set to 30 instead of the negotiated 60.
+valid_until: 2026-12-31
+---
+The rollout configuration proves that the negotiated limit was 60.
+""")
+
+
+def test_pack_includes_and_labels_raw_evidence_by_default(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_raw_evidence(vault)
+
+    pack = build_context_pack(vault, "gateway routing per-client bucket limit", as_of="2026-06-01")
+
+    assert pack["scope"] == {"include_raw": True, "raw_candidates": 1}
+    assert [page["path"] for page in pack["pages"]] == [
+        "concepts/gateway.md", "_raw/gateway-incident.md",
+    ]
+    assert pack["pages"][0]["raw"] is False
+    assert pack["pages"][1]["raw"] is True
+    assert "Evidence: raw (rough original note, not a distilled answer)" in render_markdown(pack)
+
+
+def test_pack_can_exclude_raw_evidence(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_raw_evidence(vault)
+
+    pack = build_context_pack(
+        vault, "gateway negotiated bucket", as_of="2026-06-01", include_raw=False,
+    )
+
+    assert pack["scope"] == {"include_raw": False, "raw_candidates": 0}
+    assert [page["path"] for page in pack["pages"]] == ["concepts/gateway.md"]
+
+
+def test_pack_keeps_unique_raw_evidence_when_a_distilled_page_is_weaker(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_raw_evidence(vault)
+
+    pack = build_context_pack(vault, "per-client bucket negotiated", as_of="2026-06-01")
+
+    assert pack["pages"][0]["path"] == "_raw/gateway-incident.md"
+
+
+def test_pack_prefers_a_distilled_page_at_least_twice_as_relevant(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(vault, "concepts/sync.md", """---
+title: Sync architecture
+summary: Knowledge vault sync to GitHub private repository over a local proxy.
+---
+The current sync architecture.
+""")
+    write_note(vault, "_raw/sync-incident.md", """---
+title: Sync incident
+summary: Knowledge vault sync to GitHub private repository failed once.
+---
+An old transient network incident.
+""")
+
+    pack = build_context_pack(vault, "knowledge vault sync GitHub private repository local proxy")
+
+    assert pack["pages"][0]["path"] == "concepts/sync.md"
+    assert "_raw/sync-incident.md" in [page["path"] for page in pack["pages"]]
+
+
+def test_pack_raw_pages_respect_visibility_redirects_and_temporal_filters(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(vault, "_raw/internal.md", """---
+title: Internal gateway evidence
+summary: Gateway secret rollout evidence.
+tags: [visibility/internal]
+---
+Internal details.
+""")
+    write_note(vault, "_raw/expired.md", """---
+title: Old gateway evidence
+summary: Gateway expired rollout evidence.
+valid_until: 2020-01-01
+---
+Expired details.
+""")
+    write_note(vault, "_raw/redirect.md", """---
+title: Old gateway
+redirects_to: "[[concepts/gateway]]"
+---
+""")
+
+    public = build_context_pack(vault, "gateway", public_only=True)
+    expired = build_context_pack(vault, "gateway", as_of="2026-06-01")
+
+    assert public["pages"] == []
+    assert public["scope"]["raw_candidates"] == 1
+    assert [page["path"] for page in expired["pages"]] == ["_raw/internal.md"]
+
+
 def test_topic_matches_simple_word_variants(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     write_note(vault, "pricing.md", "# Pricing plan\n\nHosted plan is $8 per month, billed through Stripe Checkout.\n")

@@ -51,6 +51,7 @@ from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 from obsidian_wiki.vault import (  # noqa: F401 (re-exported)
     iter_md,
     is_redirect_stub,
+    iter_md_under,
     okignore_patterns,
     okignored,
     skipped_dir,
@@ -158,10 +159,10 @@ def iter_raw_pages(vault: Path) -> list[Path]:
     root = vault / RAW_DIR
     if not root.is_dir():
         return []
-    return sorted(
-        p for p in root.rglob("*.md")
-        if not any(part.startswith(".") for part in p.relative_to(root).parts)
-    )
+    return [
+        path for path in iter_md_under(vault, root)
+        if not any(part.startswith(".") for part in path.relative_to(root).parts)
+    ]
 
 def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Parse all .md pages and return (outgoing_edges, page_tags).

@@ -35,6 +35,7 @@ This is a read-only skill. It must not modify the vault, including `log.md`,
    - `--metadata-only`;
    - `--as-of YYYY-MM-DD`;
    - `--include-historical`;
+   - `--skip-raw`;
    - `--json`.
 
 ## Execute
@@ -101,6 +102,13 @@ selects a point-in-time view; `--include-historical` explicitly includes expired
 pages. Do not enable either for an ordinary current-knowledge request. Malformed
 page validity dates remain visible for lint rather than silently hiding a page.
 
+Default packs include `_raw/` original evidence. Preserve this default: a rough
+note may be the only place an unpromoted fact exists. Treat its `"raw": true`
+mark and `Evidence: raw` label as a warning to prefer a related distilled answer,
+not as permission to ignore unique evidence. Use `--skip-raw` only when the
+caller explicitly wants distilled pages alone. Raw notes follow the same
+visibility, temporal, redirect, duplicate-body, and token-budget rules.
+
 Unsegmented Chinese topics are matched using CJK bigrams. For a topic pack,
 excerpts prefer sections containing matching evidence and common Chinese or
 English decision/implementation/validation headings over unrelated background.
@@ -118,7 +126,8 @@ Run final import, CLI, or MCP acceptance outside the source checkout. Python
 prioritizes the checkout's package when it is the working directory, so a
 successful test there does not prove that the installed copy was updated.
 Assert the imported module path before checking `duplicates_merged`,
-`pages_dropped`, and `temporal` through a real `memory_context_pack` call.
+`pages_dropped`, `temporal`, `scope`, and raw evidence through a real
+`memory_context_pack` call.
 
 When changing excerpt selection, test a long unrelated section before a short
 relevant section. Allocating the budget in document order or truncating only

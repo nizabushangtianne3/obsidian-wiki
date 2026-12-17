@@ -252,6 +252,30 @@ Old tokens.
     assert "invalid_as_of" in invalid.stderr
 
 
+def test_context_pack_raw_evidence_and_skip_raw(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = make_vault(tmp_path)
+    (vault / "_raw").mkdir()
+    (vault / "_raw" / "auth-incident.md").write_text("""---
+title: Authentication incident
+summary: Authentication short-lived token rollout evidence.
+---
+Original rollout evidence.
+""", encoding="utf-8")
+
+    default = run_cli(home, "context-pack", "authentication", "--vault", str(vault), "--json")
+    distilled = run_cli(
+        home, "context-pack", "authentication", "--vault", str(vault), "--skip-raw", "--json",
+    )
+
+    assert default.returncode == 0
+    assert {page["path"] for page in json.loads(default.stdout)["pages"]} == {
+        "auth.md", "_raw/auth-incident.md",
+    }
+    assert json.loads(default.stdout)["scope"]["include_raw"] is True
+    assert [page["path"] for page in json.loads(distilled.stdout)["pages"]] == ["auth.md"]
+
+
 def test_recent_mode_does_not_require_topic(tmp_path: Path) -> None:
     home = tmp_path / "home"
     vault = make_vault(tmp_path)

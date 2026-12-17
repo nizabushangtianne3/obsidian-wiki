@@ -221,9 +221,9 @@ All three take `--decide` / `--no-decide`, `--decide-act`, `--decide-confirm`, `
 
 ## Searching `_raw/` notes
 
-`query`, `graph-query` and `recall` also rank the rough notes under `_raw/`. That folder is the ingest staging area and is excluded from the graph, the lint and the manifests by design; it is also where the most detailed original evidence lives, and a note that never got promoted is exactly the one an agent cannot find otherwise. Candidates coming from there carry `"raw": true` so a caller can tell original evidence from a distilled page.
+`query`, `graph-query`, `recall` and `context-pack` also rank the rough notes under `_raw/`. That folder is the ingest staging area and is excluded from the graph, the lint and the manifests by design; it is also where the most detailed original evidence lives, and a note that never got promoted is exactly the one an agent cannot find otherwise. Candidates coming from there carry `"raw": true` so a caller can tell original evidence from a distilled page.
 
-`--skip-raw` restores the knowledge-page-only view, which is what the lint, the graph and `context-pack` always use.
+`--skip-raw` restores the knowledge-page-only view, which is what the lint and the graph always use.
 
 ```bash
 export TYPESAFE_API_KEY=...            # read from the environment only
@@ -430,6 +430,14 @@ JSON `temporal` block reports the requested date, mode, retrievable pages, and
 excluded historical pages. Pages with malformed validity dates remain
 retrievable so a typo cannot silently discard knowledge; `lint` reports them.
 
+Rough `_raw/` notes are included by default so unpromoted evidence is not lost.
+The JSON marks them with `"raw": true`, and rendered packs label them as rough
+original evidence rather than distilled answers. A clearly stronger related
+distilled page ranks first; unique raw evidence is not blindly demoted.
+`--skip-raw` opts out. The `scope` block reports whether raw notes were searched
+and how many were eligible. Raw notes obey the same visibility, temporal,
+redirect, duplicate-body, and budget rules as distilled pages.
+
 Topic ranking supports unsegmented Chinese questions using CJK bigrams.
 Excerpt selection prioritizes sections containing evidence for the topic and
 recognizes common Chinese and English decision, implementation, and validation
@@ -448,6 +456,7 @@ selection.
 | `--metadata-only` | Titles, provenance, and summaries with no body excerpts |
 | `--as-of DATE` | Pack knowledge valid on `DATE` instead of today |
 | `--include-historical` | Also pack pages outside their validity window |
+| `--skip-raw` | Exclude rough `_raw/` notes |
 | `--json` | Structured output for tool-to-tool integration |
 | `--vault PATH` | Override `OBSIDIAN_VAULT_PATH` |
 

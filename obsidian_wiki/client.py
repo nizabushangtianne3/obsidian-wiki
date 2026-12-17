@@ -278,6 +278,7 @@ class Memory:
         recent: bool = False,
         as_of: str = "",
         include_historical: bool = False,
+        include_raw: bool = True,
     ) -> str:
         """A token-bounded slice of the vault, for a downstream prompt."""
         from obsidian_wiki.context_pack import build_context_pack, render_markdown
@@ -289,6 +290,7 @@ class Memory:
             recent=recent,
             as_of=as_of,
             include_historical=include_historical,
+            include_raw=include_raw,
         ))
 
     # -- person-shaped memory ---------------------------------------------

@@ -46,7 +46,7 @@ Omit `vault` to use the Config Resolution Protocol: `OBSIDIAN_VAULT_PATH`, then 
 | `add(content, *, title, category, tags, sources, summary, sync=True)` | `{path, title, category, created}` |
 | `search(query, *, limit=8)` | list of `{path, title, summary, score, tier, should_read}` |
 | `get(path)` | the page as markdown |
-| `context(topic, *, budget=8000, recent=False, as_of="", include_historical=False)` | a token-bounded slice for a prompt |
+| `context(topic, *, budget=8000, recent=False, as_of="", include_historical=False, include_raw=True)` | a token-bounded slice for a prompt |
 | `now()` | the timestamp to write into a page you author yourself, in the vault's zone (`timezone:` in `index.md`; UTC `Z` without it) |
 
 `content` is a string or OpenAI-shaped messages (`[{"role": ..., "content": ...}]`). Messages are rendered verbatim — summarising is the caller's job.
@@ -63,6 +63,8 @@ The filename keeps letters and digits of every script: `JWT 만료 정책` becom
 historical point-in-time view, or `include_historical=True` to include pages
 outside their validity window. Without an explicit date, today follows the
 vault's `timezone:` setting. Malformed page dates do not hide knowledge.
+Rough `_raw/` evidence is included by default; pass `include_raw=False` for a
+distilled-page-only pack.
 
 **Lexical means terms must overlap.** Searching `"database choice"` will not find a page that only ever says "Postgres" and "MySQL" — there is no embedding to bridge the paraphrase. Give pages `tags=` and a `summary=` that use the words you will later search for. This is the main thing a semantic index would fix; see the honesty section below.
 

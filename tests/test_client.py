@@ -302,6 +302,24 @@ Current policy.
     assert "Postgres current" in historical and "Postgres legacy" in historical
 
 
+def test_context_can_include_or_exclude_raw_evidence(memory: Memory) -> None:
+    raw = memory.vault / "_raw"
+    raw.mkdir(exist_ok=True)
+    (raw / "postgres-incident.md").write_text("""---
+title: Postgres incident
+summary: Postgres index rollout original evidence.
+---
+Original evidence.
+""", encoding="utf-8")
+
+    included = memory.context("postgres", include_raw=True)
+    excluded = memory.context("postgres", include_raw=False)
+
+    assert "Postgres incident" in included
+    assert "Evidence: raw" in included
+    assert "Postgres incident" not in excluded
+
+
 # --------------------------------------------------------------------------
 # person-shaped memory
 # --------------------------------------------------------------------------

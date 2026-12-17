@@ -57,6 +57,7 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
 )
 from obsidian_wiki.links import PageIndex, strip_code  # noqa: E402
 from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
+from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
 from obsidian_wiki.vault import BLOCK_SCALAR_RE, body_fingerprint  # noqa: E402
 from obsidian_wiki.temporal import is_current, parse_date, superseded_target  # noqa: E402
 
@@ -338,13 +339,6 @@ def rank_candidates(
     return [c for c in _order_candidates(scored)[:top_n] if c["score"] > 0]
 
 
-#: How much better a distilled page must score than a `_raw/` note before the
-#: note is tucked behind it. 0.5 means "the canonical page scores at least
-#: twice as well", which is the signal that the question is really about the
-#: topic the page covers, not about the incident the rough note recorded.
-_RAW_CANONICAL_RATIO = 0.5
-
-
 def _order_candidates(scored: list[dict]) -> list[dict]:
     """Sort scored candidates, keeping distilled pages ahead of their evidence.
 
@@ -367,50 +361,10 @@ def _order_candidates(scored: list[dict]) -> list[dict]:
     best_distilled = max(c["score"] for c in distilled)
     ordered = []
     for candidate in scored:
-        score = candidate["score"]
-        if (
-            best_distilled > 0
-            and candidate["page"].startswith("_raw/")
-        ):
-            # The distilled page must actually cover this question, not just
-            # share one incidental word. Otherwise a page that merely mentions
-            # "bucket" would bury the note that holds the real answer.
-            rival = _closest_rival(candidate, distilled)
-            if rival is not None and score < rival["score"] / _RAW_CANONICAL_RATIO:
-                # Tuck just under that page, still above every weaker hit, so
-                # the note stays visible as supporting evidence.
-                candidate = {**candidate, "score": min(score, rival["score"] * 0.98)}
+        if best_distilled > 0 and candidate["page"].startswith("_raw/"):
+            candidate = demote_raw_candidate(candidate, distilled)
         ordered.append(candidate)
     return _sort_candidates(ordered)
-
-
-def _closest_rival(candidate: dict, distilled: list[dict]) -> dict | None:
-    """The distilled page that best competes with a `_raw/` note.
-
-    "Best" means the highest score, but only among pages that matched a term
-    the note also matched — a page that shares no vocabulary with the question
-    is not an answer to it, however high it scored overall.
-
-    One shared word is not competition either: on "what made the per-client
-    bucket cap at 30 instead of the negotiated 60?", a page matching only
-    "bucket" knows nothing about why the cap was wrong, while the note matched
-    four. Require the rival to cover at least half the note's matched terms
-    (and at least two), so an incidental vocabulary overlap cannot demote the
-    note that actually holds the answer.
-    """
-    note_terms = set(candidate.get("matched_terms") or ())
-    if not note_terms:
-        return None
-    needed = max(2, (len(note_terms) + 1) // 2)
-    rivals = [
-        c for c in distilled
-        if len(note_terms & set(c.get("matched_terms") or ())) >= needed
-    ]
-    if not rivals:
-        return None
-    return max(rivals, key=lambda c: c["score"])
-
-
 def _sort_candidates(scored: list[dict]) -> list[dict]:
     return sorted(scored, key=lambda x: (-x["score"], -x["in_degree"]))
 

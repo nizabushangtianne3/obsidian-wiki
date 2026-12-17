@@ -3751,6 +3751,7 @@ def cmd_context_pack(args: argparse.Namespace) -> int:
             metadata_only=args.metadata_only,
             as_of=args.as_of,
             include_historical=args.include_historical,
+            include_raw=not args.skip_raw,
         )
     except ContextError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -4683,6 +4684,11 @@ need quoting: query="how do transformers work".""",
         "--include-historical",
         action="store_true",
         help="also pack pages whose valid_until has passed",
+    )
+    cp.add_argument(
+        "--skip-raw",
+        action="store_true",
+        help="exclude rough _raw notes and pack only distilled knowledge pages",
     )
     cp.add_argument("--json", action="store_true", help="emit structured JSON")
     cp.add_argument("--pretty", action="store_true", help="pretty-print JSON output")

@@ -161,6 +161,25 @@ Current gateway.
     assert "invalid_as_of" in invalid.json()["detail"]
 
 
+def test_context_pack_honours_raw_evidence_switch(client, tmp_path):
+    _page(tmp_path, "_raw/gateway-incident.md", """---
+title: Gateway incident
+summary: Gateway rollout original evidence.
+---
+Original evidence.
+""")
+
+    included = client.post("/v1/context-pack", json={"topic": "gateway"})
+    excluded = client.post("/v1/context-pack", json={"topic": "gateway", "include_raw": False})
+
+    assert included.status_code == 200
+    assert [page["path"] for page in included.json()["pages"]] == ["_raw/gateway-incident.md"]
+    assert included.json()["pages"][0]["raw"] is True
+    assert included.json()["scope"]["raw_candidates"] == 1
+    assert excluded.status_code == 200
+    assert excluded.json()["pages"] == []
+
+
 def test_console_endpoints_need_a_key(client):
     client.headers.pop("authorization")
     for route in ("/v1/status", "/v1/health", "/v1/staging"):
