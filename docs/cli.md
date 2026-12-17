@@ -728,7 +728,11 @@ Jobs with no cost recorded show `-`; the report never estimates a figure. `wiki-
 
 Automatic sync commits use a Chinese subject and a detailed body listing the
 staged knowledge paths by change type, so session-end commits retain an
-auditable description rather than only an English timestamp.
+auditable description rather than only an English timestamp. Sync verifies the
+committed body, not just the message passed to Git. If a repository `commit-msg`
+hook strips the body, one corrective amend restores and verifies it before any
+push; failure to restore it stops the sync instead of pushing a subject-only
+commit.
 
 | Command | What it does |
 |---|---|

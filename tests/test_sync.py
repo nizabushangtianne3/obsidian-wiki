@@ -130,6 +130,62 @@ class TestRunSync:
         assert "- 新增知识页：`.gitignore`, `note.md`" in log
         assert "同步方式：知识库同步" in log
 
+    def test_restores_a_detailed_message_truncated_by_a_repository_hook(self, vault, remote_repo):
+        configure_sync(vault, str(remote_repo))
+        _git(vault, "config", "user.email", "test@example.com")
+        _git(vault, "config", "user.name", "Test")
+        hook = vault / ".git" / "hooks" / "commit-msg"
+        hook.write_text(
+            '#!/bin/sh\nprintf \'%s\\n\' "$(head -n 1 "$1")" > "$1"\n',
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+        (vault / "note.md").write_text("hello")
+
+        code, message = run_sync(vault)
+
+        assert code == 0, message
+        local = _git(vault, "log", "-1", "--format=%B").stdout
+        remote = _git(remote_repo, "log", "-1", "--format=%B").stdout
+        for log in (local, remote):
+            assert "同步(知识库): 保存2项变更（知识库同步）" in log
+            assert "- 新增知识页：`.gitignore`, `note.md`" in log
+            assert "同步方式：知识库同步" in log
+            assert "提交说明：保留本轮有效结论、决策与经验" in log
+
+    def test_does_not_push_when_the_detailed_message_cannot_be_restored(self, vault, remote_repo):
+        configure_sync(vault, str(remote_repo))
+        _git(vault, "config", "user.email", "test@example.com")
+        _git(vault, "config", "user.name", "Test")
+        hook = vault / ".git" / "hooks" / "commit-msg"
+        hook.write_text(
+            '#!/bin/sh\nprintf \'%s\\n\' "$(head -n 1 "$1")" > "$1"\n',
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+        _git(vault, "config", "core.hooksPath", "hooks-disabled")
+        # Keep the repository's commit-msg hook active for the first commit;
+        # a failing pre-commit hook also prevents the corrective amend.
+        _git(vault, "config", "--unset", "core.hooksPath")
+        pre_commit = vault / ".git" / "hooks" / "pre-commit"
+        pre_commit.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        pre_commit.chmod(0o755)
+        (vault / "note.md").write_text("hello")
+
+        code, message = run_sync(vault)
+
+        assert code == 1
+        assert "git commit failed" in message
+        no_head = subprocess.run(
+            ["git", "-C", str(vault), "rev-list", "--count", "HEAD"],
+            capture_output=True,
+        )
+        assert no_head.returncode != 0
+        assert subprocess.run(
+            ["git", "--git-dir", str(remote_repo), "show-ref"],
+            capture_output=True,
+        ).returncode != 0
+
     def test_never_commits_env_or_plugin_keys(self, vault, remote_repo):
         configure_sync(vault, str(remote_repo))
         (vault / ".gitignore").write_text("# the user's own, without secret rules\n")

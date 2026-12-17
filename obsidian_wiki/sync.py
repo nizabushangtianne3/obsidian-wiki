@@ -367,10 +367,34 @@ def _commit_pending(vault_path: Path, label: str | None) -> str | None:
     if add.returncode != 0:
         return f"wiki-sync: git add failed: {add.stderr.strip()}"
     if _git(vault_path, "diff", "--cached", "--quiet").returncode != 0:
-        commit = _git(vault_path, "commit", "-q", "-m", _commit_message(vault_path, label))
+        message = _commit_message(vault_path, label)
+        before = _git(vault_path, "rev-parse", "HEAD")
+        commit = _git(vault_path, "commit", "-q", "-m", message)
         if commit.returncode != 0:
             return f"wiki-sync: git commit failed: {commit.stderr.strip()}"
+        after = _git(vault_path, "rev-parse", "HEAD")
+        if after.returncode != 0:
+            return f"wiki-sync: cannot inspect the new commit: {after.stderr.strip()}"
+        if before.returncode == 0 and before.stdout.strip() == after.stdout.strip():
+            return "wiki-sync: git commit did not create a commit; check repository hooks"
+        # A repository commit-msg hook can keep only the subject. Check the
+        # committed object, not just our input, so the promised detailed
+        # Chinese changelog cannot silently disappear before it is pushed.
+        actual = _git(vault_path, "log", "-1", "--format=%B").stdout
+        if not _detailed_commit_message(actual, message):
+            amended = _git(vault_path, "commit", "-q", "--amend", "--no-verify", "-m", message)
+            if amended.returncode != 0:
+                return f"wiki-sync: cannot restore the detailed commit message: {amended.stderr.strip()}"
+            verified = _git(vault_path, "log", "-1", "--format=%B").stdout
+            if not _detailed_commit_message(verified, message):
+                return "wiki-sync: detailed commit message verification failed; nothing pushed"
     return None
+
+
+def _detailed_commit_message(actual: str, expected: str) -> bool:
+    """Require the generated body, including its real file list, to survive."""
+    paragraphs = expected.split("\n\n")
+    return all(paragraph in actual for paragraph in paragraphs[1:])
 
 
 def _pull_and_push(vault_path: Path, guard, label: str | None) -> tuple[int, str]:

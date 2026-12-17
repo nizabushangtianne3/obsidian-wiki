@@ -54,6 +54,10 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
 
    Stop-hook sync commits use a Chinese subject and detailed body listing actual
    changed knowledge paths by change type, not an English timestamp-only message.
+   Verify the committed object includes that body: a repository `commit-msg` hook
+   can strip it even when `_commit_message()` returned the full text. The sync
+   implementation restores a stripped body once and refuses to push if it still
+   cannot verify the file list and sync details.
 
 ---
 
