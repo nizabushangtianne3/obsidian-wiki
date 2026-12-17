@@ -288,7 +288,10 @@ def _trust_states(home: Optional[Path]) -> dict[str, dict]:
     config = config_path(home)
     if not config.is_file():
         return {}
-    import tomllib
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        return {}
 
     try:
         states = tomllib.loads(config.read_text(encoding="utf-8")).get("hooks", {}).get("state", {})

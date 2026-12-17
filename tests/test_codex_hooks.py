@@ -63,6 +63,7 @@ def test_only_stop_capture_and_uninstall_preserve_other_handlers(home: Path) -> 
     assert not ch.settings_path(home).exists() or not _data(home).get("hooks")
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="tomllib requires Python 3.11+")
 def test_status_requires_codex_runtime_trust_and_does_not_guess_it(home: Path) -> None:
     ch.install(home)
     states = {entry.key: {"trusted_hash": "sha256:" + "a" * 64} for entry in ch.status(home, runtime={"available": False})}
@@ -73,6 +74,17 @@ def test_status_requires_codex_runtime_trust_and_does_not_guess_it(home: Path) -
     assert all(entry.trust_status == "unverified" for entry in ch.status(home, runtime={"available": False}))
     key = ch.status(home, runtime={"available": False})[0].key
     runtime = {"available": True, "entries": [{"key": key, "sourcePath": str(ch.settings_path(home).resolve()),
+                                              "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}]}
+    assert ch.status(home, runtime=runtime)[0].trust_status == "trusted"
+
+
+def test_status_without_tomllib_defers_to_codex_runtime(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ch.install(home)
+    ch.config_path(home).write_text("[hooks.state]\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    assert all(entry.trust_status == "untrusted" for entry in ch.status(home, runtime={"available": False}))
+    entry = ch.status(home, runtime={"available": False})[0]
+    runtime = {"available": True, "entries": [{"key": entry.key, "sourcePath": str(ch.settings_path(home).resolve()),
                                               "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}]}
     assert ch.status(home, runtime=runtime)[0].trust_status == "trusted"
 
@@ -221,9 +233,10 @@ def test_real_python_entrypoint_emits_protocol_json(tmp_path: Path) -> None:
 
 
 def _cli(home: Path, *args: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home),
+    env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                PYTHONPATH=str(Path(__file__).resolve().parents[1]), PYTHONUTF8="1",
                OBSIDIAN_VAULT_PATH="")
+    env.pop("OBSIDIAN_WIKI_CONFIG_DIR", None)
     return subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", *args],
                           text=True, capture_output=True, encoding="utf-8", env=env, timeout=30)
 
