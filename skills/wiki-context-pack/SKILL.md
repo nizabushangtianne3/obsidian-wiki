@@ -33,6 +33,8 @@ This is a read-only skill. It must not modify the vault, including `log.md`,
    - `--recent`;
    - `--public-only`;
    - `--metadata-only`;
+   - `--as-of YYYY-MM-DD`;
+   - `--include-historical`;
    - `--json`.
 
 ## Execute
@@ -94,6 +96,11 @@ footer reports `duplicates_merged`; those pages are not counted as dropped for
 budget. `--metadata-only` retains every distinct metadata record because it does
 not repeat the body.
 
+Default packs contain pages current on the vault's calendar day. `--as-of`
+selects a point-in-time view; `--include-historical` explicitly includes expired
+pages. Do not enable either for an ordinary current-knowledge request. Malformed
+page validity dates remain visible for lint rather than silently hiding a page.
+
 Unsegmented Chinese topics are matched using CJK bigrams. For a topic pack,
 excerpts prefer sections containing matching evidence and common Chinese or
 English decision/implementation/validation headings over unrelated background.
@@ -110,8 +117,8 @@ the installed package, plus the `.codex` and `.agents` copies of this skill.
 Run final import, CLI, or MCP acceptance outside the source checkout. Python
 prioritizes the checkout's package when it is the working directory, so a
 successful test there does not prove that the installed copy was updated.
-Assert the imported module path before checking `duplicates_merged` and
-`pages_dropped` through a real `memory_context_pack` call.
+Assert the imported module path before checking `duplicates_merged`,
+`pages_dropped`, and `temporal` through a real `memory_context_pack` call.
 
 When changing excerpt selection, test a long unrelated section before a short
 relevant section. Allocating the budget in document order or truncating only

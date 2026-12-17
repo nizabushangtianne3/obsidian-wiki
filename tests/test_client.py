@@ -275,6 +275,33 @@ def test_context_returns_a_bounded_pack(memory: Memory) -> None:
     assert "Postgres" in pack
 
 
+def test_context_supports_temporal_filtering(memory: Memory) -> None:
+    pages = memory.vault / "concepts"
+    pages.mkdir(exist_ok=True)
+    (pages / "old-postgres.md").write_text("""---
+title: Postgres legacy
+summary: The old Postgres policy.
+valid_until: 2026-03-31
+---
+Legacy policy.
+""", encoding="utf-8")
+    (pages / "current-postgres.md").write_text("""---
+title: Postgres current
+summary: The current Postgres policy.
+valid_from: 2026-04-01
+---
+Current policy.
+""", encoding="utf-8")
+
+    current = memory.context("postgres", as_of="2026-06-01")
+    then = memory.context("postgres", as_of="2026-01-15")
+    historical = memory.context("postgres", as_of="2026-06-01", include_historical=True)
+
+    assert "Postgres current" in current and "Postgres legacy" not in current
+    assert "Postgres legacy" in then and "Postgres current" not in then
+    assert "Postgres current" in historical and "Postgres legacy" in historical
+
+
 # --------------------------------------------------------------------------
 # person-shaped memory
 # --------------------------------------------------------------------------

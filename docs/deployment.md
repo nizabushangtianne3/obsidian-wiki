@@ -366,7 +366,7 @@ Every route below `/v1` needs `Authorization: Bearer <key>`. `/health` does not.
 | `GET` | `/v1/assets/{path}` | One image from the vault (png, jpg, gif, webp, avif, bmp, ico, svg), by vault-relative path. A bare file name (`shot.png`) is found anywhere in the vault, like an Obsidian `![[shot.png]]` embed. Other file types and hidden folders are refused. Available to the read-only key |
 | `POST` | `/v1/pages` | `{title, category, content, tags, sources, summary, upsert}` |
 | `POST` | `/v1/pages/bulk` | A JSON array of up to 50 of those objects; all are checked first, so one bad page rejects the batch with nothing written |
-| `POST` | `/v1/context-pack` | `{topic, budget, recent, public_only, metadata_only}` |
+| `POST` | `/v1/context-pack` | `{topic, budget, recent, public_only, metadata_only, as_of, include_historical}` |
 | `GET` | `/v1/memory/recap?project=&max_words=&user_id=` | Owner profile, open threads, recent activity |
 | `GET` | `/v1/memory/profile?user_id=` | Durable facts about a person |
 | `POST` | `/v1/memory/profile` | `{action: set\|forget, key, value, confidence, source, user_id}` |

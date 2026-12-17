@@ -218,6 +218,40 @@ def test_context_alias_and_explicit_vault_emit_json(tmp_path: Path) -> None:
     assert data["pages"][0]["path"] == "auth.md"
 
 
+def test_context_pack_temporal_flags(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = make_vault(tmp_path)
+    (vault / "old-auth.md").write_text("""---
+title: Authentication legacy
+summary: Legacy authentication policy.
+valid_until: 2026-03-31
+---
+Old tokens.
+""", encoding="utf-8")
+
+    current = run_cli(home, "context-pack", "authentication", "--vault", str(vault), "--json")
+    then = run_cli(
+        home, "context-pack", "authentication", "--vault", str(vault),
+        "--as-of", "2026-01-15", "--json",
+    )
+    historical = run_cli(
+        home, "context-pack", "authentication", "--vault", str(vault),
+        "--include-historical", "--json",
+    )
+    invalid = run_cli(
+        home, "context-pack", "authentication", "--vault", str(vault),
+        "--as-of", "yesterday", "--json",
+    )
+
+    assert current.returncode == 0
+    assert [page["path"] for page in json.loads(current.stdout)["pages"]] == ["auth.md"]
+    assert json.loads(current.stdout)["temporal"]["excluded_historical"] == 1
+    assert [page["path"] for page in json.loads(then.stdout)["pages"]] == ["auth.md", "old-auth.md"]
+    assert len(json.loads(historical.stdout)["pages"]) == 2
+    assert invalid.returncode == 1
+    assert "invalid_as_of" in invalid.stderr
+
+
 def test_recent_mode_does_not_require_topic(tmp_path: Path) -> None:
     home = tmp_path / "home"
     vault = make_vault(tmp_path)

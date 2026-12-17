@@ -3749,6 +3749,8 @@ def cmd_context_pack(args: argparse.Namespace) -> int:
             recent=args.recent,
             public_only=args.public_only,
             metadata_only=args.metadata_only,
+            as_of=args.as_of,
+            include_historical=args.include_historical,
         )
     except ContextError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -4671,6 +4673,16 @@ need quoting: query="how do transformers work".""",
         "--metadata-only",
         action="store_true",
         help="emit titles, provenance, and summaries without body excerpts",
+    )
+    cp.add_argument(
+        "--as-of",
+        metavar="DATE",
+        help="retrieve what was true on DATE (YYYY-MM-DD) instead of today",
+    )
+    cp.add_argument(
+        "--include-historical",
+        action="store_true",
+        help="also pack pages whose valid_until has passed",
     )
     cp.add_argument("--json", action="store_true", help="emit structured JSON")
     cp.add_argument("--pretty", action="store_true", help="pretty-print JSON output")

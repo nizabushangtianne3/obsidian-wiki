@@ -20,6 +20,8 @@ from obsidian_wiki.vault import (  # noqa: E402
     iter_md,
     split_frontmatter,
 )
+from obsidian_wiki import clock  # noqa: E402
+from obsidian_wiki.temporal import is_current, parse_date  # noqa: E402
 
 
 DEFAULT_BUDGET = 8_000
@@ -603,12 +605,32 @@ def build_context_pack(
     recent: bool = False,
     public_only: bool = False,
     metadata_only: bool = False,
+    as_of: Any = None,
+    include_historical: bool = False,
 ) -> dict[str, Any]:
     """Compile relevant vault pages into a securely labelled, bounded pack."""
     if budget < MIN_BUDGET or budget > MAX_BUDGET:
         raise ContextError("invalid_budget", f"budget must be between {MIN_BUDGET} and {MAX_BUDGET} tokens")
 
-    ranked = rank_pages(load_pages(vault, public_only=public_only), topic, recent=recent, limit=20)
+    try:
+        as_of_date = parse_date(as_of) if isinstance(as_of, str) else as_of
+    except ValueError as exc:
+        raise ContextError("invalid_as_of", f"invalid_as_of: as_of must be an ISO date: {exc}") from exc
+    pages = load_pages(vault, public_only=public_only)
+    when = as_of_date
+    if when is None and not include_historical:
+        try:
+            vault_timezone = clock.wiki_timezone(vault)
+        except clock.TimezoneError:
+            vault_timezone = None
+        when = parse_date(clock.today(vault_timezone))
+    current = pages if include_historical else [
+        page for page in pages if is_current({
+            "valid_from": page.valid_from,
+            "valid_until": page.valid_until,
+        }, when)
+    ]
+    ranked = rank_pages(current, topic, recent=recent, limit=20)
     pack: dict[str, Any] = {
         "schema_version": 1,
         "label": "Recent Activity" if recent else _bounded_label(topic),
@@ -626,6 +648,12 @@ def build_context_pack(
         "pages_included": 0,
         "pages_dropped": len(ranked),
         "duplicates_merged": 0,
+        "temporal": {
+            "as_of": as_of_date.isoformat() if as_of_date else None,
+            "include_historical": include_historical,
+            "retrievable": len(current),
+            "excluded_historical": len(pages) - len(current),
+        },
         "pages": [],
     }
     if not _fits_budget(pack):

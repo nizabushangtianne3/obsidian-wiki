@@ -276,11 +276,14 @@ def context_pack(
     recent: bool = False,
     public_only: bool = False,
     metadata_only: bool = False,
+    as_of: str = "",
+    include_historical: bool = False,
 ) -> dict[str, Any]:
     try:
         return build_context_pack(
             VAULT, topic, budget=budget, recent=recent,
             public_only=public_only, metadata_only=metadata_only,
+            as_of=as_of, include_historical=include_historical,
         )
     except ContextError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -392,6 +395,8 @@ class PackRequest(BaseModel):
     recent: bool = False
     public_only: bool = False
     metadata_only: bool = False
+    as_of: str = ""
+    include_historical: bool = False
 
 
 class ProfileWrite(BaseModel):
@@ -835,6 +840,7 @@ def http_pack(body: PackRequest) -> dict[str, Any]:
     return context_pack(
         body.topic, budget=body.budget, recent=body.recent,
         public_only=body.public_only, metadata_only=body.metadata_only,
+        as_of=body.as_of, include_historical=body.include_historical,
     )
 
 

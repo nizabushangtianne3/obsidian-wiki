@@ -271,7 +271,7 @@ obsidian-wiki query "which api gateway do we run?" --include-historical
 | `--include-historical` | Also rank pages whose `valid_until` has passed |
 | `--path-prefix DIR` | Only search pages under this vault folder (`projects/acme`); folder-boundary match, so `projects/a` never matches `projects/ab` |
 
-These flags work on `query` and `graph-query`. With `--path-prefix`, hub, bridge, impact and path questions are answered as ranked search inside the folder, because those walk the whole graph. The JSON response gains a `temporal`
+These flags work on `query`, `graph-query`, and `context-pack`. With `--path-prefix`, hub, bridge, impact and path questions are answered as ranked search inside the folder, because those walk the whole graph. The JSON response gains a `temporal`
 block (`as_of`, `retrievable`, `excluded_historical`) and a `scope` block (`path_prefix`, `searched`, `indexed`: how many pages this answer looked at out of how many exist, so an empty result can be told from a wrong folder; the MCP `memory_search` tool and `GET /v1/search` take `path_prefix` too), and any candidate that opted
 in carries its own `valid_from` / `valid_until` / `superseded_by` so an agent can
 follow the pointer to the replacement. Pages that don't use the fields are
@@ -423,6 +423,13 @@ the highest-ranked source and reporting `duplicates_merged`. Merged notes are
 not counted as dropped for budget. `--metadata-only` retains distinct metadata
 records because it does not repeat their bodies.
 
+Like `query`, a pack defaults to knowledge current on the vault's calendar day.
+Use `--as-of YYYY-MM-DD` to retrieve what was true on another date, or
+`--include-historical` to include expired pages alongside current ones. The
+JSON `temporal` block reports the requested date, mode, retrievable pages, and
+excluded historical pages. Pages with malformed validity dates remain
+retrievable so a typo cannot silently discard knowledge; `lint` reports them.
+
 Topic ranking supports unsegmented Chinese questions using CJK bigrams.
 Excerpt selection prioritizes sections containing evidence for the topic and
 recognizes common Chinese and English decision, implementation, and validation
@@ -439,6 +446,8 @@ selection.
 | `--recent` | Select recently updated notes — the only way to omit the topic |
 | `--public-only` | Exclude `visibility/internal` and `visibility/pii` notes |
 | `--metadata-only` | Titles, provenance, and summaries with no body excerpts |
+| `--as-of DATE` | Pack knowledge valid on `DATE` instead of today |
+| `--include-historical` | Also pack pages outside their validity window |
 | `--json` | Structured output for tool-to-tool integration |
 | `--vault PATH` | Override `OBSIDIAN_VAULT_PATH` |
 

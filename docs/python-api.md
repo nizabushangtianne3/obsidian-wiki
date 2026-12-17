@@ -46,7 +46,7 @@ Omit `vault` to use the Config Resolution Protocol: `OBSIDIAN_VAULT_PATH`, then 
 | `add(content, *, title, category, tags, sources, summary, sync=True)` | `{path, title, category, created}` |
 | `search(query, *, limit=8)` | list of `{path, title, summary, score, tier, should_read}` |
 | `get(path)` | the page as markdown |
-| `context(topic, *, budget=8000, recent=False)` | a token-bounded slice for a prompt |
+| `context(topic, *, budget=8000, recent=False, as_of="", include_historical=False)` | a token-bounded slice for a prompt |
 | `now()` | the timestamp to write into a page you author yourself, in the vault's zone (`timezone:` in `index.md`; UTC `Z` without it) |
 
 `content` is a string or OpenAI-shaped messages (`[{"role": ..., "content": ...}]`). Messages are rendered verbatim — summarising is the caller's job.
@@ -58,6 +58,11 @@ A derived title is deliberately dumb: the opening sentence, capped in words and 
 The filename keeps letters and digits of every script: `JWT 만료 정책` becomes `jwt-만료-정책.md`. A page that an earlier version saved under an ASCII-only name (`jwt.md`, `note.md`) is still the one updated when you add its exact title to the same category.
 
 `search` is lexical and index-backed. Call `get(path)` for every result whose `should_read` is true before answering: a high-scoring summary is not body evidence. Other candidates remain retrieval clues, not proof that their summaries answer the question.
+
+`context` packs current knowledge by default. Pass `as_of="YYYY-MM-DD"` for a
+historical point-in-time view, or `include_historical=True` to include pages
+outside their validity window. Without an explicit date, today follows the
+vault's `timezone:` setting. Malformed page dates do not hide knowledge.
 
 **Lexical means terms must overlap.** Searching `"database choice"` will not find a page that only ever says "Postgres" and "MySQL" — there is no embedding to bridge the paraphrase. Give pages `tags=` and a `summary=` that use the words you will later search for. This is the main thing a semantic index would fix; see the honesty section below.
 

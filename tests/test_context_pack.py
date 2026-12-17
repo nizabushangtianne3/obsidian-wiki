@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from obsidian_wiki import clock
 from obsidian_wiki.context_pack import (
     ContextError,
     build_context_pack,
@@ -639,12 +640,97 @@ def test_pack_shows_validity_window_and_successor(tmp_path: Path) -> None:
     )
     write_note(vault, "concepts/login.md", "---\ntitle: Login\nsummary: Login authentication.\n---\nBody.\n")
 
-    markdown = render_markdown(build_context_pack(vault, "authentication", budget=1200))
+    markdown = render_markdown(build_context_pack(
+        vault, "authentication", budget=1200, include_historical=True,
+    ))
 
     assert "Valid: 2025-01-01 – 2025-06-30" in markdown
     assert "Superseded by: [[auth-v2]]" in markdown
     login_block = markdown.split("## Login", 1)[1]
     assert "Valid:" not in login_block.split("---", 1)[0]
+
+
+def write_temporal_pages(vault: Path) -> None:
+    write_note(vault, "references/old-gateway.md", """---
+title: Gateway nginx
+summary: The gateway is nginx.
+valid_until: 2026-03-31
+---
+Old gateway.
+""")
+    write_note(vault, "references/new-gateway.md", """---
+title: Gateway envoy
+summary: The gateway is envoy.
+valid_from: 2026-04-01
+---
+Current gateway.
+""")
+
+
+def test_pack_defaults_to_current_pages_and_reports_temporal_counts(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_temporal_pages(vault)
+
+    pack = build_context_pack(vault, "gateway", as_of="2026-06-01")
+
+    assert [page["path"] for page in pack["pages"]] == ["references/new-gateway.md"]
+    assert pack["temporal"] == {
+        "as_of": "2026-06-01",
+        "include_historical": False,
+        "retrievable": 1,
+        "excluded_historical": 1,
+    }
+
+
+def test_pack_as_of_and_include_historical_recover_old_pages(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_temporal_pages(vault)
+
+    then = build_context_pack(vault, "gateway", as_of="2026-01-15")
+    everything = build_context_pack(
+        vault, "gateway", as_of="2026-06-01", include_historical=True,
+    )
+
+    assert [page["path"] for page in then["pages"]] == ["references/old-gateway.md"]
+    assert {page["path"] for page in everything["pages"]} == {
+        "references/old-gateway.md", "references/new-gateway.md",
+    }
+    assert everything["temporal"]["excluded_historical"] == 0
+
+
+def test_pack_default_today_uses_the_vault_timezone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vault = tmp_path / "vault"
+    write_temporal_pages(vault)
+    zone = object()
+    monkeypatch.setattr(clock, "wiki_timezone", lambda _vault: zone)
+    monkeypatch.setattr(clock, "today", lambda actual_zone: "2026-01-15" if actual_zone is zone else "")
+
+    pack = build_context_pack(vault, "gateway")
+
+    assert [page["path"] for page in pack["pages"]] == ["references/old-gateway.md"]
+    assert pack["temporal"]["as_of"] is None
+
+
+def test_pack_rejects_an_invalid_as_of(tmp_path: Path) -> None:
+    with pytest.raises(ContextError, match="invalid_as_of"):
+        build_context_pack(tmp_path, "gateway", as_of="not-a-date")
+
+
+def test_pack_never_drops_a_page_for_malformed_temporal_metadata(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(vault, "references/gateway.md", """---
+title: Gateway
+summary: Gateway with a date typo.
+valid_until: soon
+---
+Keep this page available for lint to repair.
+""")
+
+    pack = build_context_pack(vault, "gateway")
+
+    assert [page["path"] for page in pack["pages"]] == ["references/gateway.md"]
 
 
 def test_topic_matches_simple_word_variants(tmp_path: Path) -> None:

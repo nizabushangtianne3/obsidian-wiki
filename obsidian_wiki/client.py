@@ -270,11 +270,26 @@ class Memory:
             raise MemoryError_(f"no such page: {path}")
         return target.read_text(encoding="utf-8")
 
-    def context(self, topic: str = "", *, budget: int = 8000, recent: bool = False) -> str:
+    def context(
+        self,
+        topic: str = "",
+        *,
+        budget: int = 8000,
+        recent: bool = False,
+        as_of: str = "",
+        include_historical: bool = False,
+    ) -> str:
         """A token-bounded slice of the vault, for a downstream prompt."""
         from obsidian_wiki.context_pack import build_context_pack, render_markdown
 
-        return render_markdown(build_context_pack(self.vault, topic, budget=budget, recent=recent))
+        return render_markdown(build_context_pack(
+            self.vault,
+            topic,
+            budget=budget,
+            recent=recent,
+            as_of=as_of,
+            include_historical=include_historical,
+        ))
 
     # -- person-shaped memory ---------------------------------------------
 

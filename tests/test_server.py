@@ -129,6 +129,38 @@ def _page(vault, rel, body="# hi\n"):
     return path
 
 
+def test_context_pack_honours_temporal_filters(client, tmp_path):
+    _page(tmp_path, "references/old-gateway.md", """---
+title: Gateway nginx
+summary: The gateway is nginx.
+valid_until: 2026-03-31
+---
+Old gateway.
+""")
+    _page(tmp_path, "references/new-gateway.md", """---
+title: Gateway envoy
+summary: The gateway is envoy.
+valid_from: 2026-04-01
+---
+Current gateway.
+""")
+
+    current = client.post("/v1/context-pack", json={"topic": "gateway", "as_of": "2026-06-01"})
+    then = client.post("/v1/context-pack", json={"topic": "gateway", "as_of": "2026-01-15"})
+    historical = client.post("/v1/context-pack", json={
+        "topic": "gateway", "as_of": "2026-06-01", "include_historical": True,
+    })
+    invalid = client.post("/v1/context-pack", json={"topic": "gateway", "as_of": "soon"})
+
+    assert current.status_code == 200
+    assert [page["path"] for page in current.json()["pages"]] == ["references/new-gateway.md"]
+    assert current.json()["temporal"]["excluded_historical"] == 1
+    assert [page["path"] for page in then.json()["pages"]] == ["references/old-gateway.md"]
+    assert len(historical.json()["pages"]) == 2
+    assert invalid.status_code == 400
+    assert "invalid_as_of" in invalid.json()["detail"]
+
+
 def test_console_endpoints_need_a_key(client):
     client.headers.pop("authorization")
     for route in ("/v1/status", "/v1/health", "/v1/staging"):
