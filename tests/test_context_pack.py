@@ -194,6 +194,16 @@ def test_topic_ranking_finds_terms_only_present_in_legacy_body(tmp_path: Path) -
     assert ranked[0][1] > 0
 
 
+def test_topic_ranking_supports_unsegmented_chinese_questions(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(vault, "concepts/cjk.md", "# 中文检索修复\n\nCJK bigram 恢复正文证据。\n")
+    write_note(vault, "concepts/backup.md", "# 远程备份\n\n使用私有仓库同步知识库。\n")
+
+    ranked = rank_pages(load_pages(vault), "中文检索的修复方案是什么")
+
+    assert ranked[0][0].path == "concepts/cjk.md"
+
+
 def test_recent_ranking_uses_updated_metadata(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     write_note(vault, "old.md", "---\ntitle: Old\nupdated: 2026-01-01\n---\n# Old\n")
@@ -351,6 +361,45 @@ Do not retain this detail.
     assert "### Constraints" in compressed
     assert "Bound retries." in compressed
     assert "Do not retain this detail." not in compressed
+
+
+def test_compress_body_prioritizes_chinese_evidence_matching_the_topic() -> None:
+    body = (
+        "# 知识库检索\n\n本页记录知识库检索策略。\n\n"
+        "## 背景\n" + ("背景内容。\n" * 80)
+        + "\n## 中文修复\n\n中文检索修复采用 CJK bigram，正文证据在查询后阅读。\n\n"
+        "## Related\n\n- [[不相关页面]]\n"
+    )
+
+    compressed = compress_body(body, 500, "中文检索的修复方案是什么")
+
+    assert "CJK bigram" in compressed
+    assert "背景内容。" not in compressed
+    assert "不相关页面" not in compressed
+
+
+def test_compress_body_keeps_matching_implementation_and_verification_evidence() -> None:
+    body = """# Retrieval
+
+Overview.
+
+## Implementation
+
+Read the evidence after ranking.
+
+## Verification
+
+The Chinese regression passes.
+
+## Sources
+
+- internal URL
+"""
+
+    compressed = compress_body(body, 500, "verification evidence")
+
+    assert "The Chinese regression passes." in compressed
+    assert "internal URL" not in compressed
 
 
 def test_context_pack_excludes_sources_only_legacy_summary(tmp_path: Path) -> None:

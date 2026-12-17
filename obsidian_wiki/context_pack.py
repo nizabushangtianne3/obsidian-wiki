@@ -282,13 +282,22 @@ def _terms(topic: str) -> tuple[str, ...]:
     # rare term that matches almost nothing and so gets a huge weight.
     stripped = (raw.rstrip(".,:;!?") for raw in _TOKEN_RE.findall(topic))
     words = (raw for raw in stripped if raw and raw.casefold() not in _QUERY_STOP_WORDS)
-    return tuple(dict.fromkeys(_stem(raw) for raw in words))
+    terms = []
+    for raw in words:
+        if _is_cjk(raw[0]):
+            terms.extend(_bigrams(raw))
+            if len(raw) == 1:
+                terms.append(raw)
+        else:
+            terms.append(_stem(raw))
+    return tuple(dict.fromkeys(term.casefold() for term in terms))
 
 
 @functools.lru_cache(maxsize=1024)
 def _term_re(term: str) -> re.Pattern[str]:
     """Match a term only at a word start: "host" finds "hosting", "rent" skips "current"."""
-    return re.compile(r"(?<!\w)" + re.escape(term))
+    boundary = "" if _is_cjk(term[0]) else r"(?<!\w)"
+    return re.compile(boundary + re.escape(term))
 
 
 def _idf(pages: list[PageRecord], terms: Iterable[str]) -> dict[str, float]:
@@ -340,7 +349,15 @@ def rank_pages(pages: list[PageRecord], topic: str, *, recent: bool = False, lim
     return ranked[:limit]
 
 
-_KEEP_SECTIONS = frozenset({"key ideas", "decisions", "open questions"})
+_KEEP_SECTIONS = frozenset({
+    "key ideas", "decisions", "open questions", "findings", "finding / decision",
+    "关键结论", "核心结论", "决策", "决策与理由", "实现与边界", "实现",
+    "修复", "验证", "验证与推送", "开放问题", "踩坑", "源码修复与实测",
+})
+_SKIP_SECTIONS = frozenset({
+    "sources", "source", "related", "related pages", "references",
+    "来源", "参考", "参考资料", "相关", "相关页面", "相关链接",
+})
 _HEADER_TEMPLATE = """# Agent Context: {label}
 Generated: {generated}
 Budget: {budget} tokens
@@ -352,50 +369,144 @@ Visibility: {visibility}
 """
 
 
-def compress_body(body: str, max_chars: int) -> str:
-    """Keep a page's lead and decision-oriented sections within ``max_chars``."""
+def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
+    terms = set(_terms(topic))
+    generic_cjk = {term for word in ("知识库", "知识", "检索", "背景", "修复") for term in _bigrams(word)}
+    sections: list[tuple[int, float, str, str]] = []
+    stack: list[tuple[int, str]] = []
+    skipped_depth: int | None = None
+    current_heading = ""
+    current_lines: list[str] = []
+    started = False
+
+    def finish() -> None:
+        if not current_heading or not current_lines:
+            return
+        content = "\n".join(current_lines).strip()
+        if not content:
+            return
+        hits = sum(1 for term in terms if _term_re(term).search(content.casefold()))
+        distinctive = sum(
+            1 for term in terms
+            if term not in generic_cjk and _term_re(term).search(content.casefold())
+        )
+        score = distinctive * 100 + hits
+        heading = stack[-1][1] if stack else current_heading
+        preferred = int(any(name in _KEEP_SECTIONS for _depth, name in stack))
+        sections.append((preferred, score, current_heading, content))
+
+    for line in body.splitlines():
+        heading = _section_heading(line)
+        if heading:
+            finish()
+            current_lines = []
+            depth, section = heading
+            if skipped_depth is not None and depth <= skipped_depth:
+                skipped_depth = None
+            if skipped_depth is not None:
+                stack = [item for item in stack if item[0] < depth]
+                current_heading = ""
+                continue
+            if section in _SKIP_SECTIONS:
+                skipped_depth = depth
+                stack = [item for item in stack if item[0] < depth]
+                current_heading = ""
+                continue
+            stack = [item for item in stack if item[0] < depth]
+            stack.append((depth, section))
+            started = True
+            current_heading = line.strip()
+            continue
+        if started and skipped_depth is None:
+            current_lines.append(line.rstrip())
+    finish()
+
+    ranked = sorted(enumerate(sections), key=lambda item: (
+        item[1][1] == 0,
+        -(item[1][0] > 0 and item[1][1] > 0),
+        -item[1][1],
+        -item[1][0],
+        item[0],
+    ))
+    selected = ranked[:8]
+    seen = set()
+    deduplicated: list[tuple[int, tuple[int, float, str, str]]] = []
+    for item in selected:
+        section = item[1]
+        if section[3] in seen:
+            continue
+        seen.add(section[3])
+        deduplicated.append(item)
+    parts = []
+    used = 0
+    for _index, section in deduplicated:
+        part = f"{section[2]}\n\n{section[3]}"
+        remaining = max_chars - used
+        if remaining <= 0:
+            break
+        if len(part) > remaining and _index > 0:
+            continue
+        part = part[:remaining]
+        parts.append(part)
+        used += len(part) + 2
+    return "\n\n".join(parts).strip()
+
+
+def compress_body(body: str, max_chars: int, topic: str = "") -> str:
+    """Keep the lead and relevant evidence sections within ``max_chars``."""
     if max_chars <= 0:
         return ""
 
     _frontmatter, clean = split_frontmatter(body)
-    kept: list[str] = []
-    selected_depth: int | None = None
-    sources_depth: int | None = None
-    for line in clean.splitlines():
-        heading = _section_heading(line)
-        if heading:
-            depth, section = heading
-            if sources_depth is not None and depth <= sources_depth:
-                sources_depth = depth if section == "sources" else None
-            elif sources_depth is None and section == "sources":
-                sources_depth = depth
-
-            if selected_depth is not None and depth <= selected_depth:
-                selected_depth = None
-            if (
-                sources_depth is None
-                and selected_depth is None
-                and depth >= 2
-                and section in _KEEP_SECTIONS
-            ):
-                selected_depth = depth
-                kept.append(line.strip())
-            elif (
-                sources_depth is None
-                and selected_depth is not None
-                and depth > selected_depth
-            ):
+    if not topic:
+        kept: list[str] = []
+        selected_depth: int | None = None
+        sources_depth: int | None = None
+        for line in clean.splitlines():
+            heading = _section_heading(line)
+            if heading:
+                depth, section = heading
+                if sources_depth is not None and depth <= sources_depth:
+                    sources_depth = depth if section == "sources" else None
+                elif sources_depth is None and section == "sources":
+                    sources_depth = depth
+                if selected_depth is not None and depth <= selected_depth:
+                    selected_depth = None
+                if (
+                    sources_depth is None
+                    and selected_depth is None
+                    and depth >= 2
+                    and section in _KEEP_SECTIONS
+                ):
+                    selected_depth = depth
+                    kept.append(line.strip())
+                elif (
+                    sources_depth is None
+                    and selected_depth is not None
+                    and depth > selected_depth
+                ):
+                    kept.append(line.rstrip())
+                continue
+            if sources_depth is None and selected_depth is not None:
                 kept.append(line.rstrip())
-            continue
-        if sources_depth is None and selected_depth is not None:
-            kept.append(line.rstrip())
-
+        return _truncate_pieces(
+            [_first_paragraph(_without_sources(clean)), "\n".join(kept).strip()],
+            max_chars,
+        )
+    lead = _first_paragraph(_without_sources(clean))
     pieces = [
         piece
-        for piece in (_first_paragraph(_without_sources(clean)), "\n".join(kept).strip())
+        for piece in (
+            lead,
+            _relevant_sections(clean, topic, max(0, max_chars - len(lead) - 2)),
+        )
         if piece
     ]
-    compressed = "\n\n".join(dict.fromkeys(pieces)).strip()
+    return _truncate_pieces(pieces, max_chars)
+
+
+def _truncate_pieces(pieces: list[str], max_chars: int) -> str:
+    compressed = "\n\n".join(dict.fromkeys(piece for piece in pieces if piece)).strip()
     if len(compressed) <= max_chars:
         return compressed
     if max_chars == 1:
@@ -535,7 +646,7 @@ def build_context_pack(
         low, high, best = 0, maximum, ""
         while low <= high:
             middle = (low + high) // 2
-            content = compress_body(page.body, middle)
+            content = compress_body(page.body, middle, "" if recent else topic)
             candidate["markdown"] = _page_block(page, content)
             if _fits_budget(pack):
                 best = content

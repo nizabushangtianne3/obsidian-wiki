@@ -423,6 +423,12 @@ the highest-ranked source and reporting `duplicates_merged`. Merged notes are
 not counted as dropped for budget. `--metadata-only` retains distinct metadata
 records because it does not repeat their bodies.
 
+Topic ranking supports unsegmented Chinese questions using CJK bigrams.
+Excerpt selection prioritizes sections containing evidence for the topic and
+recognizes common Chinese and English decision, implementation, and validation
+headings. It still omits source and related-link sections, and the hard token
+budget applies after selection.
+
 | Flag | Effect |
 |---|---|
 | `--budget N` | Maximum estimated output tokens, 256–100000 (default 8000) |

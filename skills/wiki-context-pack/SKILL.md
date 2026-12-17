@@ -94,6 +94,12 @@ footer reports `duplicates_merged`; those pages are not counted as dropped for
 budget. `--metadata-only` retains every distinct metadata record because it does
 not repeat the body.
 
+Unsegmented Chinese topics are matched using CJK bigrams. For a topic pack,
+excerpts prefer sections containing matching evidence and common Chinese or
+English decision/implementation/validation headings over unrelated background.
+The selection still excludes source and related-link sections and must fit the
+hard token budget. Recent packs keep the original lead-and-decision excerpts.
+
 ## Codex Local Maintenance
 
 The active Windows CLI is installed under
@@ -106,3 +112,9 @@ prioritizes the checkout's package when it is the working directory, so a
 successful test there does not prove that the installed copy was updated.
 Assert the imported module path before checking `duplicates_merged` and
 `pages_dropped` through a real `memory_context_pack` call.
+
+When changing excerpt selection, test a long unrelated section before a short
+relevant section. Allocating the budget in document order or truncating only
+after joining all sections would discard the evidence before the budget check.
+Allocate space to relevant sections first, skip a zero-match long section when
+it would consume the remaining budget, and retain the legacy no-topic behavior.

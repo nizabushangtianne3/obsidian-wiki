@@ -25,6 +25,10 @@ obsidian-wiki context-pack "release notes" --budget 8000 --public-only
 並回報 `duplicates_merged`；合併的筆記不計入因預算捨棄的數量。
 `--metadata-only` 不重複輸出內文，因此會保留各自獨立的 metadata 記錄。
 
+主題排名透過 CJK bigram 支援沒有空格分詞的中文提問。內文摘錄優先保留
+與主題相關的證據段落，並識別常見中英文決策、實作與驗證標題；仍排除來源
+和相關連結段落，選取後繼續受硬性 token 預算限制。
+
 | 參數 | 作用 |
 |---|---|
 | `--budget N` | 估算輸出 token 上限，範圍 256–100000（預設 8000） |
