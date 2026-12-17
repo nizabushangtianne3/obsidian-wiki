@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 from obsidian_wiki import clock
 from obsidian_wiki.cache import _iter_entries
 from obsidian_wiki.context_pack import ContextError, build_context_pack
-from obsidian_wiki.graphrag import query as graph_query
+from obsidian_wiki.graphrag import build_index as graph_index, query as graph_query
 from obsidian_wiki.staging import StagingError, list_staged, resolve_in_vault
 from obsidian_wiki.lint import lint_vault
 from obsidian_wiki.page_names import page_path, page_stem
@@ -130,19 +130,14 @@ MAX_BACKLINKS = 50
 
 def read_page_with_backlinks(path: str) -> dict[str, Any]:
     """Read one wiki page, plus `backlinks`: the pages that link to it."""
-    from obsidian_wiki.graph_analysis import iter_pages, parse_vault_graph
-    from obsidian_wiki.links import PageIndex
-
     page = read_page(path)
     rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
-    rels = [p.relative_to(VAULT).as_posix() for p in iter_pages(VAULT)]
-    if rel not in rels:  # `_meta/`, `_raw/`, `index.md`: readable, but not in the graph
+    index = graph_index(VAULT, include_raw=False)
+    entry = next((entry for entry in index.values() if entry["path"] == rel), None)
+    if entry is None:  # `_meta/`, `_raw/`, `index.md`: readable, but not in the graph
         return {**page, "backlinks": []}
-    index = PageIndex(rels)
-    # ponytail: parses the whole vault per read, as search already does; cache by mtime if that gets slow.
-    outgoing, _ = parse_vault_graph(VAULT)
-    target = index.id_for(rel)
-    return {**page, "backlinks": [r for r in rels if target in outgoing.get(index.id_for(r), ())][:MAX_BACKLINKS]}
+    backlinks = list(dict.fromkeys(index[source]["path"] for source in entry["in_links"]))
+    return {**page, "backlinks": backlinks[:MAX_BACKLINKS]}
 
 
 def forget_page(path: str) -> dict[str, Any]:

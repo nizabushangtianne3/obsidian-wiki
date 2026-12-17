@@ -72,6 +72,11 @@ Output fields:
 - **`index_only`**: `true` means the computed graph answer is complete or candidates exist but none is strong enough to justify a body read. No candidates is reported separately as no retrieval evidence. A lexical summary never proves a direct question is answered
 - **`temporal`**: `as_of`, `retrievable`, `excluded_historical` — how many pages the event-time filter held back (see below)
 
+### Codex 运行手册
+
+- `memory_read` 的反向链接复用 GraphRAG 图索引，不再另走一套链接解析实现。重复出边按来源页去重；`_raw`、`_meta` 和根级管理文件保持可读但不进入知识页反向链接图。
+- 服务端路径调整后应在真实 vault 逐页对照新旧反向链接；GraphRAG 入边会保留同一来源的重复链接，输出 API 前必须去重。单页读取耗时与旧实现相近时，应只声明解析语义统一，不宣称性能提升。
+
 **Structural intents** — these are answered entirely from the graph. The user's phrasing routes automatically:
 
 | The user asks | `answer_type` | `graph` contains |
