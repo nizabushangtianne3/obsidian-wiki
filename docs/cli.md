@@ -426,8 +426,12 @@ records because it does not repeat their bodies.
 Topic ranking supports unsegmented Chinese questions using CJK bigrams.
 Excerpt selection prioritizes sections containing evidence for the topic and
 recognizes common Chinese and English decision, implementation, and validation
-headings. It still omits source and related-link sections, and the hard token
-budget applies after selection.
+headings as tie-breakers rather than above stronger question matches. Headings
+participate in matching; parent sections whose text repeats their children do
+not consume the budget twice. After a match, unrelated background and sections
+scoring below half the strongest match are not backfilled. Source and
+related-link sections remain omitted, and the hard token budget applies after
+selection.
 
 | Flag | Effect |
 |---|---|

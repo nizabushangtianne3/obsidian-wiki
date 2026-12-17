@@ -402,6 +402,35 @@ The Chinese regression passes.
     assert "internal URL" not in compressed
 
 
+def test_relevant_sections_keep_stronger_evidence_ahead_of_a_long_preferred_section() -> None:
+    body = (
+        "# 检索项目\n\n自动同步提交校验的页面导语。\n\n"
+        "## 验证\n\n自动同步提交校验的常规验证。\n" + ("其他历史细节。\n" * 80)
+        + "\n## 实际提交校验\n\n自动同步实际提交正文校验使用 d356d63 并验证真实文件清单。\n"
+    )
+
+    compressed = compress_body(body, 900, "自动同步实际提交正文校验")
+
+    assert "d356d63" in compressed
+    assert "## 实际提交校验" in compressed
+    assert "其他历史细节。" not in compressed
+    assert "# 检索项目\n\n自动同步提交校验的页面导语。" not in compressed
+
+
+def test_relevant_sections_match_a_topic_that_appears_only_in_the_heading() -> None:
+    body = (
+        "# 项目\n\n无关导语。\n\n"
+        "## 背景\n\n没有目标证据的普通背景。\n\n"
+        "## 自动同步实际提交正文校验\n\n- 提交 d356d63 的详细实现和验证结果。\n"
+    )
+
+    compressed = compress_body(body, 700, "自动同步实际提交正文校验")
+
+    assert "## 自动同步实际提交正文校验" in compressed
+    assert "d356d63" in compressed
+    assert "没有目标证据的普通背景" not in compressed
+
+
 def test_context_pack_excludes_sources_only_legacy_summary(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     write_note(

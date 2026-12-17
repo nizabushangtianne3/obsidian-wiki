@@ -118,3 +118,10 @@ relevant section. Allocating the budget in document order or truncating only
 after joining all sections would discard the evidence before the budget check.
 Allocate space to relevant sections first, skip a zero-match long section when
 it would consume the remaining budget, and retain the legacy no-topic behavior.
+Also test a generic `Verification` section before a more specific evidence
+section. Heading type is a tie-breaker, not a substitute for question matches.
+Score headings together with their bodies, and exclude parent container sections
+whose text is repeated by their children. Do not backfill unrelated background
+after a match; weaker matching sections need at least half the strongest score
+to share the excerpt budget. Verify with a real page at a small budget, including
+that no duplicated page H1 or heading-only fragment is emitted.

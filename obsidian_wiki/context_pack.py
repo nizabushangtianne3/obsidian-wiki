@@ -372,7 +372,7 @@ Visibility: {visibility}
 def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
     terms = set(_terms(topic))
     generic_cjk = {term for word in ("知识库", "知识", "检索", "背景", "修复") for term in _bigrams(word)}
-    sections: list[tuple[int, float, str, str]] = []
+    sections: list[tuple[int, float, str, str, bool]] = []
     stack: list[tuple[int, str]] = []
     skipped_depth: int | None = None
     current_heading = ""
@@ -385,15 +385,20 @@ def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
         content = "\n".join(current_lines).strip()
         if not content:
             return
-        hits = sum(1 for term in terms if _term_re(term).search(content.casefold()))
+        # A container section's content is repeated by its child sections.
+        # Keep its lead only when it has text before the first child heading;
+        # otherwise the container would consume the same budget twice.
+        container = len(stack) == 1
+        heading = stack[-1][1]
+        searchable = f"{heading}\n{content}".casefold()
+        hits = sum(1 for term in terms if _term_re(term).search(searchable))
         distinctive = sum(
             1 for term in terms
-            if term not in generic_cjk and _term_re(term).search(content.casefold())
+            if term not in generic_cjk and _term_re(term).search(searchable)
         )
         score = distinctive * 100 + hits
-        heading = stack[-1][1] if stack else current_heading
         preferred = int(any(name in _KEEP_SECTIONS for _depth, name in stack))
-        sections.append((preferred, score, current_heading, content))
+        sections.append((preferred, score, current_heading, content, container))
 
     for line in body.splitlines():
         heading = _section_heading(line)
@@ -421,14 +426,20 @@ def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
             current_lines.append(line.rstrip())
     finish()
 
-    ranked = sorted(enumerate(sections), key=lambda item: (
+    ranked = sorted(enumerate(section for section in sections if not section[4]), key=lambda item: (
         item[1][1] == 0,
-        -(item[1][0] > 0 and item[1][1] > 0),
         -item[1][1],
         -item[1][0],
         item[0],
     ))
-    selected = ranked[:8]
+    # Reserve space for the strongest matching sections before considering
+    # background. A generic "Verification" label is only a tie-breaker: it
+    # must not outrank a section that matches more of the actual question.
+    matching = [item for item in ranked if item[1][1] > 0]
+    selected = matching[:8]
+    if len(selected) < 8:
+        selected.extend(item for item in ranked if item[1][1] == 0)
+        selected = selected[:8]
     seen = set()
     deduplicated: list[tuple[int, tuple[int, float, str, str]]] = []
     for item in selected:
@@ -437,18 +448,21 @@ def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
             continue
         seen.add(section[3])
         deduplicated.append(item)
-    parts = []
-    used = 0
-    for _index, section in deduplicated:
+    parts: list[str] = []
+    strongest = max((section[1] for _index, section in deduplicated), default=0)
+    for position, (_index, section) in enumerate(deduplicated):
         part = f"{section[2]}\n\n{section[3]}"
-        remaining = max_chars - used
-        if remaining <= 0:
-            break
-        if len(part) > remaining and _index > 0:
+        candidate = "\n\n".join([*parts, part])
+        if section[1] > 0:
+            if parts and section[1] * 2 < strongest:
+                continue
+            if len(candidate) <= max_chars or not parts:
+                parts.append(part)
             continue
-        part = part[:remaining]
-        parts.append(part)
-        used += len(part) + 2
+        # Do not backfill unrelated background once a section matches the
+        # question. With no match at all, retain the existing bounded fallback.
+        if position == 0 and not parts:
+            parts.append(part[:max_chars])
     return "\n\n".join(parts).strip()
 
 
