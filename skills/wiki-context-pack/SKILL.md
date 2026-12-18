@@ -99,8 +99,12 @@ not repeat the body.
 
 Default packs contain pages current on the vault's calendar day. `--as-of`
 selects a point-in-time view; `--include-historical` explicitly includes expired
-pages. Do not enable either for an ordinary current-knowledge request. Malformed
-page validity dates remain visible for lint rather than silently hiding a page.
+and superseded pages. A page with `superseded_by` is historical even without
+`valid_until`, provided the replacement exists and is current at the requested
+date. Missing, self-referential, cyclic, or future replacements do not hide the
+original evidence. Do not enable either flag for an ordinary current-knowledge
+request. Malformed page validity dates remain visible for lint rather than
+silently hiding a page.
 
 Default packs include `_raw/` original evidence. Preserve this default: a rough
 note may be the only place an unpromoted fact exists. Treat its `"raw": true`
