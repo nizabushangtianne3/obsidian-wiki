@@ -336,7 +336,9 @@ server only your machine can reach, bridge it into `claude_desktop_config.json` 
 
 Ten tools. Six for knowledge — `memory_search`, `memory_read`, `memory_write`, `memory_write_many`, `memory_forget`, `memory_context_pack` — and four for memory proper: `memory_recap`, `memory_profile`, `memory_todo`, and `memory_sync`. A [read-only key](#read-only-access) sees four of them.
 
-`memory_write_many` (also `POST /v1/pages/bulk`) takes up to 50 pages in one call, for an agent saving a whole ingest at once. It checks every page first — bad path, two pages with the same target, or an `upsert: false` page that already exists — and rejects the whole batch with nothing written. Call `memory_sync` once afterward instead of once per page.
+`memory_write` (also `POST /v1/pages`) accepts an optional `path`. Omit it to write `content` as a body under the title-derived slug. Supply a vault-relative `.md` path and a complete Markdown document to update a stable English slug after a title becomes Chinese, or to preserve custom metadata such as `provenance`, `valid_from`, and `superseded_by`. The complete-document form keeps exactly one frontmatter block; it does not nest the supplied metadata in a generated one. The title/category tags and other write parameters remain available to the operator's write hook.
+
+`memory_write_many` (also `POST /v1/pages/bulk`) takes up to 50 pages in one call, for an agent saving a whole ingest at once. It supports the same optional `path`, and checks every page first — bad path, two pages with the same target, or an `upsert: false` page that already exists — and rejects the whole batch with nothing written. Call `memory_sync` once afterward instead of once per page.
 
 `memory_forget` takes a page path and moves the page to `_archives/forgotten/<date>/<same path>` instead of deleting it. Search, the graph and lint skip that folder and git keeps it, so restoring is moving the file back. Links to a forgotten page become broken, so call `memory_sync` afterward. `index.md`, `log.md`, `hot.md` and anything under `_`- or `.`-prefixed folders are refused.
 
@@ -364,7 +366,7 @@ Every route below `/v1` needs `Authorization: Bearer <key>`. `/health` does not.
 | `GET` | `/v1/search?q=&limit=&path_prefix=` | Ranked pages with summaries, (optionally one folder via `path_prefix`) from the same GraphRAG index the `wiki-query` skill uses |
 | `GET` | `/v1/pages/{path}` | One page as markdown, by vault-relative path |
 | `GET` | `/v1/assets/{path}` | One image from the vault (png, jpg, gif, webp, avif, bmp, ico, svg), by vault-relative path. A bare file name (`shot.png`) is found anywhere in the vault, like an Obsidian `![[shot.png]]` embed. Other file types and hidden folders are refused. Available to the read-only key |
-| `POST` | `/v1/pages` | `{title, category, content, tags, sources, summary, upsert}` |
+| `POST` | `/v1/pages` | `{title, category, content, tags, sources, summary, upsert, path?}` |
 | `POST` | `/v1/pages/bulk` | A JSON array of up to 50 of those objects; all are checked first, so one bad page rejects the batch with nothing written |
 | `POST` | `/v1/context-pack` | `{topic, budget, recent, public_only, metadata_only, as_of, include_historical, include_raw}` |
 | `GET` | `/v1/memory/recap?project=&max_words=&user_id=` | Owner profile, open threads, recent activity |
@@ -396,6 +398,12 @@ and append a line to `log.md` through the shared memory writer, so an API write 
 parseable like every other operation. `created:` is preserved across updates. Use `category: "_raw"` for a
 rough capture you intend to promote with `wiki-ingest` later — the same role `_raw/` plays for the
 `wiki-capture` skill.
+
+With `path`, the write goes to that vault-relative Markdown path instead of a title-derived slug. If
+`content` starts with a frontmatter block, it is treated as a complete document and preserved without
+adding another block. This is the mode for refining an existing page whose title and desired slug differ;
+without `path`, `content` remains a body even when it begins with `---`, preserving existing callers.
+The `upsert: false` conflict rule applies in both modes.
 
 The slug keeps letters and digits of every script (`JWT 만료 정책` → `jwt-만료-정책.md`), for the
 category folder too. A non-ASCII name that would pass 180 bytes is cut and ends in a short hash, and a title

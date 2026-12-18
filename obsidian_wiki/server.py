@@ -45,7 +45,10 @@ from obsidian_wiki.lint import lint_vault
 from obsidian_wiki.page_names import page_path, page_stem
 from obsidian_wiki import sync as vault_sync
 from obsidian_wiki.sync import _git
-from obsidian_wiki.vault import iter_md, iter_md_under, okignore_patterns, okignored
+from obsidian_wiki.memory import atomic_write, parse_frontmatter
+from obsidian_wiki.vault import (
+    FRONTMATTER_RE, iter_md, iter_md_under, okignore_patterns, okignored, split_frontmatter,
+)
 
 VAULT = Path(os.environ.get("OBSIDIAN_VAULT_PATH", "/vault")).expanduser()
 API_KEY = os.environ.get("WIKI_API_KEY", "")
@@ -106,6 +109,26 @@ def _category_slug(category: str) -> str:
 
 def _page_rel(title: str, category: str) -> str:
     return page_path(VAULT, _category_slug(category), title, _ascii_slug(title))
+
+
+def _write_target(title: str, category: str, path: str = "") -> str:
+    if not path.strip():
+        return _page_rel(title, category)
+    rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
+    parts = Path(rel).parts
+    reserved = rel in {"index.md", "log.md", "hot.md", "_insights.md"}
+    protected = any(part in {"_archives", "_index", "_staging"} for part in parts)
+    if (not rel.lower().endswith(".md") or any(part.startswith(".") for part in parts)
+            or reserved or protected):
+        raise HTTPException(400, f"not a wiki page: {path}")
+    return rel
+
+
+def _write_hook_for_page(page: "PageWrite") -> "PageWrite":
+    rel = _write_target(page.title, page.category, page.path)
+    content = _write_hook(rel, page.title, page.category, page.content,
+                          page.tags, page.sources, page.summary)
+    return page.model_copy(update={"content": content})
 
 
 def search(q: str, limit: int = 8, path_prefix: str = "") -> dict[str, Any]:
@@ -224,49 +247,57 @@ def write_page(
     sources: list[str] | None = None,
     summary: str = "",
     upsert: bool = True,
+    path: str = "",
 ) -> dict[str, Any]:
-    rel = _page_rel(title, category)
-    _resolve(rel)
-    content = _write_hook(rel, title, category, content, tags or [], sources or [], summary)
+    page = PageWrite(title=title, category=category, content=content,
+                     tags=tags or [], sources=sources or [], summary=summary,
+                     upsert=upsert, path=path)
+    page = _write_hook_for_page(page)
     with _VAULT_WRITE_LOCK:
         # Again under the lock: the path depends on what is on disk, and the hook may take seconds.
-        rel = _page_rel(title, category)
-        return _write_page_locked(rel, _resolve(rel), title, category, content,
-                                  tags=tags, sources=sources, summary=summary, upsert=upsert)
+        rel = _write_target(page.title, page.category, page.path)
+        return _write_page_locked(rel, _resolve(rel), page.title, page.category, page.content,
+                                  tags=page.tags, sources=page.sources, summary=page.summary,
+                                  upsert=page.upsert, path=page.path)
 
 
-def _write_page_locked(rel, target, title, category, content, *, tags, sources, summary, upsert):
+def _write_page_locked(rel, target, title, category, content, *, tags, sources, summary, upsert,
+                       path: str = ""):
     if target.exists() and not upsert:
         raise HTTPException(409, f"page already exists: {rel}")
+    if path and FRONTMATTER_RE.match(content):
+        metadata = parse_frontmatter(split_frontmatter(content)[0])
+        return _store_page(rel, target, title, content,
+                           created=str(metadata.get("created") or ""),
+                           updated=str(metadata.get("updated") or ""))
+    document, created, updated = _generated_page(title, category, content, tags, sources, summary, target)
+    return _store_page(rel, target, title, document, created=created, updated=updated)
+
+
+def _generated_page(title, category, content, tags, sources, summary, target) -> tuple[str, str, str]:
     today = clock.today(clock.wiki_timezone(VAULT))
     created = today
     if target.exists():
-        # Preserve the original created: date across updates.
         match = re.search(r"^created:\s*(\S+)", target.read_text(encoding="utf-8"), re.MULTILINE)
         created = match.group(1) if match else today
-    front = "\n".join(
-        [
-            "---",
-            _folded("title", title),
-            f"category: {_category_slug(category)}",
-            "tags: [" + ", ".join(tags or []) + "]",
-            "sources: [" + ", ".join(sources or []) + "]",
-            _folded("summary", summary) if summary else "summary:",
-            f"created: {created}",
-            f"updated: {today}",
-            "---",
-            "",
-            "",
-        ]
-    )
+    front = "\n".join([
+        "---", _folded("title", title), f"category: {_category_slug(category)}",
+        "tags: [" + ", ".join(tags or []) + "]",
+        "sources: [" + ", ".join(sources or []) + "]",
+        _folded("summary", summary) if summary else "summary:",
+        f"created: {created}", f"updated: {today}", "---", "", "",
+    ])
+    return front + content.rstrip() + "\n", created, today
+
+
+def _store_page(rel: str, target: Path, title: str, document: str,
+                *, created: str = "", updated: str = "") -> dict[str, Any]:
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(front + content.rstrip() + "\n", encoding="utf-8")
-    # Through the shared writer, so an API write is locked and parseable like
-    # every other one. Previously this appended its own ad-hoc format.
+    atomic_write(target, document)
     from obsidian_wiki import memory as mem
 
     mem.append_log(VAULT, "API_WRITE", {"page": rel, "title": title})
-    return {"path": rel, "created": created, "updated": today}
+    return {"path": rel, "created": created, "updated": updated}
 
 
 def context_pack(
@@ -347,6 +378,7 @@ class PageWrite(BaseModel):
     sources: list[str] = Field(default_factory=list)
     summary: str = ""
     upsert: bool = True
+    path: str = ""
 
 
 MAX_BULK_PAGES = 50
@@ -364,10 +396,7 @@ def write_pages(pages: list[PageWrite]) -> dict[str, Any]:
     # rejects the whole batch before anything is written, like every other check here.
     hooked = []
     for page in pages:
-        rel = _page_rel(page.title, page.category)
-        _resolve(rel)
-        content = _write_hook(rel, page.title, page.category, page.content, page.tags, page.sources, page.summary)
-        hooked.append(page.model_copy(update={"content": content}))
+        hooked.append(_write_hook_for_page(page))
     pages = hooked
     plan, seen = [], set()
     # Checked under the same lock as the writes, so no in-process writer can slip a page in
@@ -375,7 +404,7 @@ def write_pages(pages: list[PageWrite]) -> dict[str, Any]:
     # server still can; that one is unavoidable.)
     with _VAULT_WRITE_LOCK:
         for page in pages:
-            rel = _page_rel(page.title, page.category)
+            rel = _write_target(page.title, page.category, page.path)
             target = _resolve(rel)
             if rel in seen:
                 raise HTTPException(400, f"two pages in this batch write {rel}")
@@ -385,7 +414,8 @@ def write_pages(pages: list[PageWrite]) -> dict[str, Any]:
             plan.append((rel, target, page))
         written = [
             _write_page_locked(rel, target, page.title, page.category, page.content,
-                               tags=page.tags, sources=page.sources, summary=page.summary, upsert=page.upsert)
+                               tags=page.tags, sources=page.sources, summary=page.summary,
+                               upsert=page.upsert, path=page.path)
             for rel, target, page in plan
         ]
     return {"written": written, "count": len(written)}
@@ -830,6 +860,7 @@ def http_write(body: PageWrite) -> dict[str, Any]:
     return write_page(
         body.title, body.category, body.content,
         tags=body.tags, sources=body.sources, summary=body.summary, upsert=body.upsert,
+        path=body.path,
     )
 
 

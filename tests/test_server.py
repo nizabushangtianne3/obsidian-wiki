@@ -70,6 +70,82 @@ def test_created_date_survives_an_update(client, tmp_path):
     assert (tmp_path / first["path"]).read_text().endswith("two\n")
 
 
+def test_full_markdown_can_update_a_stable_path_without_nested_metadata(client, tmp_path):
+    old = tmp_path / "concepts" / "current-policy.md"
+    old.parent.mkdir()
+    old.write_text("---\ntitle: Old title\ncreated: 2026-01-01\n---\nOld body.\n")
+    document = """---
+title: 替代链与循环保护
+category: concepts
+tags: [检索, superseded_by]
+sources: [conversation:2026-12-18]
+summary: 替代链保留有效链尾与循环证据。
+created: 2026-01-01
+updated: 2026-12-18
+superseded_by: "[[next-policy]]"
+provenance:
+  extracted: 0.9
+---
+
+# 替代链与循环保护
+
+有效链尾只隐藏祖先页。
+"""
+    written = client.post("/v1/pages", json={
+        "title": "替代链与循环保护", "category": "concepts", "content": document,
+        "path": "concepts/current-policy.md",
+    })
+
+    assert written.status_code == 200
+    assert written.json() == {
+        "path": "concepts/current-policy.md",
+        "created": "2026-01-01", "updated": "2026-12-18",
+    }
+    assert old.read_text(encoding="utf-8") == document
+    assert not (tmp_path / "concepts" / "替代链与循环保护.md").exists()
+    assert old.read_text(encoding="utf-8").count("---") == 2
+
+
+def test_path_write_requires_markdown_inside_the_vault(client, tmp_path):
+    for path in ("../outside.md", "concepts/not-markdown.txt", ".git/config",
+                 "index.md", "log.md", "hot.md", "_insights.md",
+                 "_archives/forgotten/old.md", "_index/concepts.md", "_staging/concepts/review.md"):
+        response = client.post("/v1/pages", json={
+            "title": "Policy", "category": "concepts", "content": "body", "path": path,
+        })
+        assert response.status_code == 400
+    assert not (tmp_path.parent / "outside.md").exists()
+
+
+def test_full_markdown_path_respects_upsert_and_bulk_conflict_checks(client, tmp_path):
+    target = tmp_path / "concepts" / "stable.md"
+    target.parent.mkdir()
+    target.write_text("Existing evidence.\n")
+    body = {"title": "Renamed", "category": "concepts", "path": "concepts/stable.md",
+            "content": "---\ntitle: Renamed\n---\n\nNew evidence.\n"}
+
+    assert client.post("/v1/pages", json={**body, "upsert": False}).status_code == 409
+    response = client.post("/v1/pages/bulk", json=[
+        body,
+        {"title": "Other title", "category": "references", "path": "concepts/stable.md",
+         "content": "---\ntitle: Other title\n---\n\nDuplicate.\n"},
+    ])
+
+    assert response.status_code == 400
+    assert target.read_text(encoding="utf-8") == "Existing evidence.\n"
+
+
+def test_full_markdown_without_a_path_stays_body_only(client, tmp_path):
+    body = "---\ntitle: Inner metadata\n---\n\nBody text.\n"
+    written = client.post("/v1/pages", json={
+        "title": "Outer title", "category": "concepts", "content": body,
+    }).json()
+
+    text = (tmp_path / written["path"]).read_text(encoding="utf-8")
+    assert "title: >-\n  Outer title" in text
+    assert text.endswith(body)
+
+
 def test_upsert_false_conflicts(client):
     body = {"title": "Paxos", "category": "concepts", "content": "x", "upsert": False}
     assert client.post("/v1/pages", json=body).status_code == 200
@@ -492,6 +568,56 @@ def test_mcp_subcommand_serves_the_vault_over_stdio(tmp_path, monkeypatch):
     names, page = anyio.run(run)
     assert {"memory_search", "memory_read", "memory_write"} <= names
     assert "The moon pulls the sea." in page.content[0].text
+
+
+def test_mcp_full_markdown_update_preserves_path_and_custom_metadata(tmp_path, monkeypatch):
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    (tmp_path / "concepts").mkdir()
+    (tmp_path / "concepts" / "current-policy.md").write_text(
+        "---\ntitle: Old title\n---\nOld body.\n", encoding="utf-8",
+    )
+    document = """---
+title: 替代链保护
+category: concepts
+tags: [检索, superseded_by]
+sources: [conversation:2026-12-18]
+summary: 替代链循环引用保护的召回摘要。
+created: 2026-01-01
+updated: 2026-12-18
+superseded_by: "[[next-policy]]"
+provenance:
+  extracted: 0.9
+---
+
+# 替代链保护
+
+循环引用保留证据。
+"""
+    monkeypatch.delenv("WIKI_API_KEY", raising=False)
+    monkeypatch.delenv("WIKI_ALLOW_ANONYMOUS", raising=False)
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "obsidian_wiki", "mcp", "--vault", str(tmp_path)],
+    )
+
+    async def run():
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            written = await session.call_tool("memory_write", {
+                "title": "替代链保护", "category": "concepts", "content": document,
+                "path": "concepts/current-policy.md",
+            })
+            found = await session.call_tool("memory_search", {"q": "替代链循环引用保护"})
+            return written, found
+
+    written, found = anyio.run(run)
+    assert json.loads(written.content[0].text)["path"] == "concepts/current-policy.md"
+    assert json.loads(found.content[0].text)["candidates"][0]["page"] == "concepts/current-policy.md"
+    on_disk = (tmp_path / "concepts" / "current-policy.md").read_text(encoding="utf-8")
+    assert on_disk == document
+    assert not (tmp_path / "concepts" / "替代链保护.md").exists()
 
 
 def test_mcp_instructions_preserve_body_evidence(client):
