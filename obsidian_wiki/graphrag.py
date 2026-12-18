@@ -59,7 +59,7 @@ from obsidian_wiki.links import PageIndex, strip_code  # noqa: E402
 from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
 from obsidian_wiki.vault import BLOCK_SCALAR_RE, body_fingerprint  # noqa: E402
-from obsidian_wiki.temporal import is_current, parse_date, superseded_target  # noqa: E402
+from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
 
 __all__ = ["SKIP_DIRS", "SKIP_ROOT_FILES", "build_index", "classify_query",
            "current_pages", "find_path", "query", "rank_candidates"]
@@ -313,7 +313,7 @@ def current_pages(index: dict[str, dict], as_of: Any = None) -> dict[str, dict]:
     today — deleting a page still breaks the historical pages that link to it.
     """
     when = parse_date(as_of) if isinstance(as_of, str) else as_of
-    return {slug: entry for slug, entry in index.items() if is_current(entry, when)}
+    return current_entries(index, when)
 
 
 def rank_candidates(

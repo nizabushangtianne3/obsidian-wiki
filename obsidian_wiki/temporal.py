@@ -16,7 +16,7 @@ Retrieval reads these through `is_current`; `lint` reads them through
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Mapping
+from typing import Any, Mapping
 
 from obsidian_wiki import clock
 
@@ -26,6 +26,7 @@ SUPERSEDED_FIELD = "superseded_by"
 __all__ = [
     "SUPERSEDED_FIELD",
     "TEMPORAL_FIELDS",
+    "current_entries",
     "is_current",
     "parse_date",
     "superseded_target",
@@ -95,3 +96,29 @@ def superseded_target(raw: str) -> str:
     target = target.removeprefix("[[").removesuffix("]]")
     target = target.split("|", 1)[0].split("#", 1)[0].strip()
     return target.removesuffix(".md").split("/")[-1].strip()
+
+
+def current_entries(entries: Mapping[str, Mapping[str, Any]], as_of: Any = None) -> dict[str, dict]:
+    """Keep pages valid at `as_of` and not superseded by a live replacement.
+
+    `superseded_by` alone is enough to make a page historical: waiting for a
+    separate `valid_until` edit leaves the replaced claim answering as current.
+    A missing, self-referential, cyclic, or not-yet-live replacement does not
+    hide the original evidence; lint owns reporting those broken relationships.
+    """
+    live = {slug: dict(entry) for slug, entry in entries.items() if is_current(entry, as_of)}
+    replaced = {
+        target
+        for target in (entry.get("superseded_by", "") for entry in live.values())
+        if target in live
+    }
+    for slug, entry in live.items():
+        target = entry.get("superseded_by", "")
+        if target == slug or live.get(target, {}).get("superseded_by", "") == slug:
+            replaced.discard(slug)
+            replaced.discard(target)
+    return {
+        slug: entry
+        for slug, entry in live.items()
+        if entry.get("superseded_by", "") not in replaced
+    }

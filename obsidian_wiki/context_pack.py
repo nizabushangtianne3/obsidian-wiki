@@ -22,7 +22,7 @@ from obsidian_wiki.vault import (  # noqa: E402
 )
 from obsidian_wiki import clock  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
-from obsidian_wiki.temporal import is_current, parse_date  # noqa: E402
+from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
 
 
 DEFAULT_BUDGET = 8_000
@@ -657,12 +657,26 @@ def build_context_pack(
         except clock.TimezoneError:
             vault_timezone = None
         when = parse_date(clock.today(vault_timezone))
-    current = pages if include_historical else [
-        page for page in pages if is_current({
-            "valid_from": page.valid_from,
-            "valid_until": page.valid_until,
-        }, when)
-    ]
+    if include_historical:
+        current = pages
+    else:
+        by_path = {
+            page.path: {
+                "valid_from": page.valid_from,
+                "valid_until": page.valid_until,
+                "superseded_by": superseded_target(page.superseded_by),
+            }
+            for page in pages
+        }
+        by_stem = {}
+        for path, entry in by_path.items():
+            by_stem.setdefault(Path(path).stem, entry)
+        live_paths = current_entries(by_path, when)
+        live_stems = current_entries(by_stem, when)
+        current = [
+            page for page in pages
+            if page.path in live_paths and Path(page.path).stem in live_stems
+        ]
     ranked = rank_pages(current, topic, recent=recent, limit=20)
     pack: dict[str, Any] = {
         "schema_version": 1,

@@ -718,6 +718,41 @@ def test_pack_rejects_an_invalid_as_of(tmp_path: Path) -> None:
         build_context_pack(tmp_path, "gateway", as_of="not-a-date")
 
 
+def test_pack_excludes_superseded_pages_and_keeps_broken_replacements(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(vault, "references/old-gateway.md", """---
+title: Gateway old
+summary: Gateway replaced without an expiry date.
+superseded_by: "[[new-gateway]]"
+---
+Historical gateway evidence.
+""")
+    write_note(vault, "references/new-gateway.md", """---
+title: Gateway new
+summary: Gateway current replacement.
+---
+Current gateway evidence.
+""")
+    write_note(vault, "_raw/gateway-missing.md", """---
+title: Gateway missing replacement
+summary: Gateway raw evidence with a missing replacement.
+superseded_by: "[[missing]]"
+---
+Keep this unique raw evidence available.
+""")
+
+    current = build_context_pack(vault, "gateway", metadata_only=True)
+    history = build_context_pack(vault, "gateway", metadata_only=True, include_historical=True)
+
+    assert {page["path"] for page in current["pages"]} == {
+        "references/new-gateway.md", "_raw/gateway-missing.md",
+    }
+    assert current["temporal"]["excluded_historical"] == 1
+    assert {page["path"] for page in history["pages"]} == {
+        "references/old-gateway.md", "references/new-gateway.md", "_raw/gateway-missing.md",
+    }
+
+
 def test_pack_never_drops_a_page_for_malformed_temporal_metadata(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     write_note(vault, "references/gateway.md", """---

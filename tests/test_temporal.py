@@ -141,6 +141,45 @@ def test_include_historical_ranks_both(tmp_path: Path) -> None:
     assert result["temporal"]["excluded_historical"] == 0
 
 
+def test_superseded_page_is_historical_even_without_an_expiry_date(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page(vault, "references/old-gateway.md", summary="The gateway is nginx.",
+          extra='superseded_by: "[[new-gateway]]"')
+    _page(vault, "references/new-gateway.md", summary="The gateway is envoy.")
+
+    current = query(vault, "gateway", as_of="2026-06-01")
+    assert [candidate["page"] for candidate in current["candidates"]] == ["references/new-gateway.md"]
+    assert current["temporal"]["excluded_historical"] == 1
+
+    history = query(vault, "gateway", as_of="2026-06-01", include_historical=True)
+    assert len(history["candidates"]) == 2
+    assert next(candidate for candidate in history["candidates"]
+                if candidate["page"] == "references/old-gateway.md")["superseded_by"] == "new-gateway"
+
+
+def test_broken_or_future_supersession_does_not_hide_the_original(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page(vault, "references/missing.md", summary="Gateway missing replacement.",
+          extra='superseded_by: "[[does-not-exist]]"')
+    _page(vault, "references/self.md", summary="Gateway self replacement.",
+          extra='superseded_by: "[[self]]"')
+    _page(vault, "references/first.md", summary="Gateway first cycle.",
+          extra='superseded_by: "[[second]]"')
+    _page(vault, "references/second.md", summary="Gateway second cycle.",
+          extra='superseded_by: "[[first]]"')
+    _page(vault, "references/current.md", summary="Gateway before a future replacement.",
+          extra='superseded_by: "[[future]]"')
+    _page(vault, "references/future.md", summary="Gateway future replacement.",
+          extra="valid_from: 2027-01-01")
+
+    result = query(vault, "gateway", as_of="2026-06-01")
+
+    assert {candidate["page"] for candidate in result["candidates"]} == {
+        "references/missing.md", "references/self.md", "references/first.md",
+        "references/second.md", "references/current.md",
+    }
+
+
 def test_temporal_keys_are_absent_on_pages_that_do_not_opt_in(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     _page(vault, "concepts/plain.md", summary="No temporal fields here.")

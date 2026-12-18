@@ -278,6 +278,10 @@ A page whose `valid_until` has passed is **historical**, not wrong. It stays in 
 vault and stays in the graph — only retrieval skips it, so the same question gets
 different answers depending on when you ask:
 
+`superseded_by` marks the page historical even without a separate `valid_until`.
+The replacement must exist and be current at the requested date. A missing, cyclic,
+self-referential, or future replacement does not hide the original evidence.
+
 ```bash
 obsidian-wiki query "which api gateway do we run?"
 # -> references/gateway-envoy.md
@@ -292,7 +296,7 @@ obsidian-wiki query "which api gateway do we run?" --include-historical
 | Flag | Effect |
 |---|---|
 | `--as-of DATE` | Retrieve what was true on `DATE` (`YYYY-MM-DD`) instead of today |
-| `--include-historical` | Also rank pages whose `valid_until` has passed |
+| `--include-historical` | Also rank expired and superseded pages |
 | `--path-prefix DIR` | Only search pages under this vault folder (`projects/acme`); folder-boundary match, so `projects/a` never matches `projects/ab` |
 
 These flags work on `query`, `graph-query`, and `context-pack`. With `--path-prefix`, hub, bridge, impact and path questions are answered as ranked search inside the folder, because those walk the whole graph. The JSON response gains a `temporal`
