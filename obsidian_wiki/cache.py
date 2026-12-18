@@ -37,7 +37,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, TypedDict
+from typing import Callable, Iterator, Optional, TypedDict
 
 
 class SourceEntry(TypedDict, total=False):
@@ -101,6 +101,7 @@ def advisory_lock(
     timeout: float = 10.0,
     stale_after: float = 60.0,
     error_cls: type = AdvisoryLockTimeout,
+    clock: Optional[Callable[[], float]] = None,
 ):
     """Claim *lock* as an advisory lockfile for a read-modify-write.
 
@@ -111,7 +112,8 @@ def advisory_lock(
     Shared by the manifest writer and the prose-memory writer
     (:mod:`obsidian_wiki.memory`) so both serialise the same way.
     """
-    deadline = time.monotonic() + timeout
+    monotonic = clock or time.monotonic
+    deadline = monotonic() + timeout
     fd = None
     while True:
         try:
@@ -123,7 +125,7 @@ def advisory_lock(
             # On POSIX it is a real one and must surface.
             if not _IS_WINDOWS:
                 raise
-            if time.monotonic() >= deadline:
+            if monotonic() >= deadline:
                 raise error_cls(f"could not acquire {lock} within {timeout}s ({exc})") from exc
             time.sleep(0.01)
         except FileExistsError:
@@ -139,7 +141,7 @@ def advisory_lock(
                 except FileNotFoundError:
                     pass
                 continue
-            if time.monotonic() >= deadline:
+            if monotonic() >= deadline:
                 raise error_cls(
                     f"could not acquire {lock} within {timeout}s "
                     f"(held for {age:.1f}s; stale after {stale_after}s)"

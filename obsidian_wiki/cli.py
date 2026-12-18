@@ -3766,19 +3766,26 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
             lines += [f"  - removed {name}" for name in result["removed"]] or ["  nothing to remove"]
             payload, rc = result, 0
         else:
-            entries = hooks.status()
+            declared = hooks._declared_vault(hooks._load(hooks.settings_path()))
+            vault = hooks._resolve_vault(declared or args.vault or "")
+            entries = hooks._with_outcomes(hooks.status(), None, vault)
             lines = []
             for entry in entries:
-                healthy = entry.registered and entry.enabled and entry.trust_status == "trusted"
+                healthy = (entry.registered and entry.enabled and entry.trust_status == "trusted"
+                           and entry.outcome not in {"failed", "running", "unknown"})
                 detail = entry.trust_status if entry.registered else "NOT registered"
                 if entry.registered and not entry.enabled:
                     detail += ", disabled"
+                detail += f", last={entry.outcome}"
+                if entry.outcome_error:
+                    detail += f" ({entry.outcome_error})"
                 if entry.runtime_error and entry.trust_status in {"unverified", "unregistered"}:
                     detail += f" (runtime not checked: {entry.runtime_error})"
                 lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
-            lines.append("If trust is untrusted/modified, review the four commands in hooks.json and approve them in Codex.")
+            lines.append("Trust covers declarations; last=failed requires debugging. Unknown/running is not proof of success.")
             payload = {"hooks": [entry.__dict__ for entry in entries]}
-            rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted" for entry in entries) else 1
+            rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted"
+                          and entry.outcome != "failed" for entry in entries) else 1
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -11,12 +11,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+import timeit
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -28,6 +32,8 @@ SYNC = "sync"
 STOP_HOOKS = (CAPTURE, SYNC)
 EVENT_KEYS = {"SessionStart": "session_start", "UserPromptSubmit": "user_prompt_submit", "Stop": "stop"}
 RUNTIME_TIMEOUT = 15
+HEALTH_SCHEMA = 1
+HEALTH_FILENAME = "obsidian-wiki-hook-health.json"
 LEGACY_SCRIPTS = {
     ("SessionStart", ""): "codex-session-recap.mjs",
     ("UserPromptSubmit", ""): "codex-prompt-recall.mjs",
@@ -69,6 +75,73 @@ class HookStatus:
     current_hash: str = ""
     key: str = ""
     runtime_error: str = ""
+    outcome: str = "unknown"
+    outcome_error: str = ""
+    outcome_at: str = ""
+
+
+def _health_path(home: Optional[Path] = None) -> Path:
+    return codex_home(home) / HEALTH_FILENAME
+
+
+def _safe_error(exc: BaseException) -> str:
+    text = re.sub(r"\s+", " ", f"{type(exc).__name__}: {exc}").strip()
+    return text[:240]
+
+
+def _record_outcome(event: str, name: str, vault: Path, outcome: str,
+                    error: str = "", *, home: Optional[Path] = None) -> None:
+    """Record handler health without prompts, transcripts, or vault excerpts."""
+    try:
+        path = _health_path(home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _health_lock(path):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
+            except (OSError, ValueError, TypeError):
+                data = {}
+            entries = data.get("handlers")
+            if not isinstance(entries, dict):
+                entries = {}
+            entries[f"{event}:{name or 'handler'}"] = {
+                "outcome": outcome,
+                "error": _safe_error(RuntimeError(error)) if error else "",
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+            temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            temporary.write_text(json.dumps({
+                "schema": HEALTH_SCHEMA,
+                "vault": str(vault.resolve()),
+                "handlers": entries,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, path)
+    except Exception:
+        pass
+
+
+def _health(home: Optional[Path], vault: Path) -> dict:
+    try:
+        data = json.loads(_health_path(home).read_text(encoding="utf-8"))
+        if data.get("schema") != HEALTH_SCHEMA or data.get("vault") != str(vault.resolve()):
+            return {}
+        handlers = data.get("handlers", {})
+        return handlers if isinstance(handlers, dict) else {}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+@contextmanager
+def _health_lock(path: Path):
+    """Serialize small health updates independently of a worker's retry clock."""
+    from obsidian_wiki.cache import advisory_lock
+
+    try:
+        with advisory_lock(path.with_suffix(".lock"), timeout=2, clock=timeit.default_timer):
+            yield
+    except (OSError, RuntimeError):
+        return
 
 
 def codex_home(home: Optional[Path] = None) -> Path:
@@ -425,6 +498,43 @@ def _managed_locations(path: Path, data: dict, event: str, name: str) -> list[tu
     return result
 
 
+def _declared_vault(data: dict) -> str:
+    for event in EVENTS:
+        for group in data.get("hooks", {}).get(event, []) or []:
+            if not isinstance(group, dict):
+                continue
+            for entry in group.get("hooks", []) or []:
+                if not _is_managed(entry, event, ""):
+                    continue
+                command = entry.get("command", "")
+                match = re.search(r"(?:^|\s)--vault(?:\s+|=)", command)
+                if match:
+                    try:
+                        parts = shlex.split(command, posix=os.name != "nt")
+                        index = parts.index("--vault")
+                        if index + 1 >= len(parts):
+                            return ""
+                        value = parts[index + 1]
+                        return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+                    except (ValueError, IndexError):
+                        return ""
+    return ""
+
+
+def _with_outcomes(entries: list[HookStatus], home: Optional[Path], vault: Path) -> list[HookStatus]:
+    health = _health(home, vault)
+    for index, entry in enumerate(entries):
+        record = health.get(f"{entry.event}:{entry.name}")
+        if isinstance(record, dict):
+            entries[index] = replace(
+                entry,
+                outcome=str(record.get("outcome") or "unknown"),
+                outcome_error=str(record.get("error") or "")[:240],
+                outcome_at=str(record.get("at") or ""),
+            )
+    return entries
+
+
 def _resolve_vault(explicit: str = "") -> Path:
     from obsidian_wiki import client
 
@@ -453,7 +563,7 @@ def _prompt(payload: dict, vault: Path) -> dict:
     from obsidian_wiki.context_pack import recall_brief
     from obsidian_wiki.graphrag import query
 
-    brief = recall_brief(vault, prompt, max_notes=4, max_chars=900)
+    brief = recall_brief(vault, prompt, max_notes=4, max_chars=720)
     lines = [line for line in brief.splitlines() if line.startswith("- [[")]
     if not lines:
         result = query(vault, prompt, top_n=4, max_should_read=2)
@@ -493,7 +603,9 @@ def _auto_sync(vault: Path) -> None:
         kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         kwargs["start_new_session"] = True
-    subprocess.Popen(worker, **kwargs)
+    process = subprocess.Popen(worker, **kwargs)
+    _record_outcome("Stop", SYNC, vault, "running")
+    return process
 
 
 def _sync_settled(vault: Path) -> bool:
@@ -519,12 +631,15 @@ def _sync_worker(vault: Path) -> None:
     while get_remote(vault) is not None:
         _sync_from_hook(vault, wait=120)
         if _sync_settled(vault):
+            _record_outcome("Stop", SYNC, vault, "synced")
             return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            _record_outcome("Stop", SYNC, vault, "failed", "Sync did not settle before the retry deadline")
             return
         time.sleep(min(delay, remaining))
         delay = min(delay * 2, 60)
+    _record_outcome("Stop", SYNC, vault, "synced")
 
 
 def run(argv: list[str], *, stdin=None, stdout=None) -> int:
@@ -561,8 +676,19 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
             result = _capture(payload, vault)
         if result:
             stdout.write(json.dumps(result, ensure_ascii=False))
+        if args.name != SYNC:
+            outcome = "skipped" if not result and (
+                args.name == CAPTURE or args.event == "UserPromptSubmit") else "ok"
+            _record_outcome(args.event, args.name, vault, outcome)
         return 0
     except Exception as exc:
+        try:
+            if "vault" in locals():
+                event = "Stop" if args.event == "sync-worker" else args.event
+                name = SYNC if args.event == "sync-worker" else args.name
+                _record_outcome(event, name, vault, "failed", _safe_error(exc))
+        except Exception:
+            pass
         if os.environ.get("WIKI_HOOK_DEBUG"):
             print(f"obsidian-wiki Codex hook: {exc}", file=sys.stderr)
         return 0

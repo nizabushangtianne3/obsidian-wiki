@@ -97,6 +97,21 @@ The commands pin the installing Python interpreter and, when supplied, the absol
 
 `codex-hooks status` asks the installed Codex `app-server` for `hooks/list`, so `trusted` means Codex accepted the current normalized declaration hash. A `sha256` string in `config.toml` alone is not health evidence: `untrusted`, `modified`, and `disabled` fail status. Without a Codex executable, status reports runtime trust as unverified rather than guessing. Review the installed commands and approve them through Codex's hook trust UI after installation or an intentional command change.
 
+Declaration trust is not proof that a handler ran successfully. Status also
+reports `last=ok`, `skipped`, `running`, `synced`, `failed`, or `unknown` from
+`$CODEX_HOME/obsidian-wiki-hook-health.json`. A failed execution makes the
+command exit nonzero even when the declaration is trusted; `running` and
+`unknown` are reported as unconfirmed rather than falsely claimed successful.
+The record contains only the vault path, handler name, outcome, timestamp, and
+a bounded error summary — never prompts, transcripts, or vault excerpts.
+Handlers still fail open so a monitoring or vault error cannot block the
+session. The small read-modify-write record is serialized across processes;
+unknown vaults do not consume another vault's health data.
+For Stop capture, `ok` means that the handler emitted the capture request;
+it is not evidence that the agent subsequently wrote a knowledge page.
+Reusable mistakes and verified fixes belong in `wiki-capture`; this mechanism
+does not count errors or automatically turn every transient failure into a note.
+
 Handlers fail open on malformed input or local errors so a broken vault does not prevent a session. Set `WIKI_HOOK_DEBUG=1` for diagnostics on stderr. `WIKI_SESSION_RECAP=off`, `WIKI_PROMPT_RECALL=off`, `WIKI_STOP_CAPTURE=off`, and `OBSIDIAN_AUTO_SYNC=off` disable their respective handlers.
 
 ### Upgrading the framework

@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -183,8 +184,80 @@ def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert _invoke("Stop", {"last_assistant_message": "SKIP_DIRS must not trigger skip"}, vault, "capture")[1]["decision"] == "block"
 
 
+def test_outcomes_expose_failures_without_recording_private_content(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("vault unavailable")))
+    monkeypatch.setattr(ch, "_memory", lambda _: (_ for _ in ()).throw(OSError("vault unavailable")))
+    secret = "private prompt and token must not be stored"
+    assert _invoke("UserPromptSubmit", {"prompt": secret}, vault)[1] == {}
+    data = json.loads(ch._health_path(home).read_text(encoding="utf-8"))
+    record = data["handlers"]["UserPromptSubmit:handler"]
+    assert record["outcome"] == "failed"
+    assert "vault unavailable" in record["error"]
+    assert secret not in json.dumps(data)
+
+    monkeypatch.setattr(ch, "runtime_status", lambda *args, **kwargs: {
+        "available": True, "entries": [
+            {"key": entry.key, "sourcePath": str(ch.settings_path(home).resolve()),
+             "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}
+            for entry in ch.status(home, runtime={"available": False})
+        ],
+    })
+    ch.install(home, vault=str(vault))
+    entries = ch._with_outcomes(ch.status(home), home, vault)
+    prompt = next(entry for entry in entries if entry.event == "UserPromptSubmit")
+    assert prompt.trust_status == "trusted"
+    assert prompt.outcome == "failed"
+    other = tmp_path / "other"
+    other.mkdir()
+    assert ch._with_outcomes(entries, home, other)[-1].outcome == "unknown"
+
+
+def test_malformed_health_and_vault_declaration_do_not_break_status(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = tmp_path / "vault with spaces"
+    vault.mkdir()
+    ch.install(home, vault=str(vault))
+    data = ch._load(ch.settings_path(home))
+    assert ch._declared_vault(data) == str(vault.resolve())
+    ch._health_path(home).write_text("not json", encoding="utf-8")
+    assert all(entry.outcome == "unknown" for entry in ch._with_outcomes(
+        ch.status(home, runtime={"available": False}), home, vault))
+
+
+def test_health_updates_keep_all_handlers_under_concurrency(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(
+            lambda index: ch._record_outcome("UserPromptSubmit", f"worker-{index}", vault, "ok"),
+            range(32),
+        ))
+    records = ch._health(home, vault)
+    assert len(records) == 32
+    assert all(record["outcome"] == "ok" for record in records.values())
+
+
+def test_capture_reports_success_and_explicit_skip_without_false_failures(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self: "context"})())
+    _invoke("Stop", {"last_assistant_message": "Found a durable fix."}, vault, "capture")
+    assert ch._health(home, vault)["Stop:capture"]["outcome"] == "ok"
+    _invoke("Stop", {"last_assistant_message": "SKIP: 本次只有寒暄"}, vault, "capture")
+    assert ch._health(home, vault)["Stop:capture"]["outcome"] == "skipped"
+    _invoke("SessionStart", {}, vault)
+    assert ch._health(home, vault)["SessionStart:handler"]["outcome"] == "ok"
+
+
 def test_sync_is_detached_and_worker_retries_until_settled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(tmp_path))
     calls = []
     monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: "origin")
     monkeypatch.setattr(ch.subprocess, "Popen", lambda *args, **kwargs: calls.append((args, kwargs)))
@@ -193,6 +266,7 @@ def test_sync_is_detached_and_worker_retries_until_settled(monkeypatch: pytest.M
     args, kwargs = calls[0]
     assert args[0][1:4] == ["-m", "obsidian_wiki.codex_hooks", "sync-worker"]
     assert kwargs["close_fds"] is True
+    assert ch._health(tmp_path, vault)["Stop:sync"]["outcome"] == "running"
     if os.name == "nt":
         assert kwargs["creationflags"] & subprocess.CREATE_NO_WINDOW
     attempts = []
@@ -201,6 +275,7 @@ def test_sync_is_detached_and_worker_retries_until_settled(monkeypatch: pytest.M
     monkeypatch.setattr(ch.time, "sleep", lambda _: None)
     ch._sync_worker(vault)
     assert len(attempts) == 3
+    assert ch._health(tmp_path, vault)["Stop:sync"]["outcome"] == "synced"
 
 
 def test_invalid_payload_and_vault_errors_do_not_break_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,6 +328,53 @@ def test_cli_install_status_and_uninstall(home: Path, monkeypatch: pytest.Monkey
     assert len(json.loads(result.stdout)["removed"]) == 4
 
 
+def test_cli_status_separates_trusted_declarations_from_failed_execution(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    from argparse import Namespace
+
+    from obsidian_wiki.cli import cmd_codex_hooks
+
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    entries = ch.status(home, runtime={"available": False})
+    monkeypatch.setattr(ch, "runtime_status", lambda *args, **kwargs: {
+        "available": True, "entries": [
+            {"key": entry.key, "sourcePath": str(ch.settings_path(home).resolve()),
+             "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}
+            for entry in entries
+        ],
+    })
+    args = Namespace(hooks_action="status", json=True, pretty=False, vault="")
+    assert cmd_codex_hooks(Namespace(hooks_action="status", json=False, pretty=False, vault="")) == 0
+    human_output = capsys.readouterr().out
+    assert human_output.count("-- ") == 4
+    assert "last=unknown" in human_output
+    assert cmd_codex_hooks(args) == 0
+    capsys.readouterr()
+
+    ch._record_outcome("UserPromptSubmit", "", vault, "failed", "local retrieval failed")
+    assert cmd_codex_hooks(args) == 1
+    record = next(entry for entry in json.loads(capsys.readouterr().out)["hooks"]
+                  if entry["event"] == "UserPromptSubmit")
+    assert record["trust_status"] == "trusted"
+    assert record["outcome"] == "failed"
+    assert "local retrieval failed" in record["outcome_error"]
+
+
+def test_cli_subprocess_failed_outcome_returns_nonzero(home: Path, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    ch._record_outcome("UserPromptSubmit", "", vault, "failed", "local retrieval failed", home=home)
+    result = _cli(home, "codex-hooks", "status", "--json")
+    assert result.returncode == 1, result.stderr
+    record = next(entry for entry in json.loads(result.stdout)["hooks"]
+                  if entry["event"] == "UserPromptSubmit")
+    assert record["outcome"] == "failed"
+    assert "local retrieval failed" in record["outcome_error"]
+
+
 def test_setup_codex_pins_vault_without_installing_claude_hooks(home: Path, tmp_path: Path) -> None:
     vault = tmp_path / "brain"
     result = _cli(home / "setup", "setup", "--vault", str(vault), "--project-only", "--hooks-agent", "codex")
@@ -273,6 +395,8 @@ def test_setup_default_keeps_claude_and_no_hooks_works(home: Path, tmp_path: Pat
 
 def test_sync_worker_stops_when_remote_is_unsettled_after_deadline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
+    (vault / ".git").mkdir()
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(tmp_path))
     monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: "origin")
     monkeypatch.setattr("obsidian_wiki.cli._sync_from_hook", lambda *args, **kwargs: 0)
     monkeypatch.setattr(ch, "_sync_settled", lambda _: False)
@@ -280,3 +404,27 @@ def test_sync_worker_stops_when_remote_is_unsettled_after_deadline(monkeypatch: 
     monkeypatch.setattr(ch.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(ch.time, "sleep", lambda _: None)
     ch._sync_worker(vault)
+    record = ch._health(tmp_path, vault)["Stop:sync"]
+    assert record["outcome"] == "failed"
+    assert "deadline" in record["error"]
+
+
+def test_sync_worker_exception_does_not_leave_perpetual_running(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(tmp_path))
+    monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: "origin")
+    monkeypatch.setattr("obsidian_wiki.cli._sync_from_hook", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("sync failed")))
+    output = io.StringIO()
+    assert ch.run(["sync-worker", "--vault", str(vault)], stdin=io.StringIO("{}"), stdout=output) == 0
+    record = ch._health(tmp_path, vault)["Stop:sync"]
+    assert record["outcome"] == "failed"
+    assert "sync failed" in record["error"]
+
+
+def test_sync_worker_remote_removal_is_settled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(tmp_path))
+    monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: None)
+    ch._sync_worker(vault)
+    assert ch._health(tmp_path, vault)["Stop:sync"]["outcome"] == "synced"

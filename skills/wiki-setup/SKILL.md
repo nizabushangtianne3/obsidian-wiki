@@ -291,6 +291,18 @@ obsidian-wiki codex-hooks status
 
 This registers SessionStart recap, UserPromptSubmit active retrieval (Chinese and `_raw` included), Stop capture, and detached Stop sync. It preserves unrelated hooks, backs up `hooks.json` once, and pins the installing interpreter and vault path. Codex must trust the current commands; `status` uses its app-server `hooks/list`, so `untrusted`/`modified` means the reviewed commands need Codex approval before they run. The JSON field is `timeout`, not `timeoutSec`.
 
+`status` additionally checks `$CODEX_HOME/obsidian-wiki-hook-health.json` for
+the latest outcome. Trusted plus `last=failed` exits nonzero: a valid command
+can still fail to retrieve, capture, or finish background sync. `running` and
+`unknown` are explicitly unconfirmed, not success evidence. The file stores no
+prompt, transcript, or vault excerpt; handler and monitoring failures still do
+not block the user's session. A retry-clock test must not replace the health
+lock's real monotonic timer, or its lock context can close before yielding and
+silently discard the failure record.
+For Stop capture, `ok` means that the reminder was emitted, not that the agent
+completed a knowledge write. `wiki-capture` preserves reusable mistakes and
+verified fixes; it does not count errors or save every transient debugging step.
+
 When testing setup through a child Python process, set `XDG_CONFIG_HOME` inside the temporary HOME and remove external vault/config overrides. Setting only `HOME` can leak a test vault into the real Linux global config and contaminate later tests. On Python 3.9, `status` conservatively reports local TOML trust as `untrusted` when `tomllib` is unavailable; an available Codex `hooks/list` response still supplies the authoritative trust state. Do not add a partial TOML parser or infer trust from a stored hash.
 
 Ask the user: **"Want to auto-capture findings at session end?"**

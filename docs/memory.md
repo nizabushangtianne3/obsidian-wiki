@@ -141,6 +141,17 @@ Two hooks bracket a session. One injects memory at the start, the other captures
 
 Codex has a four-handler equivalent: `obsidian-wiki setup --hooks-agent codex` (or `obsidian-wiki codex-hooks install --vault /absolute/path`). In addition to SessionStart recap and Stop capture, UserPromptSubmit always reminds the agent to search actively, including when automatic Chinese or `_raw` recall misses; a second Stop handler syncs in the background. Run `obsidian-wiki codex-hooks status` to inspect Codex's authoritative per-command trust status. Do not install both Claude and Codex Stop capture handlers into the same agent.
 
+Trusted registration and successful execution are separate checks. The same
+status command also reports the last recorded handler outcome and fails when
+that outcome is `failed`; a sync worker that exhausts its retry deadline is
+therefore visible rather than silently disappearing. Outcomes live in
+`$CODEX_HOME/obsidian-wiki-hook-health.json` and contain no prompt, transcript,
+or knowledge-page content. `unknown` and `running` are not claimed as proof of
+success, and handler/monitoring errors continue to fail open for the session.
+Stop capture's `ok` confirms only that its protocol request was emitted, not
+that the agent saved a page. The capture skill preserves reusable mistakes and
+verified fixes; it neither counts errors nor archives every transient debug step.
+
 `obsidian-wiki setup` registers both. To check them, or to wire them up after `setup --no-hooks`:
 
 ```bash
