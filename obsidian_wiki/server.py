@@ -453,6 +453,7 @@ class TodoWrite(BaseModel):
 class SyncRequest(BaseModel):
     verb: str = "API_WRITE"
     takeaways: str = ""
+    expected_takeaways_sha256: str = ""
     fields: dict[str, str] | None = None
 
 
@@ -471,11 +472,15 @@ def memory_recap(project: str = "", max_words: int = 350, min_confidence: float 
     """The owner profile, open threads, and recent activity as one block."""
     from obsidian_wiki import memory as mem
 
-    return {
-        "recap": mem.build_recap(
+    with mem.advisory_lock(VAULT / mem.MEMORY_LOCK_NAME):
+        snapshot = mem.takeaways_snapshot(VAULT)
+        recap = mem.build_recap(
             VAULT, max_words=max_words, min_confidence=min_confidence,
             project=project or None, scope=_scope(user_id),
         )
+    return {
+        "recap": recap,
+        **snapshot,
     }
 
 
@@ -527,23 +532,32 @@ def memory_todo(action: str = "list", text: str = "", todo_id: str = "",
     raise HTTPException(400, f"action must be list, add, done, or drop; got {action!r}")
 
 
-def memory_sync(verb: str = "API_WRITE", takeaways: str = "", **fields: str) -> dict[str, Any]:
+def memory_sync(verb: str = "API_WRITE", takeaways: str = "",
+                expected_takeaways_sha256: str = "",
+                fields: dict[str, str] | None = None) -> dict[str, Any]:
     """Reconcile the index and hot cache after writes, under one lock."""
     from obsidian_wiki import memory as mem
 
     try:
         with mem.memory_lock(VAULT):
-            line = mem.append_log(VAULT, verb, fields, lock=False)
+            line = mem.append_log(VAULT, verb or "API_WRITE", fields or {}, lock=False)
             index = mem.rebuild_index(VAULT, lock=False)
-            hot = mem.rebuild_hot(VAULT, lock=False, takeaways=takeaways or None)
+            hot = mem.rebuild_hot(
+                VAULT, lock=False, takeaways=takeaways or None,
+                expected_takeaways_sha256=expected_takeaways_sha256 or None,
+            )
     except mem.MemoryError_ as exc:
         if exc.code == "unmigrated":
             raise HTTPException(409, str(exc))
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, f"{exc.code}: {exc}")
     return {
         "log_line": line,
         "index": {"total": index.total, "added": list(index.added)},
-        "hot": {"words": hot.words},
+        "hot": {
+            "words": hot.words,
+            "takeaways": mem._section_body(hot.text, "Key Takeaways"),
+            "takeaways_sha256": mem._takeaways_revision(hot.text),
+        },
     }
 
 
@@ -564,7 +578,7 @@ _TOOLS = (
     ("memory_recap", memory_recap, "Owner profile, open threads, and recent activity — call at session start.", _READS, True),
     ("memory_profile", memory_profile, "Read or update durable facts about a person (list|set|forget); user_id scopes them.", _OVERWRITES, False),
     ("memory_todo", memory_todo, "Read or update threads carried between sessions (list|add|done|drop); user_id scopes them.", _EDITS, False),
-    ("memory_sync", memory_sync, "Reconcile index.md and hot.md after writes, under one lock.", _EDITS, False),
+    ("memory_sync", memory_sync, "Reconcile index.md and hot.md after writes, under one lock. To replace existing Key Takeaways, review memory_recap's takeaways and pass its takeaways_sha256 as expected_takeaways_sha256; the result returns the new revision.", _EDITS, False),
 )
 
 
@@ -1140,7 +1154,11 @@ def http_todo_write(body: TodoWrite) -> dict[str, Any]:
 
 @app.post("/v1/memory/sync", dependencies=[Depends(require_write_key)])
 def http_memory_sync(body: SyncRequest) -> dict[str, Any]:
-    return memory_sync(verb=body.verb, takeaways=body.takeaways, **(body.fields or {}))
+    return memory_sync(
+        verb=body.verb, takeaways=body.takeaways,
+        expected_takeaways_sha256=body.expected_takeaways_sha256,
+        fields=body.fields,
+    )
 
 
 @app.get("/ui", response_class=HTMLResponse)

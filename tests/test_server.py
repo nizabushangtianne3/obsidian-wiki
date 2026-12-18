@@ -628,6 +628,90 @@ def test_mcp_instructions_preserve_body_evidence(client):
     assert "summary is not body evidence" in server._INSTRUCTIONS_READ
 
 
+def test_mcp_sync_replaces_takeaways_with_a_recap_revision_and_rejects_stale_writes(client, tmp_path):
+    import anyio
+    from obsidian_wiki import memory as mem
+
+    mem.rebuild_hot(tmp_path, takeaways="Owner conclusion A")
+    server = sys.modules["obsidian_wiki.server"]
+    recap = server.memory_recap()
+    assert recap["takeaways"] == "Owner conclusion A"
+    assert len(recap["takeaways_sha256"]) == 64
+
+    async def replace(expected: str, text: str):
+        return await server.mcp.call_tool("memory_sync", {
+            "verb": "CAPTURE", "takeaways": text,
+            "expected_takeaways_sha256": expected,
+        })
+
+    replaced = anyio.run(replace, recap["takeaways_sha256"], "Owner conclusion B")
+    revision = json.loads(replaced.content[0].text)["hot"]["takeaways_sha256"]
+    current = server.memory_recap()
+    assert current["takeaways"] == "Owner conclusion B"
+    assert current["takeaways_sha256"] == revision
+    before = (tmp_path / "hot.md").read_text(encoding="utf-8")
+
+    with pytest.raises(Exception, match="takeaways_conflict"):
+        anyio.run(replace, recap["takeaways_sha256"], "Stale overwrite")
+
+    assert (tmp_path / "hot.md").read_text(encoding="utf-8") == before
+    assert "Owner conclusion B" in before and "Stale overwrite" not in before
+
+
+def test_recap_takeaways_and_revision_come_from_one_snapshot(client):
+    from obsidian_wiki import memory as mem
+
+    server = sys.modules["obsidian_wiki.server"]
+    original = mem.takeaways_snapshot
+    seen = []
+    calls = []
+
+    def snapshot(vault):
+        result = original(vault)
+        seen.append(result)
+        return result
+
+    def recap_text(*args, **kwargs):
+        calls.append(seen.copy())
+        return "recap text"
+
+    from unittest.mock import patch
+    with patch.object(mem, "takeaways_snapshot", side_effect=snapshot), \
+            patch.object(mem, "build_recap", side_effect=recap_text):
+        recap = server.memory_recap()
+
+    assert len(seen) == 1
+    assert calls == [[seen[0]]]
+    assert recap["takeaways"] == seen[0]["takeaways"]
+    assert recap["takeaways_sha256"] == seen[0]["takeaways_sha256"]
+
+
+def test_rest_sync_uses_the_same_revision_contract_and_fields(client, tmp_path):
+    from obsidian_wiki import memory as mem
+
+    mem.rebuild_hot(tmp_path, takeaways="Owner conclusion A")
+    recap = client.get("/v1/memory/recap").json()
+    assert recap["takeaways"] == "Owner conclusion A"
+
+    replaced = client.post("/v1/memory/sync", json={
+        "verb": "CAPTURE", "takeaways": "Owner conclusion B",
+        "expected_takeaways_sha256": recap["takeaways_sha256"],
+        "fields": {"page": "concepts/evidence.md"},
+    })
+    assert replaced.status_code == 200
+    revision = replaced.json()["hot"]["takeaways_sha256"]
+    assert client.get("/v1/memory/recap").json()["takeaways_sha256"] == revision
+    assert "page=concepts/evidence.md" in (tmp_path / "log.md").read_text(encoding="utf-8")
+
+    stale = client.post("/v1/memory/sync", json={
+        "takeaways": "Stale overwrite",
+        "expected_takeaways_sha256": recap["takeaways_sha256"],
+    })
+    assert stale.status_code == 400
+    assert "takeaways_conflict" in stale.json()["detail"]
+    assert "Stale overwrite" not in (tmp_path / "hot.md").read_text(encoding="utf-8")
+
+
 def test_search_tool_description_tells_the_agent_which_pages_to_read(client):
     server = sys.modules["obsidian_wiki.server"]
     tool = next(tool for tool in server._TOOLS if tool[0] == "memory_search")

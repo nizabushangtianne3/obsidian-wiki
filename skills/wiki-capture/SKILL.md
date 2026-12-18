@@ -351,6 +351,11 @@ Never hand-edit `index.md`, `log.md`, or `hot.md` — see
 `skills/llm-wiki/references/MEMORY.md`. Omit `--takeaways` when the capture
 does not shift the overall picture; the previous takeaways carry across.
 
+For an MCP-only session, `memory_recap` supplies the current `takeaways` and
+`takeaways_sha256`. Review and merge the durable conclusions, then call
+`memory_sync` with `expected_takeaways_sha256`; its response provides the new
+revision. A stale revision means reread and reconcile, never bypass the check.
+
 ## Step 7: Confirm to User
 
 Report the saved path and title:

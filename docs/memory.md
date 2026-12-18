@@ -249,6 +249,8 @@ The revision is the SHA-256 of the UTF-8 canonical section body (surrounding whi
 
 Python writes use rebuild_hot(..., expected_takeaways_sha256=revision) or sync_memory(vault, verb, fields, takeaways=..., expected_takeaways_sha256=revision, operation_id=...). build_hot is render-only; lock=False callers must hold memory_lock themselves.
 
+MCP and REST writers use the same rule with `expected_takeaways_sha256`. `memory_recap` / `GET /v1/memory/recap` returns the current `takeaways` and matching `takeaways_sha256`; `memory_sync` / `POST /v1/memory/sync` returns the new revision under `hot.takeaways_sha256`. A stale revision fails without replacing the current narrative, so MCP callers do not need to fall back to the CLI to obtain this contract.
+
 Optional --operation-id is sync-only. An identical request/ID returns already_applied: true without writes, even if its previous response was lost. Different content/options under the same ID raises memory_operation_conflict. Without an ID, every successful sync appends a new operation as before. Deduplication depends on retaining operation log history. No new manifest/idempotency database is added.
 
 ## Interrupted memory sync and recovery

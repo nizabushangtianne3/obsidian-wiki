@@ -1341,6 +1341,16 @@ def takeaways_revision(vault: Path) -> str:
     return _takeaways_revision(text)
 
 
+def takeaways_snapshot(vault: Path) -> dict[str, str]:
+    """Read durable prose and its revision from one hot-cache snapshot."""
+    hot = Path(vault) / "hot.md"
+    text = hot.read_text(encoding="utf-8") if hot.is_file() else ""
+    return {
+        "takeaways": _section_body(text, "Key Takeaways"),
+        "takeaways_sha256": _takeaways_revision(text),
+    }
+
+
 _THREAD_TEXT_LIMIT = 110
 
 
@@ -1863,6 +1873,7 @@ def memory_status(vault: Path) -> dict:
     hot_values = parse_frontmatter(split_frontmatter(hot_text)[0]) if hot_text else {}
     index_drift = rebuild_index(vault, write=False, lock=False, force=True)
     todos = load_todos(vault)
+    takeaways = takeaways_snapshot(vault)
     return {
         "vault": str(vault),
         "transaction_pending": (vault / ".memory-transaction.json").exists(),
@@ -1881,8 +1892,7 @@ def memory_status(vault: Path) -> dict:
             "max_words": hot_max_words(),
             "over_budget": content_words(hot_text) > hot_max_words(),
             "generated": bool(hot_values.get("generated_by")),
-            "takeaways": _section_body(hot_text, "Key Takeaways"),
-            "takeaways_sha256": _takeaways_revision(hot_text),
+            **takeaways,
         },
         "migrated": is_adopted(vault) or (is_generated(vault / "index.md") and is_generated(hot)),
         "profile_facts": len(load_profile(vault)),

@@ -342,7 +342,9 @@ Ten tools. Six for knowledge — `memory_search`, `memory_read`, `memory_write`,
 
 `memory_forget` takes a page path and moves the page to `_archives/forgotten/<date>/<same path>` instead of deleting it. Search, the graph and lint skip that folder and git keeps it, so restoring is moving the file back. Links to a forgotten page become broken, so call `memory_sync` afterward. `index.md`, `log.md`, `hot.md` and anything under `_`- or `.`-prefixed folders are refused.
 
-`memory_recap` is the one to call at session start: it returns the owner profile, open threads, and recent activity as a single block, optionally scoped to a `project`.
+`memory_recap` is the one to call at session start: it returns the owner profile, open threads, and recent activity as a single block, optionally scoped to a `project`. Its structured `takeaways` and `takeaways_sha256` fields expose the current durable cache narrative and its revision for MCP-only writers.
+
+`memory_sync` accepts `expected_takeaways_sha256` when replacing existing Key Takeaways. Review the paired values returned by `memory_recap`, preserve still-valid conclusions in the replacement, then pass that revision; a stale or missing revision is rejected without overwriting the narrative. The response's `hot.takeaways_sha256` is the revision for the next reviewed update. Mechanical sync without a takeaway replacement needs no revision. MCP `fields` is the same optional string map used by REST `POST /v1/memory/sync`.
 
 `memory_recap`, `memory_profile` and `memory_todo` all take a **`user_id`**, which namespaces that person's profile and todo list so one deployment can serve several people. Pages stay shared. A `user_id` becomes a filename, so it is validated as untrusted input — 1–64 characters of letters, digits, `.`, `_` or `-` — and anything else is a **400** rather than a filesystem touch.
 
@@ -374,7 +376,7 @@ Every route below `/v1` needs `Authorization: Bearer <key>`. `/health` does not.
 | `POST` | `/v1/memory/profile` | `{action: set\|forget, key, value, confidence, source, user_id}` |
 | `GET` | `/v1/memory/todos?include_closed=&user_id=` | Threads carried between sessions |
 | `POST` | `/v1/memory/todos` | `{action: add\|done\|drop, text, todo_id, origin, user_id}` |
-| `POST` | `/v1/memory/sync` | `{verb, takeaways, fields}` — reconcile index and hot cache |
+| `POST` | `/v1/memory/sync` | `{verb, takeaways, expected_takeaways_sha256, fields}` — reconcile index and hot cache |
 | `GET` `POST` | `/v1/vaults` | List configured vaults; `{path}` switches to one of them |
 | `GET` `POST` | `/v1/inbox` | List top-level `_raw/` files; `{kind: text\|url\|file, title, text, url, filename, data_b64}` adds one |
 | `POST` | `/v1/inbox/remove` | `{name}` deletes one top-level `_raw/` file |
