@@ -107,18 +107,18 @@ def current_entries(entries: Mapping[str, Mapping[str, Any]], as_of: Any = None)
     hide the original evidence; lint owns reporting those broken relationships.
     """
     live = {slug: dict(entry) for slug, entry in entries.items() if is_current(entry, as_of)}
-    replaced = {
-        target
-        for target in (entry.get("superseded_by", "") for entry in live.values())
-        if target in live
-    }
-    for slug, entry in live.items():
-        target = entry.get("superseded_by", "")
-        if target == slug or live.get(target, {}).get("superseded_by", "") == slug:
-            replaced.discard(slug)
-            replaced.discard(target)
-    return {
-        slug: entry
-        for slug, entry in live.items()
-        if entry.get("superseded_by", "") not in replaced
-    }
+    current = dict(live)
+    for slug in live:
+        seen = set()
+        target = slug
+        while target in live:
+            if target in seen:
+                break
+            if not live[target].get("superseded_by", ""):
+                break
+            seen.add(target)
+            target = live[target].get("superseded_by", "")
+        if target in live and target not in seen:
+            for ancestor in seen:
+                current.pop(ancestor, None)
+    return current

@@ -180,6 +180,31 @@ def test_broken_or_future_supersession_does_not_hide_the_original(tmp_path: Path
     }
 
 
+def test_supersession_chain_keeps_only_the_live_terminal_or_a_whole_cycle(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page(vault, "references/old.md", summary="Gateway first version.",
+          extra='superseded_by: "[[middle]]"')
+    _page(vault, "references/middle.md", summary="Gateway second version.",
+          extra='superseded_by: "[[latest]]"')
+    _page(vault, "references/latest.md", summary="Gateway latest version.")
+    _page(vault, "references/cycle-a.md", summary="Gateway cycle a.",
+          extra='superseded_by: "[[cycle-b]]"')
+    _page(vault, "references/cycle-b.md", summary="Gateway cycle b.",
+          extra='superseded_by: "[[cycle-c]]"')
+    _page(vault, "references/cycle-c.md", summary="Gateway cycle c.",
+          extra='superseded_by: "[[cycle-a]]"')
+
+    result = query(vault, "gateway", as_of="2026-06-01")
+
+    assert {candidate["page"] for candidate in result["candidates"]} == {
+        "references/latest.md", "references/cycle-a.md",
+        "references/cycle-b.md", "references/cycle-c.md",
+    }
+    assert set(build_index(vault)) == {
+        "old", "middle", "latest", "cycle-a", "cycle-b", "cycle-c",
+    }
+
+
 def test_temporal_keys_are_absent_on_pages_that_do_not_opt_in(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     _page(vault, "concepts/plain.md", summary="No temporal fields here.")
