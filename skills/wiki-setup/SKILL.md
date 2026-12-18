@@ -299,6 +299,12 @@ prompt, transcript, or vault excerpt; handler and monitoring failures still do
 not block the user's session. A retry-clock test must not replace the health
 lock's real monotonic timer, or its lock context can close before yielding and
 silently discard the failure record.
+Health records are partitioned by vault so a second vault cannot hide the
+first one's failure. Legacy records migrate on the next write. An environment
+opt-out records `disabled`, not `skipped` or `ok`; successful status only
+includes `ok`, `skipped`, and `synced` after declaration trust is verified.
+`running` older than 15 minutes is surfaced as `stale`, not left as indefinite
+progress. JSON status exposes that evaluated outcome as well as the exit code.
 For Stop capture, `ok` means that the reminder was emitted, not that the agent
 completed a knowledge write. `wiki-capture` preserves reusable mistakes and
 verified fixes; it does not count errors or save every transient debugging step.

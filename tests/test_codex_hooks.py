@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -193,7 +194,7 @@ def test_outcomes_expose_failures_without_recording_private_content(
     secret = "private prompt and token must not be stored"
     assert _invoke("UserPromptSubmit", {"prompt": secret}, vault)[1] == {}
     data = json.loads(ch._health_path(home).read_text(encoding="utf-8"))
-    record = data["handlers"]["UserPromptSubmit:handler"]
+    record = data["vaults"][str(vault.resolve())]["handlers"]["UserPromptSubmit:handler"]
     assert record["outcome"] == "failed"
     assert "vault unavailable" in record["error"]
     assert secret not in json.dumps(data)
@@ -240,6 +241,55 @@ def test_health_updates_keep_all_handlers_under_concurrency(
     records = ch._health(home, vault)
     assert len(records) == 32
     assert all(record["outcome"] == "ok" for record in records.values())
+
+
+def test_health_preserves_independent_vaults_and_migrates_legacy_records(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    home.mkdir(parents=True)
+    ch._health_path(home).write_text(json.dumps({
+        "schema": 1, "vault": str(vault.resolve()), "handlers": {
+            "SessionStart:handler": {"outcome": "ok", "error": "", "at": "earlier"},
+        },
+    }), encoding="utf-8")
+    ch._record_outcome("Stop", ch.CAPTURE, other, "failed", "other vault failure")
+    assert ch._health(home, vault)["SessionStart:handler"]["outcome"] == "ok"
+    assert ch._health(home, other)["Stop:capture"]["outcome"] == "failed"
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok")
+    assert ch._health(home, other)["Stop:capture"]["outcome"] == "failed"
+    assert ch._health(home, vault)["SessionStart:handler"]["outcome"] == "ok"
+
+
+def test_concurrent_vault_updates_do_not_lose_each_other(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vaults = []
+    for index in range(8):
+        vault = tmp_path / f"vault-{index}"
+        vault.mkdir()
+        vaults.append(vault)
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(
+            lambda vault: ch._record_outcome("SessionStart", "", vault, "ok"),
+            vaults,
+        ))
+    assert all(ch._health(home, vault)["SessionStart:handler"]["outcome"] == "ok" for vault in vaults)
+
+
+def test_disabled_handlers_are_not_recorded_as_successful_or_skipped(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    monkeypatch.setenv("WIKI_SESSION_RECAP", "off")
+    monkeypatch.setenv("WIKI_PROMPT_RECALL", "off")
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "off")
+    monkeypatch.setenv("OBSIDIAN_AUTO_SYNC", "off")
+    vault = _vault(tmp_path)
+    for event, name in (("SessionStart", ""), ("UserPromptSubmit", ""), ("Stop", ch.CAPTURE), ("Stop", ch.SYNC)):
+        _invoke(event, {"prompt": "中文"}, vault, name)
+    assert {record["outcome"] for record in ch._health(home, vault).values()} == {"disabled"}
 
 
 def test_capture_reports_success_and_explicit_skip_without_false_failures(
@@ -347,10 +397,14 @@ def test_cli_status_separates_trusted_declarations_from_failed_execution(
         ],
     })
     args = Namespace(hooks_action="status", json=True, pretty=False, vault="")
-    assert cmd_codex_hooks(Namespace(hooks_action="status", json=False, pretty=False, vault="")) == 0
+    assert cmd_codex_hooks(Namespace(hooks_action="status", json=False, pretty=False, vault="")) == 1
     human_output = capsys.readouterr().out
     assert human_output.count("-- ") == 4
     assert "last=unknown" in human_output
+    assert cmd_codex_hooks(args) == 1
+    capsys.readouterr()
+    for entry in entries:
+        ch._record_outcome(entry.event, "" if entry.event != "Stop" else entry.name, vault, "ok")
     assert cmd_codex_hooks(args) == 0
     capsys.readouterr()
 
@@ -428,3 +482,10 @@ def test_sync_worker_remote_removal_is_settled(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: None)
     ch._sync_worker(vault)
     assert ch._health(tmp_path, vault)["Stop:sync"]["outcome"] == "synced"
+
+
+def test_stale_running_sync_is_not_confused_with_a_live_worker() -> None:
+    entry = ch.HookStatus("Stop", ch.SYNC, True, True, "trusted", outcome="running")
+    assert ch._outcome_display(entry) == "running"
+    entry = replace(entry, outcome_at="2000-01-01T00:00:00+00:00")
+    assert ch._outcome_display(entry) == "stale"

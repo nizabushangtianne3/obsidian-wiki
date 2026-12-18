@@ -32,7 +32,8 @@ SYNC = "sync"
 STOP_HOOKS = (CAPTURE, SYNC)
 EVENT_KEYS = {"SessionStart": "session_start", "UserPromptSubmit": "user_prompt_submit", "Stop": "stop"}
 RUNTIME_TIMEOUT = 15
-HEALTH_SCHEMA = 1
+SYNC_RUNNING_STALE_AFTER = 900
+HEALTH_SCHEMA = 2
 HEALTH_FILENAME = "obsidian-wiki-hook-health.json"
 LEGACY_SCRIPTS = {
     ("SessionStart", ""): "codex-session-recap.mjs",
@@ -96,15 +97,24 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
         path = _health_path(home)
         path.parent.mkdir(parents=True, exist_ok=True)
         with _health_lock(path):
+            schema = HEALTH_SCHEMA
+            vault_key = str(vault.resolve())
+            vaults = {}
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(data, dict):
                     data = {}
             except (OSError, ValueError, TypeError):
                 data = {}
-            entries = data.get("handlers")
+            if data.get("schema") == HEALTH_SCHEMA and isinstance(data.get("vaults"), dict):
+                vaults = data["vaults"]
+            elif data.get("schema") == 1 and isinstance(data.get("vault"), str):
+                vaults = {data["vault"]: {"handlers": data.get("handlers", {})}}
+            record = vaults.get(vault_key)
+            entries = record.get("handlers") if isinstance(record, dict) else None
             if not isinstance(entries, dict):
                 entries = {}
+                vaults[vault_key] = {"handlers": entries}
             entries[f"{event}:{name or 'handler'}"] = {
                 "outcome": outcome,
                 "error": _safe_error(RuntimeError(error)) if error else "",
@@ -112,9 +122,8 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
             }
             temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
             temporary.write_text(json.dumps({
-                "schema": HEALTH_SCHEMA,
-                "vault": str(vault.resolve()),
-                "handlers": entries,
+                "schema": schema,
+                "vaults": vaults,
             }, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(temporary, path)
     except Exception:
@@ -124,9 +133,15 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
 def _health(home: Optional[Path], vault: Path) -> dict:
     try:
         data = json.loads(_health_path(home).read_text(encoding="utf-8"))
-        if data.get("schema") != HEALTH_SCHEMA or data.get("vault") != str(vault.resolve()):
-            return {}
-        handlers = data.get("handlers", {})
+        if data.get("schema") == 1:
+            if data.get("vault") != str(vault.resolve()):
+                return {}
+            handlers = data.get("handlers", {})
+        else:
+            if data.get("schema") != HEALTH_SCHEMA or not isinstance(data.get("vaults"), dict):
+                return {}
+            record = data["vaults"].get(str(vault.resolve()))
+            handlers = record.get("handlers", {}) if isinstance(record, dict) else {}
         return handlers if isinstance(handlers, dict) else {}
     except (OSError, ValueError, TypeError, AttributeError):
         return {}
@@ -535,6 +550,17 @@ def _with_outcomes(entries: list[HookStatus], home: Optional[Path], vault: Path)
     return entries
 
 
+def _outcome_display(entry: HookStatus) -> str:
+    if entry.name != SYNC or entry.outcome != "running" or not entry.outcome_at:
+        return entry.outcome
+    try:
+        recorded = datetime.fromisoformat(entry.outcome_at.replace("Z", "+00:00"))
+        age = (datetime.now(timezone.utc) - recorded).total_seconds()
+    except ValueError:
+        return entry.outcome
+    return "stale" if age > SYNC_RUNNING_STALE_AFTER else entry.outcome
+
+
 def _resolve_vault(explicit: str = "") -> Path:
     from obsidian_wiki import client
 
@@ -592,7 +618,11 @@ def _auto_sync(vault: Path) -> None:
     from obsidian_wiki.sync import get_remote
 
     setting = os.environ.get("OBSIDIAN_AUTO_SYNC") or _read_config_value("OBSIDIAN_AUTO_SYNC")
-    if setting.strip().lower() in ("0", "false", "off", "no") or get_remote(vault) is None:
+    if setting.strip().lower() in ("0", "false", "off", "no"):
+        _record_outcome("Stop", SYNC, vault, "disabled")
+        return
+    if get_remote(vault) is None:
+        _record_outcome("Stop", SYNC, vault, "skipped")
         return
 
     # The worker is launched with creationflags rather than Start-Process. No
@@ -664,6 +694,14 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
         vault = _resolve_vault(args.vault)
         if args.event == "sync-worker":
             _sync_worker(vault)
+            return 0
+        disabled_by = {
+            "SessionStart": "WIKI_SESSION_RECAP",
+            "UserPromptSubmit": "WIKI_PROMPT_RECALL",
+            CAPTURE: "WIKI_STOP_CAPTURE",
+        }.get(args.name or args.event)
+        if disabled_by and os.environ.get(disabled_by, "").strip().lower() in ("0", "false", "off", "no"):
+            _record_outcome(args.event, args.name, vault, "disabled")
             return 0
         if args.event == "SessionStart":
             result = _recap(payload, vault)

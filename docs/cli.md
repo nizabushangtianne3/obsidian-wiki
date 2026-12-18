@@ -98,7 +98,7 @@ The commands pin the installing Python interpreter and, when supplied, the absol
 `codex-hooks status` asks the installed Codex `app-server` for `hooks/list`, so `trusted` means Codex accepted the current normalized declaration hash. A `sha256` string in `config.toml` alone is not health evidence: `untrusted`, `modified`, and `disabled` fail status. Without a Codex executable, status reports runtime trust as unverified rather than guessing. Review the installed commands and approve them through Codex's hook trust UI after installation or an intentional command change.
 
 Declaration trust is not proof that a handler ran successfully. Status also
-reports `last=ok`, `skipped`, `running`, `synced`, `failed`, or `unknown` from
+reports `last=ok`, `skipped`, `disabled`, `running`, `stale`, `synced`, `failed`, or `unknown` from
 `$CODEX_HOME/obsidian-wiki-hook-health.json`. A failed execution makes the
 command exit nonzero even when the declaration is trusted; `running` and
 `unknown` are reported as unconfirmed rather than falsely claimed successful.
@@ -106,7 +106,13 @@ The record contains only the vault path, handler name, outcome, timestamp, and
 a bounded error summary — never prompts, transcripts, or vault excerpts.
 Handlers still fail open so a monitoring or vault error cannot block the
 session. The small read-modify-write record is serialized across processes;
-unknown vaults do not consume another vault's health data.
+Each vault has its own record; writes for one vault do not hide another vault's
+failure. Legacy single-vault records migrate on the next update. `disabled`
+means an opt-out environment switch prevented the handler's work, while
+`skipped` covers a legitimate no-op such as an empty prompt or explicit capture
+SKIP; neither is displayed as a successful `ok`.
+A `running` sync older than 15 minutes is reported as `stale` and fails status,
+so a killed worker cannot leave an indefinitely healthy-looking progress state.
 For Stop capture, `ok` means that the handler emitted the capture request;
 it is not evidence that the agent subsequently wrote a knowledge page.
 Reusable mistakes and verified fixes belong in `wiki-capture`; this mechanism

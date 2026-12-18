@@ -3771,21 +3771,26 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
             entries = hooks._with_outcomes(hooks.status(), None, vault)
             lines = []
             for entry in entries:
+                outcome = hooks._outcome_display(entry)
                 healthy = (entry.registered and entry.enabled and entry.trust_status == "trusted"
-                           and entry.outcome not in {"failed", "running", "unknown"})
+                           and outcome in {"ok", "skipped", "synced"})
                 detail = entry.trust_status if entry.registered else "NOT registered"
                 if entry.registered and not entry.enabled:
                     detail += ", disabled"
-                detail += f", last={entry.outcome}"
+                detail += f", last={outcome}"
+                if outcome == "stale":
+                    detail += " (sync did not finish within 15 minutes)"
                 if entry.outcome_error:
                     detail += f" ({entry.outcome_error})"
                 if entry.runtime_error and entry.trust_status in {"unverified", "unregistered"}:
                     detail += f" (runtime not checked: {entry.runtime_error})"
                 lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
-            lines.append("Trust covers declarations; last=failed requires debugging. Unknown/running is not proof of success.")
-            payload = {"hooks": [entry.__dict__ for entry in entries]}
+            lines.append("Trust covers declarations; last=failed/stale requires debugging. Unknown/running is not proof of success.")
+            payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)}
+                                for entry in entries]}
             rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted"
-                          and entry.outcome != "failed" for entry in entries) else 1
+                          and hooks._outcome_display(entry) in {"ok", "skipped", "synced"}
+                          for entry in entries) else 1
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
