@@ -121,6 +121,15 @@ Three rules worth knowing:
 
 `wiki-capture` is the loop that keeps these alive. It proposes profile facts and open threads from a conversation under the same KEEP/SKIP discipline it already uses for pages, so the profile fills in as you work rather than needing hand-entry.
 
+The same loop keeps old troubleshooting advice from outranking its verified
+fix. When a later session resolves an earlier `_raw/` quick capture, preserve
+the finding but add `superseded_by` pointing to the current knowledge page and
+a dated resolution note. Default search and context packs exclude the replaced
+note; `include_historical` keeps the diagnosis auditable. The current page must
+contain the fix and evidence, and its summary must make that resolution
+discoverable. Immutable source documents are not rewritten: use
+`wiki-capture --correction` for their derived claims instead.
+
 Two rules it enforces, both worth repeating:
 
 - **Only what the user actually told you**, directly or by clear demonstration. A fact inferred from an ingested document is that document's content and belongs on a page.

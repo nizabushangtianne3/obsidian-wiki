@@ -35,6 +35,34 @@ Optional: `expires: YYYY-MM-DD` marks a draft as disposable. If it is still unpr
 `obsidian-wiki raw-expire` archives it to `_raw/_expired/` (or deletes it). Omit it for notes meant to stay.
 Notes for a longer task can live in `_raw/<task>/` instead of the top level.
 
+## Resolving an Earlier Quick Capture
+
+`superseded_by` is the lifecycle link from an obsolete quick-capture conclusion
+to a current page that contains its verified resolution. It is not a request to
+delete the original evidence and not a substitute for writing the resolution.
+
+Use it only after a fix is confirmed and the target page exists. Preserve the
+original finding, add the link and a dated note describing what superseded it,
+and update `updated:`. For example:
+
+```yaml
+superseded_by: "[[concepts/retry-revision-protocol]]"
+updated: 2026-12-18
+```
+
+```markdown
+> 2026-12-18 resolution: `retry-revision-protocol` now supports the revision
+> argument and passed the real client test. The workaround below is historical,
+> not the current procedure.
+```
+
+The current page must summarize and contain the resolution; adding only a link
+from the old note can leave no searchable evidence of the fix. A missing,
+self-referential, cyclic, or not-yet-valid target does not hide the original
+page. Use `include_historical` when reviewing the old diagnosis. Do not edit an
+immutable source document to mark it resolved; use Correction mode and update
+the derived knowledge consumers instead.
+
 ## Body: Finding Block
 
 For bugs and fixes:

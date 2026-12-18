@@ -115,6 +115,17 @@ class MemoryDocsTest(unittest.TestCase):
         ):
             self.assertIn(rule, reference, f"MEMORY.md omits: {rule}")
 
+    def test_quick_capture_explains_how_to_retire_a_fixed_workaround(self) -> None:
+        skill = (SKILLS / "wiki-capture" / "SKILL.md").read_text(encoding="utf-8")
+        raw_format = (SKILLS / "wiki-capture" / "references" / "RAW-FORMAT.md").read_text(encoding="utf-8")
+        memory = (DOCS / "memory.md").read_text(encoding="utf-8")
+        for text in (skill, raw_format, memory):
+            self.assertIn("superseded_by", text)
+            self.assertIn("include_historical", text)
+            self.assertIn("immutable", text.lower())
+        self.assertIn("existing current page", skill)
+        self.assertIn("Correction mode", raw_format)
+
     def test_architecture_no_longer_claims_the_prose_files_are_unlocked(self) -> None:
         """The old text told readers those files were deliberately unprotected."""
         architecture = (DOCS / "architecture.md").read_text(encoding="utf-8")

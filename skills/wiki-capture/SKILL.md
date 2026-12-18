@@ -42,6 +42,19 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
 
 6. **Write raw files** — for each cluster, write `$OBSIDIAN_RAW_DIR/<ISO-date>-<slug>.md`. Read `references/RAW-FORMAT.md` for the full frontmatter spec, finding-block body structure, and provenance/confidence calibration. Per-cluster fields that vary: `category` (`skills` for technical findings, `references` for research findings), `title`, `tags` (2–4 from taxonomy), `summary` (≤200 chars), `project` (inferred or `null`), `base_confidence` (0.6 discussed → 0.75 fix applied → 0.9 test confirmed), `provenance.extracted`/`provenance.inferred` (sum to 1.0), `lifecycle_changed` (today), `sources` (`"<project> session (<YYYY-MM-DD>)"`).
 
+   When this session verifies a fix for an earlier captured workaround or
+   failure conclusion, do not leave that obsolete advice as current retrieval
+   evidence. First search for and read the earlier note. If it is a `_raw/`
+   quick-capture finding rather than an immutable ingested source, preserve its
+   original finding and add `superseded_by: "[[<current-page>]]"` plus a short
+   dated resolution note naming the verified fix. The target must be an
+   existing current page containing the fix and its evidence; never point at a
+   missing, future, self-referential, or cyclic replacement just to hide the
+   old note. Update the current page's summary when needed for metadata recall.
+   Default search and context packs then omit the old note, while
+   `include_historical` can still retrieve its evidence. Immutable sources use
+   Correction mode instead: do not rewrite their original content.
+
 7. **Record open threads** — for things left waiting on the user (a reply owed, a decision pending, a follow-up promised), run `obsidian-wiki memory todo add '<thread>' --origin '<raw file>' --vault "$OBSIDIAN_VAULT_PATH"` so the thread lands in the same vault as the raw file (Step 5b). Do not put them only in the raw file.
 
 8. **Confirm** — list staged files and tell the user to run `/wiki-ingest` to promote them:
