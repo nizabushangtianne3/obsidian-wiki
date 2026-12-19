@@ -1789,6 +1789,79 @@ def test_memory_read_uses_the_same_link_index_as_search(client, tmp_path, monkey
     assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
 
 
+def test_memory_supersede_retires_a_claim_in_place_over_mcp(client, tmp_path):
+    """End to end over MCP: the old page stays, stops answering, and says why.
+
+    `memory_forget` moves a page away, which breaks every link to it. A claim
+    that was right in its time needs the other treatment: the page stays where
+    it is, and retrieval learns to prefer its replacement.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    from obsidian_wiki.server import SupersedeResult
+
+    old = client.post("/v1/pages", json={"title": "Old Idea", "category": "concepts", "content": "zebra stripes",
+                                         "tags": ["stripes"], "summary": "The old claim about zebra stripes."}).json()["path"]
+    new = client.post("/v1/pages", json={"title": "New Idea", "category": "concepts", "content": "zebra stripes",
+                                         "tags": ["stripes"], "summary": "The new claim about zebra stripes."}).json()["path"]
+    current = lambda: [c["page"] for c in client.get("/v1/search", params={"q": "zebra stripes"}).json()["candidates"]]
+    assert old in current() and new in current()
+
+    result = anyio.run(server.mcp.call_tool, "memory_supersede", {"old": old, "new": new})
+
+    served = SupersedeResult.model_validate(result.structured_content)
+    assert served.model_dump() == result.structured_content, "round-trip: the model keeps every key the tool returns"
+    assert (served.superseded, served.by) == (old, new)
+    assert served.previous_target == "" and served.lifecycle == "superseded"
+    assert (tmp_path / old).is_file(), "the page keeps its path"
+    assert old not in current() and new in current()
+    text = (tmp_path / old).read_text(encoding="utf-8")
+    assert 'superseded_by: "[[new-idea]]"' in text and "lifecycle: superseded" in text
+    assert "tags: [stripes]" in text, "the fields search ranks on survive"
+    assert "zebra stripes" in text, "the body survives"
+    log = (tmp_path / "log.md").read_text()
+    assert "API_SUPERSEDE" in log and old in log
+    # A second supersession reports the pointer it replaced.
+    third = client.post("/v1/pages", json={"title": "Third Idea", "category": "concepts", "content": "zebra stripes"}).json()["path"]
+    again = anyio.run(server.mcp.call_tool, "memory_supersede", {"old": old, "new": third})
+    assert SupersedeResult.model_validate(again.structured_content).previous_target == "new-idea"
+
+
+def test_memory_supersede_refusals_reach_the_agent_as_messages(client, tmp_path):
+    """A refusal is only useful if the agent can read why.
+
+    Without `_surface_errors` the tool layer reports every exception as a bare
+    "Error executing tool", and the agent could not tell a policy rejection
+    from a crash.
+    """
+    import anyio
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    server = sys.modules["obsidian_wiki.server"]
+
+    old = client.post("/v1/pages", json={"title": "Old Idea", "category": "concepts", "content": "x"}).json()["path"]
+
+    for arguments, message in (
+        ({"old": old, "new": "concepts/missing.md"}, "replacement page does not exist"),
+        ({"old": old, "new": old}, "cannot supersede itself"),
+        ({"old": "concepts/missing.md", "new": old}, "no such page"),
+    ):
+        with pytest.raises(ToolError, match=message):
+            anyio.run(server.mcp.call_tool, "memory_supersede", arguments)
+    assert "superseded_by" not in (tmp_path / old).read_text(encoding="utf-8"), "a refusal writes nothing"
+    assert "API_SUPERSEDE" not in (tmp_path / "log.md").read_text()
+
+
+def test_read_only_server_does_not_expose_memory_supersede(client):
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    names = lambda m: {t.name for t in anyio.run(m.list_tools)}
+    assert "memory_supersede" in names(server.mcp)
+    assert "memory_supersede" not in names(server.mcp_read)
+
+
 def test_read_only_server_does_not_expose_memory_forget(client):
     import anyio
 

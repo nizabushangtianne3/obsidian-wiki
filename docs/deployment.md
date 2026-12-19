@@ -110,7 +110,7 @@ but not edit it (a CI job, a shared team bot, a hosted product you're trying out
 Set `WIKI_READ_KEY` without `WIKI_API_KEY` and the whole server is read-only.
 
 Every tool also carries MCP annotations: `readOnlyHint` on the reads, and `destructiveHint` on
-`memory_write`, `memory_write_many`, `memory_forget` and `memory_profile`, which can overwrite or forget. A client can use them to
+`memory_write`, `memory_write_many`, `memory_forget` and `memory_profile`, which can overwrite or forget. `memory_supersede` and `memory_todo` are edits: they change state without destroying anything. A client can use the annotations to
 auto-approve reads and ask before writes.
 
 ## Sign in with OAuth
@@ -334,7 +334,7 @@ server only your machine can reach, bridge it into `claude_desktop_config.json` 
     "env": { "WIKI_AUTH": "Bearer <your key>" } } } }
 ```
 
-Ten tools. Six for knowledge — `memory_search`, `memory_read`, `memory_write`, `memory_write_many`, `memory_forget`, `memory_context_pack` — and four for memory proper: `memory_recap`, `memory_profile`, `memory_todo`, and `memory_sync`. A [read-only key](#read-only-access) sees four of them.
+Eleven tools. Seven for knowledge — `memory_search`, `memory_read`, `memory_write`, `memory_write_many`, `memory_forget`, `memory_supersede`, `memory_context_pack` — and four for memory proper: `memory_recap`, `memory_profile`, `memory_todo`, and `memory_sync`. A [read-only key](#read-only-access) sees four of them.
 
 `memory_write` (also `POST /v1/pages`) accepts an optional `path`. Omit it to write `content` as a body under the title-derived slug. Supply a vault-relative `.md` path and a complete Markdown document to update a stable English slug after a title becomes Chinese, or to preserve custom metadata such as `provenance`, `valid_from`, and `superseded_by`. The complete-document form keeps exactly one frontmatter block; it does not nest the supplied metadata in a generated one. The title/category tags and other write parameters remain available to the operator's write hook.
 
@@ -347,6 +347,8 @@ operator's write hook sees the resolved values, never a missing field.
 `memory_write_many` (also `POST /v1/pages/bulk`) takes up to 50 pages in one call, for an agent saving a whole ingest at once. It supports the same optional `path`, and checks every page first — bad path, two pages with the same target, or an `upsert: false` page that already exists — and rejects the whole batch with nothing written. Call `memory_sync` once afterward instead of once per page.
 
 `memory_forget` takes a page path and moves the page to `_archives/forgotten/<date>/<same path>` instead of deleting it. Search, the graph and lint skip that folder and git keeps it, so restoring is moving the file back. Links to a forgotten page become broken, so call `memory_sync` afterward. `index.md`, `log.md`, `hot.md` and anything under `_`- or `.`-prefixed folders are refused.
+
+`memory_supersede` takes an old page and the newer page that replaces it, and writes `superseded_by` plus `lifecycle: superseded` into the old page's own frontmatter. Nothing moves: the old page keeps its path, so links to it keep working and it stays readable as history, while search and `memory_context_pack` stop using it for current answers (ask for history with `include_historical` or `as_of`). Reach for it when the old page was right in its time and a newer page states what holds now; reach for `memory_forget` when the page should leave the wiki altogether. A missing replacement, a page replacing itself, and a cycle of replacements are refused, because none of those would stop the stale claim from answering. The result reports `previous_target` when the old page already pointed somewhere, so a redirect can be followed forward.
 
 `memory_recap` is the one to call at session start: it returns the owner profile, open threads, and recent activity as a single block, optionally scoped to a `project`. Its structured `takeaways` and `takeaways_sha256` fields expose the current durable cache narrative and its revision for MCP-only writers.
 

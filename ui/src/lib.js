@@ -211,4 +211,5 @@ You have long-term memory through the \`wiki-memory\` MCP tools.
 - When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with \`memory_write\` using category \`_raw\`, then call \`memory_sync\`. Use \`memory_write_many\` to save several pages in one call; all are checked first, so one bad page rejects the batch.
 - Record stable facts about me with \`memory_profile\` (action \`set\`) only when I state them; track unfinished work with \`memory_todo\`.
 - When a page is obsolete but must stay recoverable, archive it with \`memory_forget\` rather than deleting it; it leaves search and the graph, then call \`memory_sync\`.
+- When a newer page replaces an older one that was right in its time, mark the old page with \`memory_supersede\` instead of archiving it: it keeps its path and links, and search stops using it for current answers.
 - Never write secrets or credentials to memory.`

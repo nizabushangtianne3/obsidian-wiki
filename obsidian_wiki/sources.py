@@ -23,12 +23,13 @@ from obsidian_wiki import clock
 from obsidian_wiki.cache import (
     _format_hash, _iter_entries, _load_raw, _same_source, _write_manifest, manifest_lock, resolve_key,
 )
-from obsidian_wiki.memory import parse_frontmatter
+from obsidian_wiki.memory import atomic_write, parse_frontmatter
 from obsidian_wiki.provenance import parse_snapshots_field, unwrap_snapshot_value
 from obsidian_wiki.raw import _free
 from obsidian_wiki.snapshots import read_snapshots, rewrite_page_snapshots, union_snapshot_paths
 from obsidian_wiki.staging import STAGING_DIR, StagingError, resolve_in_vault
-from obsidian_wiki.vault import is_instruction_file, skipped_dir, split_frontmatter
+from obsidian_wiki.temporal import superseded_target
+from obsidian_wiki.vault import is_instruction_file, iter_md, skipped_dir, split_frontmatter
 
 RESERVED_ROOT_FILES = frozenset({"index.md", "log.md", "hot.md"})
 PAGE_FIELDS = ("pages_produced", "pages_created", "pages_updated")
@@ -69,6 +70,113 @@ def archive_page(vault: Path, path: str) -> dict[str, str]:
     return {"page": rel, "archived_to": dest.relative_to(vault).as_posix()}
 
 
+# --- marking a page superseded ---------------------------------------------
+
+SUPERSEDED_FIELD = "superseded_by"
+SUPERSEDED_LIFECYCLE = "superseded"
+
+
+def _frontmatter_scalar(value: str) -> str:
+    """A value as the frontmatter reader sees it back: bare when safe, quoted otherwise.
+
+    The reader strips matching quotes from any scalar, so quoting is never wrong
+    for the parser — but date keys are linted bare (``updated: "2026-12-19"`` is
+    not a date to `_BARE_DATE_KEY_RE`), and a value starting with ``[`` is a list
+    to both the reader and Obsidian. So: plain words stay bare, anything with
+    YAML punctuation is double-quoted.
+    """
+    # Letters, digits, `_`, `-`, `.`, CJK and anything else that is not YAML
+    # punctuation. `-` is safe inside a value (`2026-12-19`); only a value that
+    # *starts* with `- ` would be a list item, and that has a space, which is
+    # excluded here anyway.
+    if value and re.fullmatch(r"[^\s\[\]{}#&*!|>'\"%@`,:]+", value):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _set_frontmatter_field(front: str, key: str, value: str) -> str:
+    """Set one top-level scalar in a frontmatter block, keeping every other line.
+
+    The value is written on one line, quoted only when it carries YAML
+    punctuation (``_frontmatter_scalar``): the frontmatter reader treats a bare
+    ``key:`` as the start of a list or mapping block, so an empty or block value
+    would turn a pointer into a list. The closing ``---`` is not part of
+    *front*: ``split_frontmatter`` returns the block without either delimiter,
+    so a new field simply goes at the end.
+    """
+    quoted = _frontmatter_scalar(value)
+    lines = front.splitlines()
+    pattern = re.compile(rf"^{re.escape(key)}\s*:")
+    for index in range(len(lines)):
+        if pattern.match(lines[index]):
+            end = index + 1
+            while end < len(lines) and (lines[end].startswith((" ", "\t")) or not lines[end].strip()):
+                end += 1
+            lines[index:end] = [f"{key}: {quoted}"]
+            return "\n".join(lines) + "\n"
+    lines.append(f"{key}: {quoted}")
+    return "\n".join(lines) + "\n"
+
+
+def _superseded_chain_target(vault: Path, rel: str) -> str:
+    """The page ``rel`` points at, as a vault-relative path, or "" when it has no pointer."""
+    front = split_frontmatter((vault / rel).read_text(encoding="utf-8"))[0]
+    target = superseded_target(str(parse_frontmatter(front).get(SUPERSEDED_FIELD) or ""))
+    if not target:
+        return ""
+    candidates = [p for p in iter_md(vault) if Path(p).stem == target]
+    return candidates[0].relative_to(vault).as_posix() if len(candidates) == 1 else ""
+
+
+def supersede_page(vault: Path, old: str, new: str) -> dict[str, str]:
+    """Mark ``old`` as replaced by ``new``, in place, and say what changed.
+
+    Retrieval already hides a page whose ``superseded_by`` names a live page
+    (``temporal.current_entries``), but nothing could write that field, so an
+    agent had to rewrite the whole page by hand. This writes the pointer and
+    ``lifecycle: superseded`` into the old page's own frontmatter; the file
+    stays where it is, so links to it keep working and the page can still be
+    read as history.
+
+    A missing replacement, a page replacing itself, or a cycle is refused here
+    rather than written for lint to report: each one leaves the old claim
+    answering as current, which is the very thing the caller is trying to stop.
+    """
+    rel = page_rel(vault, old)
+    page = vault / rel
+    if not page.is_file():
+        raise FileNotFoundError(f"no such page: {old}")
+    new_rel = page_rel(vault, new)
+    if not (vault / new_rel).is_file():
+        raise StagingError(f"replacement page does not exist: {new}")
+    cursor, seen = new_rel, {rel}
+    while cursor:
+        if cursor in seen:
+            raise StagingError(
+                f"superseding {rel} with {new_rel} would close a cycle through {cursor}"
+                + (" (a page cannot supersede itself)" if new_rel == rel else "")
+            )
+        seen.add(cursor)
+        cursor = _superseded_chain_target(vault, cursor)
+    text = page.read_text(encoding="utf-8")
+    front, body = split_frontmatter(text)
+    if not front:
+        raise StagingError(f"page has no frontmatter to mark: {rel}")
+    previous = superseded_target(str(parse_frontmatter(front).get(SUPERSEDED_FIELD) or ""))
+    today = clock.today(clock.wiki_timezone(vault))
+    front = _set_frontmatter_field(front, SUPERSEDED_FIELD, f"[[{Path(new_rel).stem}]]")
+    front = _set_frontmatter_field(front, "lifecycle", SUPERSEDED_LIFECYCLE)
+    front = _set_frontmatter_field(front, "updated", today)
+    # `split_frontmatter` returns the block without either delimiter; the body
+    # begins right after the closing one, so the delimiters are added back here.
+    atomic_write(page, f"---\n{front}---\n{body}")
+    return {
+        "superseded": rel,
+        "by": new_rel,
+        "previous_target": previous,
+        "lifecycle": SUPERSEDED_LIFECYCLE,
+        "updated": today,
+    }
 # --- removing a source -------------------------------------------------------
 
 def _names(key: str | None, entry: dict) -> list[str]:

@@ -251,6 +251,44 @@ class ForgetResult(BaseModel):
     archived_to: str = Field(description="Where it went: `_archives/forgotten/<date>/<same path>`. Move it back to undo; git still has it.")
 
 
+class SupersedeResult(BaseModel):
+    superseded: str = Field(description="The old page, vault-relative. It stays at this path; only its frontmatter changed.")
+    by: str = Field(description="The replacement page, vault-relative. Search and context packs now answer from it instead of the old page.")
+    previous_target: str = Field(description="The page name `superseded_by` pointed at before this call; empty when the old page had no replacement yet.")
+    lifecycle: str = Field(description="Always `superseded`: the old page's lifecycle, as context packs report it.")
+    updated: str = Field(description="The old page's new `updated` date, YYYY-MM-DD in the vault's timezone.")
+
+
+def supersede_page_tool(
+    old: Annotated[str, Field(description="Vault-relative path of the page whose claims no longer hold.")],
+    new: Annotated[str, Field(description="Vault-relative path of the page that replaces it. It must already exist.")],
+) -> SupersedeResult:
+    """Mark a page as replaced by a newer one, in place.
+
+    Writes `superseded_by` and `lifecycle: superseded` into the old page's
+    frontmatter. The old page keeps its path, so links to it keep working and it
+    stays readable as history; search and context packs leave it out of current
+    answers unless asked for history (include_historical / as_of).
+    Prefer this to memory_forget when the old page was right in its time and a
+    newer page states what holds now.
+    Refuses a missing replacement, a page replacing itself, or a cycle of
+    replacements, since none of those would stop the stale claim answering.
+    """
+    from obsidian_wiki.sources import supersede_page
+
+    with _VAULT_WRITE_LOCK:
+        try:
+            done = supersede_page(VAULT.resolve(), old, new)
+        except StagingError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        from obsidian_wiki import memory as mem
+
+        mem.append_log(VAULT, "API_SUPERSEDE", done)
+    return SupersedeResult(**done)
+
+
 def forget_page(
     path: Annotated[str, Field(description="Vault-relative path of the page to archive.")],
 ) -> ForgetResult:
@@ -814,6 +852,7 @@ _TOOLS = (
     ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture. Updating an existing page: omit tags, sources or summary to keep the values already on disk, or pass a value (even an empty one) to replace it — search ranks on those fields, so a body-only update must not wipe them. Pass `path` with a full Markdown document to rewrite a page at a stable path.", _OVERWRITES, False),
     ("memory_write_many", write_pages, "Write up to 50 pages in one call; all are checked first, so a bad one rejects the batch. Each page follows memory_write's contract: omit tags, sources or summary on an update to keep the values already on disk, pass one (even empty) to replace it, and pass `path` with a full Markdown document for a stable path. Run memory_sync once after.", _OVERWRITES, False),
     ("memory_forget", forget_page, "Archive a wiki page so it leaves search and the graph. Recoverable: it moves to `_archives/forgotten/<date>/<same path>`, which git keeps — restore it by moving it back. Links to it become broken, so run memory_sync afterward and fix them.", _OVERWRITES, False),
+    ("memory_supersede", supersede_page_tool, "Mark an old page as replaced by a newer one, in place: writes `superseded_by` and `lifecycle: superseded` into its frontmatter. The old page keeps its path and links, stays readable as history, and search and context packs stop using it for current answers. Use it instead of memory_forget when the old page was right in its time and a newer page states what holds now. The replacement must already exist; a self-replacement or a cycle of replacements is refused.", _EDITS, False),
     ("memory_context_pack", context_pack, "Compile a token-bounded context pack on a topic: the pages and body excerpts most relevant to it, within `budget` tokens (default 8000). Works for Chinese and unspaced text. Includes the rough `_raw/` evidence by default (pass include_raw=false to leave it out), and skips pages whose claims no longer hold unless as_of pins the date or include_historical is true. Use it when memory_search returns more than you can read and you need the evidence, not just summaries. Set metadata_only=true to rank pages without their bodies.", _READS, True),
     ("memory_recap", memory_recap, "Owner profile, open threads, and recent activity — call at session start.", _READS, True),
     ("memory_profile", memory_profile, "Read or update durable facts about a person (list|set|forget); user_id scopes them. `set` is an upsert; `forget` removes the fact for good, so prefer overwriting it with `set` when the fact is merely outdated.", _OVERWRITES, False),
@@ -859,7 +898,9 @@ _INSTRUCTIONS_WRITE = (
     "the batch and a partial write cannot masquerade as a complete capture. "
     "Record stable facts about the owner with memory_profile (action set) only when they state them; "
     "track unfinished work with memory_todo. Archive an obsolete page with memory_forget rather than "
-    "deleting it; it moves to _archives/forgotten and can be moved back. "
+    "deleting it; it moves to _archives/forgotten and can be moved back. When a newer page replaces "
+    "an older one that was right in its time, mark the old page with memory_supersede instead: it "
+    "keeps its path and links, and search stops using it for current answers. "
     "Never write secrets or credentials to memory."
 )
 
