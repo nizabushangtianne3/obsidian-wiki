@@ -621,3 +621,35 @@ def test_doctor_reports_what_session_start_injects(tmp_path: Path) -> None:
     check = next(c for c in data["checks"] if c["name"] == "session-context")
     assert check["status"] == "info"
     assert "tokens" in check["detail"]
+
+
+def test_doctor_counts_session_context_with_the_recap_own_rules(tmp_path: Path) -> None:
+    """The estimate said `73/350 words` for a recap that held 454, and put the
+    budget at the Claude hook's 350 while the Codex hook serves 500: three
+    different yardsticks for one injected block."""
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _make_vault(vault)
+    _write_config(home, vault)
+    _install_all_skills(home)
+    from obsidian_wiki import memory as mem
+
+    mem.add_todo(vault, "模型路由故障未恢复，四个会话仍绑定故障后端，需要重启应用与服务器才能恢复")
+
+    proc = _run(home, "doctor", "--json", "--strict")
+
+    data = json.loads(proc.stdout)
+    check = next(c for c in data["checks"] if c["name"] == "session-context")
+    recap = mem.build_recap(vault)
+    expected_words = mem.word_count(recap)
+    # Reported against the budget the Codex hook actually uses, not 350.
+    assert f"/{mem.DEFAULT_RECAP_MAX_WORDS} words" in check["detail"]
+    # The word count is the recap's own, which counts each CJK character.
+    reported = int(check["detail"].split("(")[1].split("/")[0])
+    assert reported == expected_words
+    assert reported > len(recap.split()), "the old str.split() count came back"
+    # A CJK character is about a token; chars//4 halved a Chinese vault.
+    cjk = sum(1 for char in recap if mem._is_cjk_char(char))
+    expected_tokens = cjk + (len(recap) - cjk) // 4
+    reported_tokens = int(check["detail"].split("~")[1].split(" ")[0])
+    assert reported_tokens == expected_tokens

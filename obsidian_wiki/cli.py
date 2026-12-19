@@ -1258,16 +1258,20 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
             # What the SessionStart hook costs every session, so a growing
             # profile or thread list shows up before it crowds the context.
             try:
-                recap_words = int(os.environ.get("WIKI_RECAP_MAX_WORDS") or 350)
+                recap_words = _mem.DEFAULT_RECAP_MAX_WORDS
                 recap = _mem.build_recap(vault, max_words=recap_words)
-                # ponytail: chars/4 token estimate, no tokenizer dependency.
-                tokens = len(recap) // 4
+                recap_count = _mem.word_count(recap)
+                # Token estimate without a tokenizer dependency: a CJK
+                # character is roughly a token, and the rest is ~4 chars each.
+                # `len(recap) // 4` under-reported a Chinese vault by half.
+                cjk_chars = sum(1 for char in recap if _mem._is_cjk_char(char))
+                tokens = cjk_chars + (len(recap) - cjk_chars) // 4
                 _doctor_add(
                     checks, name="session-context", status="info",
                     detail=f"SessionStart injects ~{tokens} tokens "
-                           f"({len(recap.split())}/{recap_words} words) of vault memory",
+                           f"({recap_count}/{recap_words} words) of vault memory",
                     hint="trim with: obsidian-wiki memory profile forget / memory todo prune"
-                         if len(recap.split()) >= recap_words * 0.9 else "",
+                         if recap_count >= recap_words * 0.9 else "",
                 )
             except Exception as exc:
                 _doctor_add(
