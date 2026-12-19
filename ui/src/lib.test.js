@@ -71,6 +71,19 @@ test('agent instructions require body evidence without forcing structural reads'
   assert.match(AGENT_INSTRUCTIONS, /Candidates outside `should_read` are clues/)
 })
 
+test('agent instructions name every tool the server registers', async () => {
+  const { AGENT_INSTRUCTIONS } = await import('./lib.js')
+  // A tool the server offers but the instructions never mention is a tool the
+  // agent will not reach for, however well its own description is written.
+  for (const tool of [
+    'memory_recap', 'memory_search', 'memory_read', 'memory_write',
+    'memory_write_many', 'memory_context_pack', 'memory_sync',
+    'memory_profile', 'memory_todo',
+  ]) {
+    assert.ok(AGENT_INSTRUCTIONS.includes(`\`${tool}\``), `instructions never mention ${tool}`)
+  }
+})
+
 test('connect snippets: valid configs, quoted paths, no embedded key', async () => {
   const { connectSnippets } = await import('./lib.js')
   const env = { python: '/Users/a b/.venv/bin/python', vault: "/Users/a b/my 'vault'", url: 'http://127.0.0.1:3114/mcp/', keyRequired: true }

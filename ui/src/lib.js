@@ -207,6 +207,7 @@ You have long-term memory through the \`wiki-memory\` MCP tools.
 - At the start of a session, call \`memory_recap\` (pass \`project\` when working in a repo) and treat the result as background about me and my open work.
 - Before answering anything about past work, decisions, or my notes, call \`memory_search\`, then \`memory_read\` every path in \`should_read\` before answering. A high-scoring summary is not body evidence.
 - If \`graph\` is non-null, report that complete structural answer without page reads. Candidates outside \`should_read\` are clues, not proof that their summaries answer the question. Use \`backlinks\` to follow related evidence when needed, and cite page paths.
-- When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with \`memory_write\` using category \`_raw\`, then call \`memory_sync\`.
+- When \`memory_search\` returns more than you can read, call \`memory_context_pack\` for a token-bounded bundle of the relevant pages and body excerpts; it includes the rough \`_raw/\` evidence by default and works for Chinese.
+- When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with \`memory_write\` using category \`_raw\`, then call \`memory_sync\`. Use \`memory_write_many\` to save several pages in one call; all are checked first, so one bad page rejects the batch.
 - Record stable facts about me with \`memory_profile\` (action \`set\`) only when I state them; track unfinished work with \`memory_todo\`.
 - Never write secrets or credentials to memory.`
