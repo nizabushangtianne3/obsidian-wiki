@@ -180,6 +180,17 @@ class SearchResult(BaseModel):
     should_read: list[str] = Field(description="Read every one of these with memory_read before answering.")
     index_only: bool = Field(description="True when the answer was fully structural and no page read is needed.")
     temporal: dict[str, Any] = Field(description="As-of date, retrievable and excluded-historical counts.")
+    graph: dict[str, Any] | None = Field(
+        default=None,
+        description="For `answer_type=graph`: the complete structural answer, keyed by `intent` "
+                    "(impact / bridges / …). Non-null means it is the whole answer and no page read is needed; "
+                    "null when the question named a page that could not be resolved.",
+    )
+    stats: dict[str, Any] = Field(
+        default_factory=dict,
+        description="How the search ran: `indexed_pages` and the `query_terms` actually matched. "
+                    "Empty `query_terms` means the query tokenised to nothing — rephrase rather than widen.",
+    )
 
 
 def search(

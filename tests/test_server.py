@@ -1239,6 +1239,84 @@ def test_search_publishes_its_return_shape(client):
         assert props[name].get("description"), f"memory_search output {name} has no description"
 
 
+def test_search_result_keeps_every_key_the_builder_emits(client, tmp_path):
+    """`model_validate` drops an undeclared key silently — and two were dropped.
+
+    `graph_query` emits `graph` and `stats`; `SearchResult` declared neither.
+    Pydantic's default is `extra="ignore"`, so the MCP reply had no `graph`
+    field even though `answer_type`'s description promised it ("`graph` is the
+    complete structural answer") and the tool description said "A non-null
+    graph is the complete structural answer". The agent was told to look for a
+    field that never arrived.
+
+    Round-tripping the builder's dict through the model closes that class of
+    bug: any key the builder grows that the model does not declare shows up
+    as a diff here, not as a silently missing field in production.
+    """
+    from obsidian_wiki import graphrag
+    from obsidian_wiki.server import SearchResult
+
+    (tmp_path / "concepts").mkdir()
+    (tmp_path / "concepts" / "alpha.md").write_text(
+        "---\ntitle: Alpha\nsummary: A page about gateway routing.\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    raw = graphrag.query(tmp_path, "gateway routing", top_n=3)
+    model = SearchResult.model_validate(raw)
+    assert set(model.model_dump()) == set(raw), (
+        f"SearchResult drops keys the builder emits: {sorted(set(raw) - set(model.model_dump()))}"
+    )
+    # The two fields this test was written for: `graph` must survive when the
+    # structural answer exists, and `stats` must survive always.
+    assert model.stats == raw["stats"]
+    assert model.graph == raw["graph"]
+
+
+def test_every_model_validate_site_has_a_round_trip_test(client):
+    """`model_validate(dict)` is the one constructor that drops keys in silence.
+
+    `Model(**dict)` raises on an unknown key; `Model.model_validate(dict)`
+    ignores it. That asymmetry is why `graph` and `stats` vanished from
+    memory_search for weeks while every per-field test stayed green. Each
+    `model_validate` call in server.py therefore needs a round-trip test that
+    feeds the builder's real output through the model and compares key sets.
+    This test finds every such call by AST and checks that a test naming the
+    enclosing function exists in this file — a new `model_validate` without
+    its round-trip fails here, the day it is written.
+    """
+    import ast
+    import pathlib
+    import re
+
+    source = pathlib.Path(sys.modules["obsidian_wiki.server"].__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    sites: dict[str, int] = {}
+    for function in ast.walk(tree):
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for node in ast.walk(function):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "model_validate"):
+                    sites[function.name] = function.lineno
+    assert sites, "no model_validate call found in server.py; this gate needs re-pointing"
+
+    this_file = pathlib.Path(__file__).read_text(encoding="utf-8")
+    test_names = set(re.findall(r"^def (test_\w+)", this_file, flags=re.M))
+    # Each round-trip test feeds one builder's dict through one model. The map
+    # below is deliberately hand-kept: a *new* model_validate site that nobody
+    # has registered fails this gate, which is the point. (A map derived from
+    # the source could not tell "covered" from "not yet thought about".)
+    builder_to_test = {
+        "search": "test_search_result_keeps_every_key_the_builder_emits",
+    }
+    covered = set(builder_to_test.values()) & test_names
+    missing = [f"{fn} (server.py:{line})" for fn, line in sorted(sites.items())
+               if builder_to_test.get(fn) not in covered]
+    assert not missing, (
+        "model_validate sites without a round-trip test (a dropped key would be silent): "
+        + ", ".join(missing)
+    )
+
+
 def test_recap_publishes_its_return_shape(client):
     """`takeaways_sha256` is a credential, not a detail.
 
