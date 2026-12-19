@@ -124,6 +124,25 @@ class TestBuildIndex:
         idx = build_index(vault, include_raw=False)
         assert "draft" not in idx
 
+    def test_raw_index_skips_archived_and_tool_owned_subdirs(self, vault):
+        """An ingest moves a processed source to `_raw/_archived/`.
+
+        That file is a citation target, not current evidence: indexing it let a
+        superseded detail answer a question the distilled page had settled.
+        """
+        (vault / "_raw").mkdir()
+        _page(vault / "_raw", "draft", title="Live draft")
+        (vault / "_raw" / "_archived").mkdir()
+        _page(vault / "_raw" / "_archived", "old", title="Archived source")
+        (vault / "_raw" / "_index").mkdir()
+        _page(vault / "_raw" / "_index", "split", title="Folder index split")
+        (vault / "_raw" / ".hidden").mkdir()
+        _page(vault / "_raw" / ".hidden", "secret", title="Hidden note")
+
+        paths = {entry["path"] for entry in build_index(vault).values()}
+
+        assert paths == {"_raw/draft.md"}
+
     def test_reads_folded_block_scalar_summary(self, vault):
         # Regression for #156: `summary: >-` puts the real text on the next
         # indented line(s), not on the `summary:` line itself.

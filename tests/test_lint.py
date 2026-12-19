@@ -333,6 +333,59 @@ def test_lint_vault_ignores_tool_owned_directories(tmp_path: Path) -> None:
     assert report["findings"]["missing_summaries"] == []
 
 
+def test_lint_reports_raw_notes_that_search_cannot_see(tmp_path: Path) -> None:
+    """`_raw/` is indexed by `query` by default but is not linted as knowledge.
+
+    A raw note with no summary is therefore counted as searchable while no
+    metadata query can ever return it. Lint names exactly those, and nothing
+    else about `_raw/`: rough notes keep their exemption from the other rules.
+    """
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", summary="Searchable.")
+    _page(vault, "_raw/has-summary.md", summary="Raw evidence with a summary.")
+    (vault / "_raw").mkdir(exist_ok=True)
+    (vault / "_raw" / "no-summary.md").write_text(
+        "---\ntitle: Unsearchable raw note\nsummary:\n---\nA detail only this note holds.\n",
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["status"] == "warn"
+    assert report["findings"]["unsearchable_raw_notes"] == ["_raw/no-summary.md"]
+    # Still exempt from the knowledge-page rules.
+    assert report["findings"]["missing_summaries"] == []
+    assert not any(page.startswith("_raw/") for page in report["findings"]["orphan_pages"])
+    assert report["stats"]["pages"] == 1
+
+
+def test_lint_leaves_bare_raw_dumps_alone(tmp_path: Path) -> None:
+    """A `_raw/` file with no frontmatter is a rough capture, not a blind spot:
+    only a note whose metadata is otherwise present and lacks a summary looks
+    indexed while being invisible to metadata search."""
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", summary="Searchable.")
+    (vault / "_raw").mkdir()
+    (vault / "_raw" / "dump.md").write_text("y" * 5000, encoding="utf-8")
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["unsearchable_raw_notes"] == []
+
+
+def test_lint_passes_when_every_raw_note_has_a_summary(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", summary="Searchable.")
+    _page(vault, "_raw/note.md", summary="Raw evidence.")
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["unsearchable_raw_notes"] == []
+    assert "unsearchable_raw_notes" not in {
+        name for name, count in report["stats"]["findings"].items() if count
+    }
+
+
 def test_lint_cli_uses_configured_vault_and_strict_mode(tmp_path: Path) -> None:
     home = tmp_path / "home"
     vault = tmp_path / "vault"

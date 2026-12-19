@@ -10,6 +10,7 @@ from typing import Any
 
 from obsidian_wiki.cache import _iter_entries, _load_manifest
 from obsidian_wiki.graph_analysis import _page_slug as graph_page_slug
+from obsidian_wiki.graph_analysis import iter_raw_pages as iter_graph_raw_pages
 from obsidian_wiki.graph_analysis import iter_pages as iter_graph_pages
 from obsidian_wiki.links import PageIndex, strip_code
 from obsidian_wiki.provenance import (
@@ -533,6 +534,20 @@ def lint_vault(
         and ("summary" not in page["fields"] or not page["summary"])
     ]
 
+    # `_raw/` is not linted as knowledge (no link or orphan rules), but search
+    # indexes it by default, so a raw note with no summary is invisible to every
+    # metadata query while still being counted as searchable. Report just that,
+    # using the same enumeration `query` uses, so the two cannot drift.
+    unsearchable_raw_notes = sorted(
+        path.relative_to(vault).as_posix()
+        for path in iter_graph_raw_pages(vault)
+        # Only a note that carries frontmatter at all: a bare `_raw/` dump is a
+        # rough capture by design, but a note whose metadata is otherwise filled
+        # in and still has no summary is the one that looks indexed and is not.
+        if (front := split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))[0])
+        and not _parse_frontmatter_values(front).get("summary", "").strip()
+    )
+
     # Legacy provenance: a `sources:` entry holding a machine absolute path cannot
     # resolve on another machine, so a synced vault loses the trail. Read-only —
     # migration of page frontmatter is a separate, deliberate pass (see
@@ -779,6 +794,7 @@ def lint_vault(
         "duplicate_titles": duplicate_titles,
         "duplicate_stems": duplicate_stems,
         "missing_summaries": sorted(missing_summaries),
+        "unsearchable_raw_notes": unsearchable_raw_notes,
         "machine_path_sources": machine_path_sources,
         "snapshot_mismatch": snapshot_mismatch,
         "uncovered_sources": uncovered_sources,
@@ -841,6 +857,7 @@ def lint_vault(
                 "duplicate_titles",
                 "duplicate_stems",
                 "missing_summaries",
+                "unsearchable_raw_notes",
                 "machine_path_sources",
                 "snapshot_mismatch",
                 "uncovered_sources",

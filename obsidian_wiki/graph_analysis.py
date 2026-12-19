@@ -161,7 +161,11 @@ def iter_raw_pages(vault: Path) -> list[Path]:
         return []
     return [
         path for path in iter_md_under(vault, root)
-        if not any(part.startswith(".") for part in path.relative_to(root).parts)
+        # Same directory rules as `iter_pages`, applied below `_raw/`: an
+        # ingest moves a processed source to `_raw/_archived/`, and that is a
+        # citation target (see provenance), not evidence a current question
+        # should be answered from. Indexing it returned superseded detail.
+        if not skipped_dir(path.relative_to(root), SKIP_DIRS - {RAW_DIR})
     ]
 
 def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:

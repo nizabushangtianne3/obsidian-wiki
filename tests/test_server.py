@@ -208,6 +208,11 @@ provenance:
 
 
 def test_path_write_requires_markdown_inside_the_vault(client, tmp_path):
+    # `tmp_path.parent` is shared by every test in this pytest session, and
+    # another suite legitimately creates `outside.md` there as its own fixture.
+    # Snapshot what is there now and assert this suite added nothing, instead
+    # of asserting a name no other test is allowed to use.
+    outside_before = {path.name for path in tmp_path.parent.iterdir()}
     for path in ("../outside.md", "concepts/not-markdown.txt", ".git/config",
                  "index.md", "log.md", "hot.md", "_insights.md",
                  "_archives/forgotten/old.md", "_index/concepts.md", "_staging/concepts/review.md"):
@@ -215,7 +220,7 @@ def test_path_write_requires_markdown_inside_the_vault(client, tmp_path):
             "title": "Policy", "category": "concepts", "content": "body", "path": path,
         })
         assert response.status_code == 400
-    assert not (tmp_path.parent / "outside.md").exists()
+    assert {path.name for path in tmp_path.parent.iterdir()} == outside_before
 
 
 def test_full_markdown_path_respects_upsert_and_bulk_conflict_checks(client, tmp_path):
