@@ -83,6 +83,33 @@ def test_doctor_json_clean_install(tmp_path: Path) -> None:
     data = json.loads(proc.stdout)
     assert data["status"] == "pass"
     assert any(check["name"] == "manifest-json" and check["status"] == "pass" for check in data["checks"])
+    assert any(check["name"] == "package-modules" and check["status"] == "pass" for check in data["checks"])
+
+
+def test_doctor_names_a_package_module_that_fails_to_import(tmp_path: Path, monkeypatch) -> None:
+    """An installed copy can drift from its own modules (a subcommand-only
+    import, a helper added after the wheel was built). Doctor is run after an
+    upgrade, so it is where that has to surface."""
+    import importlib
+
+    from obsidian_wiki.cli import _package_modules_check
+
+    real_import_module = importlib.import_module
+
+    def broken_import_module(name, *args, **kwargs):
+        if name == "obsidian_wiki.lint":
+            raise ImportError("cannot import name 'archived_names' from 'obsidian_wiki.provenance'")
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", broken_import_module)
+
+    check = _package_modules_check()
+
+    assert check["status"] == "fail"
+    assert check["name"] == "package-modules"
+    # The broken module is named, and so is any module that imports it.
+    assert "lint" in check["detail"] and "archived_names" in check["detail"]
+    assert "reinstall" in check["hint"]
 
 
 def test_doctor_warns_without_agent_installs_but_exits_zero(tmp_path: Path) -> None:

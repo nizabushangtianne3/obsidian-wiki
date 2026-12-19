@@ -42,6 +42,11 @@ obsidian-wiki doctor --vault /other/vault --project .
 obsidian-wiki doctor --strict          # exit non-zero on warnings too
 ```
 
+`doctor` also imports every module that ships in the installed package (`package-modules`). A checkout can import cleanly while the
+installed copy cannot: a module only a subcommand loads — `lint`, `staging`, or a helper added after the wheel was built — breaks at
+first use instead of at startup. The check names the module and the missing symbol; `server` is probed with the anonymous key it asks
+for, so its own key requirement is not reported as a packaging fault. Run `doctor` after an upgrade or after hand-patching the install.
+
 After an upgrade, the next command other than `setup`, `info`, `doctor`, `memory`, `hooks`, and `codex-hooks` refreshes the skills in every agent directory setup already installed into, in the same symlink or copy mode, and records the new version. It never adds skills to an agent you didn't set up. Those commands also print a one-line notice when a newer release is on PyPI. The check runs at most once a day, fails silently offline, and is off in CI or with `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1`.
 
 ### Hermes profile installation

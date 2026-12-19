@@ -944,6 +944,51 @@ def _doctor_code_understanding_checks(
     return checks
 
 
+def _package_modules_check() -> dict[str, str]:
+    """Import every module that ships in this package, and name the ones that fail.
+
+    A checkout can import fine while the installed copy cannot — a module that
+    only a subcommand loads (lint, staging, a new helper added after the wheel
+    was built) breaks at first use rather than at startup. `doctor` is the one
+    place that is run after an upgrade, so it is where that belongs.
+    `server` refuses to import without an API key by design; that is not a
+    packaging fault, so it is probed with the key it asks for.
+    """
+    import importlib
+    import pkgutil
+
+    import obsidian_wiki
+
+    failures: list[str] = []
+    for module in pkgutil.iter_modules(obsidian_wiki.__path__):
+        previous = os.environ.get("WIKI_ALLOW_ANONYMOUS")
+        try:
+            if module.name == "server":
+                os.environ["WIKI_ALLOW_ANONYMOUS"] = "1"
+            importlib.import_module(f"obsidian_wiki.{module.name}")
+        except Exception as exc:  # a broken module must not take doctor down with it
+            failures.append(f"{module.name}: {type(exc).__name__}: {exc}")
+        finally:
+            if module.name == "server":
+                if previous is None:
+                    os.environ.pop("WIKI_ALLOW_ANONYMOUS", None)
+                else:
+                    os.environ["WIKI_ALLOW_ANONYMOUS"] = previous
+    if failures:
+        return {
+            "name": "package-modules",
+            "status": "fail",
+            "detail": f"{len(failures)} package module(s) fail to import: " + "; ".join(failures[:4]),
+            "hint": "the installed copy is incomplete or out of step with its own modules; reinstall obsidian-wiki",
+        }
+    return {
+        "name": "package-modules",
+        "status": "pass",
+        "detail": "all bundled modules import",
+        "hint": "",
+    }
+
+
 def run_doctor(*, vault_override: str | None = None, project_dir: str | None = None) -> dict[str, object]:
     checks: list[dict[str, str]] = []
 
@@ -959,6 +1004,8 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
     except FileNotFoundError as exc:
         _doctor_add(checks, name="bundled-skills", status="fail", detail=str(exc), hint="reinstall obsidian-wiki")
         bundled = []
+
+    _doctor_add(checks, **_package_modules_check())
 
     boot = bootstrap_dir()
     _doctor_add(
