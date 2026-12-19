@@ -307,6 +307,12 @@ def _write_hook(rel: str, title: str, category: str, content: str,
     return content
 
 
+class WriteResult(BaseModel):
+    path: str = Field(description="Vault-relative path of the page just written. Pass it to memory_read or memory_forget.")
+    created: str = Field(description="Creation date stamped into the frontmatter.")
+    updated: str = Field(description="Last-edit date stamped into the frontmatter.")
+
+
 def write_page(
     title: Annotated[str, Field(description="Page title; becomes the H1 and the file name when `path` is empty.")],
     category: Annotated[str, Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")],
@@ -317,7 +323,7 @@ def write_page(
     summary: Annotated[str | None, Field(description="Omit on an update to keep the existing value; search ranks on it, so a body-only update must not wipe it.")] = None,
     upsert: Annotated[bool, Field(description="False refuses to overwrite an existing page.")] = True,
     path: Annotated[str, Field(description="Vault-relative path of a complete Markdown document to write at a stable location.")] = "",
-) -> dict[str, Any]:
+) -> WriteResult:
     page = PageWrite(title=title, category=category, content=content,
                      tags=tags, sources=sources, summary=summary,
                      upsert=upsert, path=path)
@@ -325,9 +331,10 @@ def write_page(
     with _VAULT_WRITE_LOCK:
         # Again under the lock: the path depends on what is on disk, and the hook may take seconds.
         rel = _write_target(page.title, page.category, page.path)
-        return _write_page_locked(rel, _resolve(rel), page.title, page.category, page.content,
-                                  tags=page.tags, sources=page.sources, summary=page.summary,
-                                  upsert=page.upsert, path=page.path)
+        written = _write_page_locked(rel, _resolve(rel), page.title, page.category, page.content,
+                                     tags=page.tags, sources=page.sources, summary=page.summary,
+                                     upsert=page.upsert, path=page.path)
+    return WriteResult(**written)
 
 
 def _write_page_locked(rel, target, title, category, content, *, tags, sources, summary, upsert,
@@ -997,7 +1004,7 @@ def http_write(body: PageWrite) -> dict[str, Any]:
         body.title, body.category, body.content,
         tags=body.tags, sources=body.sources, summary=body.summary, upsert=body.upsert,
         path=body.path,
-    )
+    ).model_dump()
 
 
 @app.post("/v1/pages/bulk", dependencies=[Depends(require_write_key)])

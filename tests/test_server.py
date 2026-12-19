@@ -1250,6 +1250,25 @@ def test_read_publishes_its_return_shape(client):
         assert props[name].get("description"), f"memory_read output {name} has no description"
 
 
+def test_write_publishes_its_return_shape(client):
+    """The `path` a write returns is what the next call needs.
+
+    An agent that cannot see it in the schema has to recompute the path from
+    the title and category — which is exactly the derivation the server does
+    with collision suffixes, so the agent gets it wrong on the second page with
+    the same name.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    props = (tools["memory_write"].output_schema or {}).get("properties") or {}
+    for name in ("path", "created", "updated"):
+        assert name in props, f"memory_write output does not declare {name}"
+        assert props[name].get("description"), f"memory_write output {name} has no description"
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
