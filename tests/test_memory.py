@@ -729,6 +729,37 @@ def test_recap_respects_its_word_budget(vault: Path) -> None:
     assert mem.word_count(mem.build_recap(vault, max_words=100)) <= 101  # +1 for the ellipsis
 
 
+def test_recap_shortens_a_thread_like_hot_does_and_keeps_its_origin(vault: Path) -> None:
+    """A thread's text is often a whole diagnosis. Replaying it in full every
+    session spent the injection budget the newest activity needs, and let the
+    recap disagree with hot.md about the same thread."""
+    diagnosis = "模型路由故障未恢复，四个会话 affinity 仍绑定故障后端，需要重启 app 与 app-server，" \
+                "恢复后用 routing 日志连续 200 或直连耗时小于十秒来判定，另需清理明文 token 与 LAN key。"
+    mem.add_todo(vault, diagnosis, origin="_raw/2026-12-19-routing.md")
+
+    recap = mem.build_recap(vault)
+    hot = mem.build_hot(vault).text
+
+    assert diagnosis not in recap, "the full diagnosis was injected verbatim"
+    thread_line = next(line for line in recap.splitlines() if line.startswith("- **t"))
+    hot_line = next(line for line in hot.splitlines() if line.startswith("- **t"))
+    # Both surfaces show the same shortened text, and both keep the way back.
+    assert thread_line.split(" — ")[0] == hot_line.split(" — ")[0]
+    assert "_raw/2026-12-19-routing.md" in recap
+
+
+def test_recap_limits_how_many_threads_it_opens_with(vault: Path) -> None:
+    for index in range(12):
+        mem.add_todo(vault, f"open thread number {index}")
+
+    recap = mem.build_recap(vault)
+
+    assert sum(1 for line in recap.splitlines() if line.startswith("- **t")) == mem.DEFAULT_ACTIVE_THREADS
+    assert "open thread number 11" not in recap
+    # The limit is a parameter, so a caller with room can ask for more.
+    assert "open thread number 11" in mem.build_recap(vault, thread_limit=12)
+
+
 def test_status_reports_index_drift_and_hot_budget(vault: Path) -> None:
     status = mem.memory_status(vault)
     assert status["pages"] == 2

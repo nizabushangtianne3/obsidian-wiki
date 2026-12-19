@@ -1508,6 +1508,7 @@ def build_recap(
     min_confidence: float = 0.0,
     project: Optional[str] = None,
     scope: str = "",
+    thread_limit: int = DEFAULT_ACTIVE_THREADS,
 ) -> str:
     """Profile, open threads, and the newest activity as one injectable block.
 
@@ -1521,7 +1522,7 @@ def build_recap(
         f for f in load_profile(vault, scope)
         if f.confidence >= min_confidence and not f.is_expired(on)
     ]
-    todos = [t for t in load_todos(vault, scope) if t.status == "open"]
+    todos = [t for t in load_todos(vault, scope) if t.status == "open"][:thread_limit]
     entries = read_log(vault, limit=5)
 
     # Scoping keeps a session about project A from being handed project B's
@@ -1549,7 +1550,11 @@ def build_recap(
         for todo in todos:
             mark = " *(stale)*" if todo in stale else ""
             origin = f" — {todo.origin}" if todo.origin else ""
-            lines.append(f"- **{todo.id}** {todo.text}{origin}{mark}")
+            # Same shortening as hot.md: a thread's text is often a whole
+            # diagnosis, and replaying it in full every session spends the
+            # injection budget that the newest activity needs. The origin link
+            # stays, so the detail is one memory_read away.
+            lines.append(f"- **{todo.id}** {_shorten_thread_text(todo.text)}{origin}{mark}")
         lines.append("")
     if entries:
         lines.append("## Recent vault activity")

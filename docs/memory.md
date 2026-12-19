@@ -116,6 +116,12 @@ Three rules worth knowing:
 - **Confidence is the writer's own calibration**, not a measurement. Stated outright is around 0.9; inferred from one session's behaviour is around 0.5.
 - **Time-bound facts take `--until YYYY-MM-DD`.** "Exams this weekend" drops out of the session recap once the date passes instead of being repeated for months; the row stays in the table until you `forget` it.
 - **Staleness is reported, never enforced.** An open thread untouched for 30 days is flagged in `memory todo list` and in the recap. Nothing closes it on your behalf.
+- **A thread is a pointer, not the whole diagnosis.** The recap and `hot.md` both shorten a
+  thread to its first ~110 characters (backing up before a half-open `[[wikilink]]`) and keep
+  the origin path, so the detail stays one `memory_read` away. A thread's text is often a full
+  diagnosis; replaying it verbatim at every SessionStart spent the injection budget that the
+  newest activity needs. The recap also opens at most `DEFAULT_ACTIVE_THREADS` threads, so a
+  growing backlog cannot crowd out everything else.
 
 ### Who writes them
 
