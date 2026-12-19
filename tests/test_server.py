@@ -777,8 +777,8 @@ def test_mcp_sync_replaces_takeaways_with_a_recap_revision_and_rejects_stale_wri
     mem.rebuild_hot(tmp_path, takeaways="Owner conclusion A")
     server = sys.modules["obsidian_wiki.server"]
     recap = server.memory_recap()
-    assert recap["takeaways"] == "Owner conclusion A"
-    assert len(recap["takeaways_sha256"]) == 64
+    assert recap.takeaways == "Owner conclusion A"
+    assert len(recap.takeaways_sha256) == 64
 
     async def replace(expected: str, text: str):
         return await server.mcp.call_tool("memory_sync", {
@@ -786,15 +786,15 @@ def test_mcp_sync_replaces_takeaways_with_a_recap_revision_and_rejects_stale_wri
             "expected_takeaways_sha256": expected,
         })
 
-    replaced = anyio.run(replace, recap["takeaways_sha256"], "Owner conclusion B")
+    replaced = anyio.run(replace, recap.takeaways_sha256, "Owner conclusion B")
     revision = json.loads(replaced.content[0].text)["hot"]["takeaways_sha256"]
     current = server.memory_recap()
-    assert current["takeaways"] == "Owner conclusion B"
-    assert current["takeaways_sha256"] == revision
+    assert current.takeaways == "Owner conclusion B"
+    assert current.takeaways_sha256 == revision
     before = (tmp_path / "hot.md").read_text(encoding="utf-8")
 
     with pytest.raises(Exception, match="takeaways_conflict"):
-        anyio.run(replace, recap["takeaways_sha256"], "Stale overwrite")
+        anyio.run(replace, recap.takeaways_sha256, "Stale overwrite")
 
     assert (tmp_path / "hot.md").read_text(encoding="utf-8") == before
     assert "Owner conclusion B" in before and "Stale overwrite" not in before
@@ -824,8 +824,8 @@ def test_recap_takeaways_and_revision_come_from_one_snapshot(client):
 
     assert len(seen) == 1
     assert calls == [[seen[0]]]
-    assert recap["takeaways"] == seen[0]["takeaways"]
-    assert recap["takeaways_sha256"] == seen[0]["takeaways_sha256"]
+    assert recap.takeaways == seen[0]["takeaways"]
+    assert recap.takeaways_sha256 == seen[0]["takeaways_sha256"]
 
 
 def test_rest_sync_uses_the_same_revision_contract_and_fields(client, tmp_path):
@@ -1212,6 +1212,24 @@ def test_search_publishes_its_return_shape(client):
     for name in ("scope", "should_read", "candidates", "index_only"):
         assert name in props, f"memory_search output does not declare {name}"
         assert props[name].get("description"), f"memory_search output {name} has no description"
+
+
+def test_recap_publishes_its_return_shape(client):
+    """`takeaways_sha256` is a credential, not a detail.
+
+    An agent that does not know the field exists cannot pass it to
+    `memory_sync`, so it either skips replacing Key Takeaways or calls without
+    it and gets `takeaways_revision_required`. The schema has to name it.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    props = (tools["memory_recap"].output_schema or {}).get("properties") or {}
+    for name in ("recap", "takeaways", "takeaways_sha256"):
+        assert name in props, f"memory_recap output does not declare {name}"
+        assert props[name].get("description"), f"memory_recap output {name} has no description"
 
 
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):

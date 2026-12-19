@@ -556,12 +556,18 @@ def _scope(user_id: str) -> str:
         raise HTTPException(400, str(exc))
 
 
+class RecapResult(BaseModel):
+    recap: str = Field(description="The injectable block: who you are working with, open threads, recent activity.")
+    takeaways: str = Field(description="hot.md's durable Key Takeaways prose, verbatim. Carry it forward when writing new ones.")
+    takeaways_sha256: str = Field(description="Revision token for `takeaways`. Required by memory_sync to replace them; it rejects a stale edit." )
+
+
 def memory_recap(
     project: Annotated[str, Field(description="Scope threads and activity to one project, e.g. the repo name.")] = "",
     max_words: Annotated[int, Field(description="Word budget for the whole block.")] = DEFAULT_RECAP_MAX_WORDS,
     min_confidence: Annotated[float, Field(description="Drop profile facts below this confidence.")] = 0.0,
     user_id: Annotated[str, Field(description="Read another person's profile and threads instead of the owner's.")] = "",
-) -> dict[str, Any]:
+) -> RecapResult:
     """The owner profile, open threads, and recent activity as one block."""
     from obsidian_wiki import memory as mem
 
@@ -571,10 +577,7 @@ def memory_recap(
             VAULT, max_words=max_words, min_confidence=min_confidence,
             project=project or None, scope=_scope(user_id),
         )
-    return {
-        "recap": recap,
-        **snapshot,
-    }
+    return RecapResult(recap=recap, **snapshot)
 
 
 def memory_profile(
@@ -1237,8 +1240,10 @@ _WEBUI = Path(__file__).with_name("webui")
 @app.get("/v1/memory/recap", dependencies=[Depends(require_key)])
 def http_recap(project: str = "", max_words: int = DEFAULT_RECAP_MAX_WORDS, min_confidence: float = 0.0,
                user_id: str = "") -> dict[str, Any]:
+    # Same split as /v1/search: MCP wants the model for its output schema, the
+    # HTTP route wants the plain object.
     return memory_recap(project=project, max_words=max_words,
-                        min_confidence=min_confidence, user_id=user_id)
+                        min_confidence=min_confidence, user_id=user_id).model_dump()
 
 
 @app.get("/v1/memory/profile", dependencies=[Depends(require_key)])
