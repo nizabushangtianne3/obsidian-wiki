@@ -3374,6 +3374,25 @@ def cmd_memory(args: argparse.Namespace) -> int:
             }
             return emit(payload, [payload["date"] if args.date else payload["timestamp"]])
 
+        if action == "raw":
+            # Which `_raw/` notes still need a decision. Counting the folder
+            # told the agent everything was pending; most notes are already cited.
+            from obsidian_wiki.raw_status import raw_status
+
+            report = raw_status(vault)
+            counts = report["counts"]
+            lines = [
+                f"_raw:     {counts['raw']} notes",
+                f"covered:  {counts['covered']} cited by a distilled page (done)",
+                f"linked:   {counts['linked']} point out only (check the target cites them back)",
+                f"orphan:   {counts['orphan']} need a decision: promote, merge, or archive",
+            ]
+            for item in report["orphan"][:20]:
+                lines.append(f"  {item}")
+            if counts["orphan"] > 20:
+                lines.append(f"  ... {counts['orphan'] - 20} more (memory raw --json)")
+            return emit(report, lines)
+
         if action == "timezone":
             zone = rest[0] if rest else ""
             skip = list(args.skip or [])
@@ -4776,6 +4795,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Maintain the vault's memory: index.md, log.md, hot.md, and the _meta/ tables.",
         epilog="""examples:
   memory status                                  is the surface current?
+  memory raw                                     which _raw/ notes are still unpromoted
   memory now                                     the timestamp to write into a page
   memory timezone America/Detroit --apply        convert every existing stamp to the zone
   memory sync INGEST source=x.pdf pages=3        log + index + hot, one lock
@@ -4793,7 +4813,7 @@ need quoting: query="how do transformers work".""",
     )
     mm.add_argument(
         "memory_action",
-        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo"],
+        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw"],
         help="what to do",
     )
     mm.add_argument(

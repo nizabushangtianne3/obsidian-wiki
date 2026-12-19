@@ -1,0 +1,81 @@
+"""What is still unpromoted under ``_raw/``, by relation to the distilled pages.
+
+Every note under ``_raw/`` is a rough capture, but "rough" is not "unprocessed":
+most of them are already cited by a concept, skill or project page, and an agent
+that re-ingests them produces duplicates. Counting files in the folder — what
+``wiki-digest`` used to do — told the agent 153 were pending when 104 were done.
+
+The split is deterministic and lexical, so it is cheap and reproducible:
+
+- ``covered``: a distilled page cites the note (wikilink, path, or stem).
+- ``linked``: only the note points out, at a distilled page.
+- ``orphan``: no relation either way — the real backlog.
+
+Whether an orphan should be promoted, merged into a project page, or archived
+is a judgement the caller makes; this module only says which notes need one.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from obsidian_wiki.graph_analysis import iter_pages, iter_raw_pages
+from obsidian_wiki.links import strip_code
+from obsidian_wiki.vault import split_frontmatter
+
+#: Stems shorter than this match only as a whole path or wikilink target: a
+#: two-character stem like `tip` occurs inside ordinary words far too often.
+MIN_STEM_LENGTH = 4
+_WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)")
+
+
+def _citations(text: str, prose: str, rel: str, stem: str) -> bool:
+    """Does a page cite the note? Paths and wikilinks are looked up in the raw
+    text (a page names its evidence as `` `_raw/x.md` ``, and `strip_code` would
+    delete exactly that); a bare stem is looked up only in prose, so a variable
+    in a code block cannot count as a citation.
+    """
+    if rel in text or f"[[{rel}" in text or f"[[{stem}]]" in text or f"[[{stem}|" in text:
+        return True
+    if len(stem) >= MIN_STEM_LENGTH:
+        return re.search(rf"(?<![\w-]){re.escape(stem)}(?![\w-])", prose) is not None
+    return False
+
+
+def raw_status(vault) -> dict[str, Any]:
+    """Classify every ``_raw/`` note by its relation to the distilled pages."""
+    from pathlib import Path
+
+    vault = Path(vault)
+    pages = []
+    for page in iter_pages(vault):
+        text = page.read_text(encoding="utf-8", errors="replace")
+        pages.append((page.relative_to(vault).as_posix(), text, strip_code(text)))
+    covered: list[dict[str, Any]] = []
+    linked: list[dict[str, Any]] = []
+    orphan: list[str] = []
+    for note in iter_raw_pages(vault):
+        rel = note.relative_to(vault).as_posix()
+        text = note.read_text(encoding="utf-8", errors="replace")
+        patrons = sorted(pre for pre, body, prose in pages if _citations(body, prose, rel, note.stem))
+        if patrons:
+            covered.append({"path": rel, "cited_by": patrons})
+            continue
+        body = strip_code(split_frontmatter(text)[1])
+        targets = sorted({t.strip() for t in _WIKILINK_RE.findall(body) if not t.strip().startswith("_raw/")})
+        if targets:
+            linked.append({"path": rel, "targets": targets})
+        else:
+            orphan.append(rel)
+    return {
+        "counts": {
+            "raw": len(covered) + len(linked) + len(orphan),
+            "covered": len(covered),
+            "linked": len(linked),
+            "orphan": len(orphan),
+        },
+        "covered": covered,
+        "linked": linked,
+        "orphan": orphan,
+    }

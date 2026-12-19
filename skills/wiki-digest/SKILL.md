@@ -78,7 +78,7 @@ Scan active pages and `_raw/` for unresolved work:
 
 - **Drafts**: pages with `lifecycle: draft` or `lifecycle: stub`
 - **Ambiguous claims**: count `^[ambiguous]` markers across all active pages (don't list every one — just the count and which pages have the most)
-- **Unstaged notes**: count files in `$OBSIDIAN_VAULT_PATH/_raw/` (anything here hasn't been promoted)
+- **Unstaged notes**: run `obsidian-wiki memory raw --vault $OBSIDIAN_VAULT_PATH --json`. Most `_raw/` notes are already cited by a distilled page and are done; only the `orphan` list (no distilled page cites the note, and the note cites none) is the real backlog. Do not count the folder.
 - **Taxonomy gaps**: tags from Step 2 that aren't in `_meta/taxonomy.md`
 
 ## Step 5: Choose Recommended Re-reads
@@ -140,7 +140,7 @@ Most active category: **[category/]** ([N pages added or updated])
 
 - **Drafts to compile** ([count]): [[concepts/foo]], [[concepts/bar]] — still in draft lifecycle
 - **Ambiguous claims**: [N] `^[ambiguous]` markers across [M] pages — run `/wiki-synthesize` to resolve
-- **Unstaged notes**: [N] files in `_raw/` — run `/wiki-ingest _raw/` to promote them
+- **Unstaged notes**: [N] orphan `_raw/` notes (of [M] total; [C] already cited by a distilled page) — decide per note: promote the reusable ones with `/wiki-capture` into a concept or skill page, merge round-by-round process logs into their project page, or `memory_forget` what was only debugging. List the first few paths.
 - **Taxonomy gaps**: Tags `#newtag1`, `#newtag2` used but not in taxonomy — run `/tag-taxonomy`
 
 *(Omit any subsection where count is 0.)*
