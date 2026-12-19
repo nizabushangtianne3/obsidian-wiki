@@ -186,9 +186,23 @@ Markdown document in `content`; this keeps the supplied frontmatter intact inste
 it in a generated block. Without `path`, `content` is body-only: do not include frontmatter.
 In that body-only form, omit `tags`, `sources` and `summary` unless you are replacing them:
 the server keeps the values already on the page. Passing `""` or `[]` does clear the field.
-After adding a new topic to a long-lived page, update its `summary:` too — metadata recall
-does not index every new body paragraph. Local file-based vault edits follow the same rule:
-write one frontmatter block at the existing path, then run `memory sync` as described below.
+After adding a new topic to a long-lived page, update its `summary:` too. This is not
+housekeeping: `query` / `recall` / `memory_search` score a page on `title`, `tags` and
+`summary` only — the body is never read at recall time. A page whose summary predates the
+new section is invisible to every query about that section, however well the section is
+written. Measured: a 316-line page missed a query three times while its summary lacked the
+term, and matched it after only the summary changed — page size had no effect.
+
+So the summary must name what the page answers, in the words a future question would use.
+If the new section introduces a term someone would search for (`recap_max_words`,
+`DETACHED_PROCESS`, a config key, an error code), put that exact spelling in the summary.
+Local file-based vault edits follow the same rule: write one frontmatter block at the
+existing path, then run `memory sync` as described below.
+
+Verify it: run `obsidian-wiki query '<a term only the new section answers>' --vault <vault>`
+and confirm the page appears in `should_read` or `candidates`. If it does not, fix the
+summary — not the body, and not by splitting the page unless you also want the split for
+its own sake.
 
 Create the file at the target path with required frontmatter:
 

@@ -163,6 +163,12 @@ Use [[wikilinks]] to connect to other pages.
 
 **Write a `summary:` frontmatter field** on every new/updated page (1–2 sentences, ≤200 chars), using `>-` folded style. For project sync, a good summary answers "what does this page tell me about the project I wouldn't guess from its title?" This field powers cheap retrieval by `wiki-query`.
 
+When updating an existing page, revise the summary in the same edit. Recall scores
+`title` / `tags` / `summary` and never reads the body, so a new section whose
+terminology never reaches the summary is unreachable by query — the update looks
+successful and is not retrievable. Name any term a future question would use
+(function names, config keys, error codes) in the summary's own words.
+
 **Apply provenance markers** per `llm-wiki` (Provenance Markers section). For project sync specifically:
 
 - **Extracted** — anything visible in the code, config, or a doc/commit message: file structure, dependencies, function signatures, what a file does.
