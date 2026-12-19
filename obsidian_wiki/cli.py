@@ -3387,10 +3387,12 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 f"linked:   {counts['linked']} point out only (check the target cites them back)",
                 f"orphan:   {counts['orphan']} need a decision: promote, merge, or archive",
             ]
-            for item in report["orphan"][:20]:
-                lines.append(f"  {item}")
-            if counts["orphan"] > 20:
-                lines.append(f"  ... {counts['orphan'] - 20} more (memory raw --json)")
+            for project, count in report["by_project"].items():
+                lines.append(f"  [{count}] {project or '(no project:)'}")
+                shown = [item["path"] for item in report["orphan"] if item["project"] == project][:5]
+                lines.extend(f"      {path}" for path in shown)
+                if count > 5:
+                    lines.append(f"      ... {count - 5} more")
             return emit(report, lines)
 
         if action == "timezone":

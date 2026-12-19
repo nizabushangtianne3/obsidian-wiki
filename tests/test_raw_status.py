@@ -17,13 +17,20 @@ from pathlib import Path
 from obsidian_wiki.raw_status import raw_status
 
 
-def _raw(vault: Path, name: str, body: str = "Rough notes.", *, links: list[str] | None = None) -> Path:
+def _raw(vault: Path, name: str, body: str = "Rough notes.", *, links: list[str] | None = None,
+         project: str = "") -> Path:
     path = vault / "_raw" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     front = f"---\ntitle: {path.stem}\ncategory: _raw\nsummary: {path.stem} summary.\n---\n"
+    if project:
+        front = front.replace("\n---\n", f"\nproject: {project}\n---\n")
     body_lines = [body] + [f"[[{target}]]" for target in links or []]
     path.write_text(front + "\n".join(body_lines) + "\n", encoding="utf-8")
     return path
+
+
+def _paths(items) -> list[str]:
+    return [item["path"] if isinstance(item, dict) else item for item in items]
 
 
 def _page(vault: Path, rel: str, body: str) -> Path:
@@ -57,7 +64,7 @@ def test_raw_status_splits_notes_by_relation_to_distilled_pages(tmp_path: Path) 
     ]
     assert report["covered"][0]["cited_by"] == ["concepts/a.md"]
     assert report["linked"] == [{"path": "_raw/points-out.md", "targets": ["concepts/target"]}]
-    assert report["orphan"] == ["_raw/alone.md"]
+    assert _paths(report["orphan"]) == ["_raw/alone.md"]
 
 
 def test_raw_status_ignores_archived_raw_and_empty_vault(tmp_path: Path) -> None:
@@ -83,7 +90,7 @@ def test_raw_status_stem_match_requires_a_word_boundary(tmp_path: Path) -> None:
 
     report = raw_status(vault)
 
-    assert report["orphan"] == ["_raw/gateway.md", "_raw/tip.md"]
+    assert _paths(report["orphan"]) == ["_raw/gateway.md", "_raw/tip.md"]
     assert report["counts"]["covered"] == 0
 
 
@@ -96,7 +103,7 @@ def test_raw_status_a_stem_inside_code_is_not_a_citation(tmp_path: Path) -> None
 
     report = raw_status(vault)
 
-    assert report["orphan"] == ["_raw/retry-on-class.md"]
+    assert _paths(report["orphan"]) == ["_raw/retry-on-class.md"]
 
 
 def test_raw_status_a_distilled_page_linking_back_counts_as_covered(tmp_path: Path) -> None:
@@ -107,6 +114,54 @@ def test_raw_status_a_distilled_page_linking_back_counts_as_covered(tmp_path: Pa
     report = raw_status(vault)
 
     assert report["counts"]["covered"] == 1 and report["counts"]["linked"] == 0
+
+
+def test_raw_status_reads_related_and_wikilinks_in_frontmatter_too(tmp_path: Path) -> None:
+    """A note's `related:` list is as much a pointer out as a body wikilink.
+
+    Claude-session captures put their target in `related: ["_raw/x.md"]` or a
+    frontmatter wikilink and leave the body clean; a body-only scan filed those
+    as orphans when the distilled page did cite them back only by name.
+    """
+    vault = tmp_path / "vault"
+    note = vault / "_raw" / "pointing.md"
+    note.parent.mkdir(parents=True)
+    note.write_text(
+        "---\ntitle: Pointing\nrelated: [\"[[concepts/target]]\"]\nsummary: Points out.\n---\n\nBody.\n",
+        encoding="utf-8",
+    )
+    _page(vault, "concepts/target.md", "Target.")
+
+    report = raw_status(vault)
+
+    assert report["linked"] == [{"path": "_raw/pointing.md", "targets": ["concepts/target"]}]
+    assert report["orphan"] == []
+
+
+def test_raw_status_groups_orphans_by_the_project_they_declare(tmp_path: Path) -> None:
+    """An orphan carries its `project:` so the backlog can be worked project by project.
+
+    Lexical "which page is this like?" suggestions were tried and removed: two
+    notes from different rounds of one project share most of their vocabulary,
+    so the top hit was regularly a page about something else (a Queqiao gesture
+    fix ranked an obsidian-wiki frontmatter page first). The note's own
+    declaration is the signal that does not guess.
+    """
+    vault = tmp_path / "vault"
+    _raw(vault, "a.md", project="smart-retry-standalone")
+    _raw(vault, "b.md", project="Queqiao")
+    _raw(vault, "c.md")
+    _raw(vault, "d.md", project="null")
+
+    report = raw_status(vault)
+
+    assert report["orphan"] == [
+        {"path": "_raw/a.md", "project": "smart-retry-standalone"},
+        {"path": "_raw/b.md", "project": "Queqiao"},
+        {"path": "_raw/c.md", "project": ""},
+        {"path": "_raw/d.md", "project": ""},
+    ]
+    assert report["by_project"] == {"smart-retry-standalone": 1, "Queqiao": 1, "": 2}
 
 
 def test_memory_raw_cli_reports_the_split(tmp_path: Path) -> None:
@@ -129,4 +184,4 @@ def test_memory_raw_cli_reports_the_split(tmp_path: Path) -> None:
     assert "covered:  1" in text and "orphan:   2" in text
     assert "_raw/todo-one.md" in text and "_raw/todo-two.md" in text and "_raw/done.md" not in text
     assert payload["counts"] == {"raw": 3, "covered": 1, "linked": 0, "orphan": 2}
-    assert payload["orphan"] == ["_raw/todo-one.md", "_raw/todo-two.md"]
+    assert _paths(payload["orphan"]) == ["_raw/todo-one.md", "_raw/todo-two.md"]

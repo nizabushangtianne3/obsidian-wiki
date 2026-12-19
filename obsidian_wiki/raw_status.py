@@ -9,10 +9,15 @@ The split is deterministic and lexical, so it is cheap and reproducible:
 
 - ``covered``: a distilled page cites the note (wikilink, path, or stem).
 - ``linked``: only the note points out, at a distilled page.
-- ``orphan``: no relation either way — the real backlog.
+- ``orphan``: no relation either way — the real backlog. Each carries the
+  ``project:`` its frontmatter declares, so the list can be worked project by
+  project (``by_project`` counts them).
 
 Whether an orphan should be promoted, merged into a project page, or archived
 is a judgement the caller makes; this module only says which notes need one.
+It deliberately does not suggest "similar pages": the lexical search ranks by
+shared terms, and two rounds of one project share most of their vocabulary, so
+the top hit was regularly about something else entirely.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from typing import Any
 
 from obsidian_wiki.graph_analysis import iter_pages, iter_raw_pages
 from obsidian_wiki.links import strip_code
+from obsidian_wiki.memory import parse_frontmatter
 from obsidian_wiki.vault import split_frontmatter
 
 #: Stems shorter than this match only as a whole path or wikilink target: a
@@ -54,20 +60,30 @@ def raw_status(vault) -> dict[str, Any]:
         pages.append((page.relative_to(vault).as_posix(), text, strip_code(text)))
     covered: list[dict[str, Any]] = []
     linked: list[dict[str, Any]] = []
-    orphan: list[str] = []
+    orphan: list[dict[str, str]] = []
     for note in iter_raw_pages(vault):
         rel = note.relative_to(vault).as_posix()
         text = note.read_text(encoding="utf-8", errors="replace")
+        front = split_frontmatter(text)[0]
         patrons = sorted(pre for pre, body, prose in pages if _citations(body, prose, rel, note.stem))
         if patrons:
             covered.append({"path": rel, "cited_by": patrons})
             continue
+        # Frontmatter included: `related: ["[[concepts/x]]"]` is a pointer out
+        # even when the body never links anything.
         body = strip_code(split_frontmatter(text)[1])
-        targets = sorted({t.strip() for t in _WIKILINK_RE.findall(body) if not t.strip().startswith("_raw/")})
+        targets = sorted(
+            {t.strip() for t in _WIKILINK_RE.findall(body) + _WIKILINK_RE.findall(front)
+             if not t.strip().startswith("_raw/")}
+        )
         if targets:
             linked.append({"path": rel, "targets": targets})
         else:
-            orphan.append(rel)
+            project = str(parse_frontmatter(front).get("project") or "").strip()
+            orphan.append({"path": rel, "project": "" if project.lower() == "null" else project})
+    by_project: dict[str, int] = {}
+    for item in orphan:
+        by_project[item["project"]] = by_project.get(item["project"], 0) + 1
     return {
         "counts": {
             "raw": len(covered) + len(linked) + len(orphan),
@@ -78,4 +94,7 @@ def raw_status(vault) -> dict[str, Any]:
         "covered": covered,
         "linked": linked,
         "orphan": orphan,
+        "by_project": dict(sorted(by_project.items(), key=lambda kv: (-kv[1], kv[0]))),
     }
+
+
