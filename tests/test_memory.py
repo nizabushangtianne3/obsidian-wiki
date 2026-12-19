@@ -726,7 +726,13 @@ def test_recap_filters_low_confidence_facts(vault: Path) -> None:
 def test_recap_respects_its_word_budget(vault: Path) -> None:
     for index in range(60):
         mem.set_fact(vault, f"fact-{index}", f"a reasonably long value number {index}")
-    assert mem.word_count(mem.build_recap(vault, max_words=100)) <= 101  # +1 for the ellipsis
+    recap = mem.build_recap(vault, max_words=100)
+    # The budget holds the content; the "*N more not shown*" notice is what
+    # makes an over-budget recap honest, so it is allowed a few words on top.
+    assert mem.word_count(recap) <= 100 + 6
+    # Profile facts are not a ranking, so they go whole rather than half-shown.
+    assert "Not shown for budget: Who you are working with" in recap
+    assert "fact-" not in recap
 
 
 def test_word_count_treats_each_cjk_character_as_a_word() -> None:
@@ -756,6 +762,35 @@ def test_recap_over_budget_drops_whole_sections_and_keeps_markdown(vault: Path) 
     assert "*Not shown for budget: Recent vault activity.*" in recap
     assert "INGEST" not in recap
     assert mem.word_count(recap) <= mem.word_count(full) - 3 + 12  # the notice costs a few words
+
+
+def test_tight_budget_trims_threads_from_the_end_and_keeps_the_activity(vault: Path) -> None:
+    """Seven open threads took 63% of the budget and would have pushed out the
+    newest activity, which is what tells an agent what just happened."""
+    mem.set_fact(vault, "stack", "Python")
+    for index in range(6):
+        mem.add_todo(vault, f"thread number {index} about topic {index} with enough words to cost something")
+    mem.append_log(vault, "INGEST", {"source": "papers/rag.pdf"})
+    full = mem.build_recap(vault)
+    budget = mem.word_count(full) - 40
+
+    recap = mem.build_recap(vault, max_words=budget)
+
+    assert "## Recent vault activity" in recap, "the activity was dropped whole"
+    assert "INGEST" in recap
+    assert "## Open threads" in recap
+    # A profile fact is not a ranking: it is kept whole or dropped, never
+    # half-shown (a truncated fact reads as a corrupted one).
+    assert "- **stack**: Python (0.60)" in recap.splitlines()
+    assert "..." not in next(line for line in recap.splitlines() if "stack" in line)
+    # Threads arrive most-recently-touched first, so trimming the tail drops
+    # the least current; the count of what went is stated.
+    thread_lines = [line for line in recap.splitlines() if line.startswith("- **t")]
+    assert thread_lines, "no threads survived"
+    assert len(thread_lines) < 6
+    assert thread_lines[0].startswith("- **t6"), "the newest thread should lead"
+    assert "more not shown for budget" in recap
+    assert mem.word_count(recap) <= budget + 14  # the notices cost a few words
 
 
 def test_default_recap_budget_keeps_the_activity_of_a_chinese_vault(vault: Path) -> None:

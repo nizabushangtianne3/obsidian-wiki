@@ -1548,7 +1548,14 @@ def build_recap(
         f for f in load_profile(vault, scope)
         if f.confidence >= min_confidence and not f.is_expired(on)
     ]
-    todos = [t for t in load_todos(vault, scope) if t.status == "open"][:thread_limit]
+    # Most recently touched first. `thread_limit` and the budget trim both cut
+    # the tail, and the tail should be the thread nobody has looked at longest,
+    # not the one opened an hour ago.
+    todos = sorted(
+        (t for t in load_todos(vault, scope) if t.status == "open"),
+        key=lambda t: (t.touched or "", t.id),
+        reverse=True,
+    )[:thread_limit]
     entries = read_log(vault, limit=5)
 
     # Scoping keeps a session about project A from being handed project B's
@@ -1609,12 +1616,15 @@ def build_recap(
 
 
 def _fit_recap_budget(lines: list[str], max_words: int) -> str:
-    """Fit a recap to its budget by dropping whole sections, never mid-line.
+    """Fit a recap to its budget by trimming the end of a section, never mid-line.
 
     Joining a truncated word list flattened every heading and bullet into one
-    run-on line, which left the agent unable to tell a thread from a fact. The
-    sections arrive most-important first (profile, threads, activity), so the
-    tail is what goes; a dropped section is named rather than silently missing.
+    run-on line, which left the agent unable to tell a thread from a fact. A
+    section that does not fit is trimmed from its end rather than dropped whole:
+    seven open threads took 63% of a 500-word budget and would have pushed out
+    the newest activity, which is what tells an agent what just happened. The
+    threads arrive oldest-first, so trimming the tail keeps the most recently
+    touched; what went is counted rather than silently missing.
     """
     sections: list[list[str]] = []
     current: list[str] = []
@@ -1630,17 +1640,50 @@ def _fit_recap_budget(lines: list[str], max_words: int) -> str:
 
     kept: list[str] = []
     remaining = max_words
-    dropped: list[str] = []
+    trimmed: list[str] = []
     for section in sections:
         cost = word_count("\n".join(section))
-        if kept and cost > remaining:
-            dropped.append(section[0].lstrip("# ").strip())
+        if cost <= remaining:
+            kept.extend(section)
+            remaining -= cost
             continue
-        kept.extend(section)
-        remaining -= cost
-    if dropped:
+        # Too big to keep whole. Keep its heading plus as many entries as fit,
+        # dropping from the end. An entry is a bullet line; blank lines and the
+        # heading always stay so the section keeps its shape.
+        heading = section[0]
+        # Only an enumerated, time-ordered list may be trimmed: open threads
+        # arrive oldest-first, so the tail is the least current. Profile facts
+        # and activity lines are not a ranking, and a half-shown fact reads as
+        # a corrupted one, so those keep the all-or-nothing rule.
+        if "open threads" not in heading.casefold():
+            trimmed.append(heading.lstrip("# ").strip())
+            continue
+        entries = [line for line in section[1:] if line.startswith("- ")]
+        other = [line for line in section[1:] if not line.startswith("- ")]
+        if not entries:
+            trimmed.append(heading.lstrip("# ").strip())
+            continue
+        room = remaining - word_count(heading) - word_count("\n".join(other))
+        kept_entries: list[str] = []
+        for entry in entries:
+            entry_cost = word_count(entry)
+            if entry_cost > room:
+                break
+            kept_entries.append(entry)
+            room -= entry_cost
+        if not kept_entries:
+            trimmed.append(heading.lstrip("# ").strip())
+            continue
+        kept.append(heading)
+        kept.extend(other)
+        kept.extend(kept_entries)
+        hidden = len(entries) - len(kept_entries)
+        if hidden:
+            kept.append(f"*{hidden} more not shown for budget.*")
+        remaining = room
+    if trimmed:
         kept.append("")
-        kept.append(f"*Not shown for budget: {', '.join(dropped)}.*")
+        kept.append(f"*Not shown for budget: {', '.join(trimmed)}.*")
         kept.append("")
     return "\n".join(kept).rstrip() + "\n"
 
