@@ -989,6 +989,57 @@ def _package_modules_check() -> dict[str, str]:
     }
 
 
+def _skill_content_check(agent_summaries: list[str]) -> dict[str, str]:
+    """Compare each installed skill copy with the copy bundled in this package.
+
+    `agent-installs` only counts directories, so an install can be "fully
+    provisioned" while every SKILL.md in it is a release behind the code the
+    same package runs — the agent then reads instructions that no longer match
+    the CLI. Symlinked installs are the package's own files and cannot drift;
+    a copied install is compared file by file.
+    """
+    import hashlib
+
+    if not agent_summaries:
+        return {"name": "skill-content", "status": "info",
+                "detail": "no installed skill copies to compare", "hint": ""}
+    try:
+        bundled_dir = skills_dir()
+    except FileNotFoundError as exc:
+        return {"name": "skill-content", "status": "fail", "detail": str(exc),
+                "hint": "reinstall obsidian-wiki"}
+
+    sources = [
+        path for path in bundled_dir.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
+    ]
+    drifted: dict[str, list[str]] = {}
+    for rel, _label, _subset in GLOBAL_AGENT_DIRS:
+        agent_dir = HOME / rel
+        if not agent_dir.is_dir():
+            continue
+        for source in sources:
+            target = agent_dir / source.relative_to(bundled_dir)
+            if not target.is_file() or _is_link_or_junction(target) or _is_link_or_junction(target.parent):
+                continue  # a link is this package's own file; not a copy that can drift
+            try:
+                if hashlib.sha256(source.read_bytes()).digest() != hashlib.sha256(target.read_bytes()).digest():
+                    drifted.setdefault(rel, []).append(source.relative_to(bundled_dir).as_posix())
+            except OSError:
+                continue
+    if drifted:
+        total = sum(len(paths) for paths in drifted.values())
+        shown = "; ".join(f"{agent}: {', '.join(paths[:3])}" for agent, paths in list(drifted.items())[:3])
+        return {
+            "name": "skill-content",
+            "status": "warn",
+            "detail": f"{total} installed skill file(s) differ from this package ({shown})",
+            "hint": "re-run obsidian-wiki setup so the installed copies match the running code",
+        }
+    return {"name": "skill-content", "status": "pass",
+            "detail": "installed skill copies match this package", "hint": ""}
+
+
 def run_doctor(*, vault_override: str | None = None, project_dir: str | None = None) -> dict[str, object]:
     checks: list[dict[str, str]] = []
 
@@ -1266,6 +1317,8 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
             detail=f"{full_agents} agent install(s) fully provisioned",
             hint="",
         )
+
+    _doctor_add(checks, **_skill_content_check(agent_summaries))
 
     if project_dir:
         project = Path(project_dir).expanduser().resolve()

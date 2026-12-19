@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from obsidian_wiki.cli import list_skills
+from obsidian_wiki.cli import list_skills, skills_dir
 
 from conftest import build_index_state, make_fake_codegraph_bin, make_project
 
@@ -64,10 +65,10 @@ def _make_vault(vault: Path, *, manifest: str = '{"sources": {}}', migrated: boo
 def _install_all_skills(home: Path) -> None:
     target = home / ".claude" / "skills"
     target.mkdir(parents=True, exist_ok=True)
-    for name in list_skills():
-        skill_dir = target / name
-        skill_dir.mkdir()
-        (skill_dir / "SKILL.md").write_text(f"# {name}\n", encoding="utf-8")
+    # A real copy of the bundled files: doctor compares content, so a stub
+    # SKILL.md would read as an install that has drifted from the package.
+    shutil.copytree(skills_dir(), target, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
 
 def test_doctor_json_clean_install(tmp_path: Path) -> None:
@@ -110,6 +111,41 @@ def test_doctor_names_a_package_module_that_fails_to_import(tmp_path: Path, monk
     # The broken module is named, and so is any module that imports it.
     assert "lint" in check["detail"] and "archived_names" in check["detail"]
     assert "reinstall" in check["hint"]
+
+
+def test_doctor_reports_installed_skills_that_differ_from_the_package(tmp_path: Path) -> None:
+    """`agent-installs` counts directories; an install can be "fully
+    provisioned" while its SKILL.md files are a release behind the code."""
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _make_vault(vault)
+    _write_config(home, vault)
+    _install_all_skills(home)
+    stale = home / ".claude" / "skills" / list_skills()[0] / "SKILL.md"
+    stale.write_text("# an older release of this skill\n", encoding="utf-8")
+
+    proc = _run(home, "doctor", "--json")
+
+    assert proc.returncode == 0, proc.stderr
+    check = next(c for c in json.loads(proc.stdout)["checks"] if c["name"] == "skill-content")
+    assert check["status"] == "warn"
+    assert "differ from this package" in check["detail"]
+    assert "SKILL.md" in check["detail"]
+    assert "setup" in check["hint"]
+
+
+def test_doctor_skill_content_passes_when_copies_match(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _make_vault(vault)
+    _write_config(home, vault)
+    _install_all_skills(home)
+
+    proc = _run(home, "doctor", "--json")
+
+    assert proc.returncode == 0, proc.stderr
+    check = next(c for c in json.loads(proc.stdout)["checks"] if c["name"] == "skill-content")
+    assert check["status"] == "pass"
 
 
 def test_doctor_warns_without_agent_installs_but_exits_zero(tmp_path: Path) -> None:
