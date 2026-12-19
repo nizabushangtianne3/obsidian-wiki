@@ -1272,6 +1272,35 @@ def test_search_result_keeps_every_key_the_builder_emits(client, tmp_path):
     assert model.graph == raw["graph"]
 
 
+def test_search_answer_type_description_names_every_value_the_classifier_returns(client):
+    """`answer_type` has nine values; the description named three of them.
+
+    An end-to-end call returned `answer_type="impact"` while the schema said
+    "`direct`, `path` or `graph`" — `graph` is not a value at all, and an
+    agent meeting `impact` had no way to know it was expected. The set of
+    values is read from `classify_query`'s own sources (`_STRUCTURAL` plus
+    the four literal returns), so a tenth intent added later fails this
+    test until the description catches up.
+    """
+    from obsidian_wiki import graphrag
+
+    structural = [name for name, _ in graphrag._STRUCTURAL]
+    literal = {"direct", "path", "list", "gap"}
+    expected = set(structural) | literal
+    assert "graph" not in expected, "`graph` is a field, not an answer_type value"
+
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    description = tools["memory_search"].output_schema["properties"]["answer_type"]["description"]
+    missing = sorted(value for value in expected if f"`{value}`" not in description)
+    assert not missing, f"answer_type description does not name: {missing}"
+    assert "`graph`" not in description.split("—")[0], (
+        "answer_type description still presents `graph` as a value; it is a field"
+    )
+
+
 def test_every_model_validate_site_has_a_round_trip_test(client):
     """`model_validate(dict)` is the one constructor that drops keys in silence.
 

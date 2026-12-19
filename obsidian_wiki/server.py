@@ -173,7 +173,12 @@ class SearchCandidate(BaseModel):
 
 class SearchResult(BaseModel):
     scope: SearchScope = Field(description="What was searched, so 'nothing there' is distinguishable from 'wrong folder'.")
-    answer_type: str = Field(description="`direct`, `path` or `graph` — which shape the rest of the reply takes.")
+    answer_type: str = Field(
+        description="Which shape the rest of the reply takes. `direct` (lexical: read `candidates`), "
+                    "`path` (two pages linked: read `path`), `list`, `gap`, or a structural intent — "
+                    "`impact`, `bridges`, `hubs`, `clusters`, `surprising` — for which `graph` is "
+                    "the complete answer and `index_only` is true.",
+    )
     candidates: list[SearchCandidate] = Field(description="Ranked candidates. Only `should_read` counts as evidence.")
     path: list[Any] = Field(description="For `answer_type=path`: the hops between two pages.")
     god_nodes_relevant: list[Any] = Field(description="Hub pages relevant to the question.")
@@ -182,9 +187,11 @@ class SearchResult(BaseModel):
     temporal: dict[str, Any] = Field(description="As-of date, retrievable and excluded-historical counts.")
     graph: dict[str, Any] | None = Field(
         default=None,
-        description="For `answer_type=graph`: the complete structural answer, keyed by `intent` "
-                    "(impact / bridges / …). Non-null means it is the whole answer and no page read is needed; "
-                    "null when the question named a page that could not be resolved.",
+        description="The complete structural answer when `answer_type` is one of `impact`, `bridges`, "
+                    "`hubs`, `clusters`, `surprising`: a dict whose `intent` names the shape and whose "
+                    "other keys are that intent's fields. Non-null means it is the whole answer and no "
+                    "page read is needed. Null for `direct`/`path`/`list`/`gap`, or when the question "
+                    "named a page that could not be resolved.",
     )
     stats: dict[str, Any] = Field(
         default_factory=dict,
