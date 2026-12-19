@@ -253,6 +253,73 @@ def test_lint_vault_fails_on_broken_links_and_missing_frontmatter(tmp_path: Path
     assert any(item["page"] == "concepts/beta.md" for item in report["findings"]["missing_frontmatter"])
 
 
+def test_lint_reports_a_second_frontmatter_block_and_fails(tmp_path: Path) -> None:
+    """Two frontmatter blocks means every field in the second one is invisible.
+
+    A writer that prepends a generated header instead of replacing the existing
+    one leaves the real `tier`, `lifecycle`, `related` and `provenance` behind a
+    shell. Every reader takes the first block only, so search, context packs and
+    this lint itself never see those fields — which is why it reported nothing
+    wrong on 13 real pages. The finding carries the hidden block's line and keys
+    so the fix is a merge, not a guess.
+    """
+    vault = tmp_path / "vault"
+    page = _page(vault, "concepts/stacked.md", tags="[test]")
+    # The shell is complete on its own (every REQUIRED_FRONTMATTER key), so the
+    # only thing wrong with this page is the block hidden behind it.
+    shell = (
+        "---\ntitle: Stacked\ncategory: concepts\ntags: []\nsources: [manual]\nsummary: Shell.\n"
+        "created: 2026-07-01\nupdated: 2026-07-02\n---\n\n"
+    )
+    page.write_text(shell + page.read_text(encoding="utf-8"), encoding="utf-8")
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["status"] == "fail"
+    assert report["findings"]["nested_frontmatter"] == [
+        {
+            "page": "concepts/stacked.md",
+            "line": 11,  # 9 shell lines, the blank line after them, then the hidden block's `---`
+            "hidden": ["base_confidence", "category", "created", "lifecycle", "sources", "summary", "tags", "title", "updated"],
+        }
+    ]
+    failing = {name for name, count in report["stats"]["findings"].items() if count and name in (
+        "broken_links", "missing_frontmatter", "nested_frontmatter", "trust_metadata_errors", "temporal_errors",
+    )}
+    assert failing == {"nested_frontmatter"}, "the hidden block alone must be what fails the vault"
+
+
+def test_lint_does_not_mistake_rules_or_code_for_a_second_block(tmp_path: Path) -> None:
+    """A page with no frontmatter may start with a `---` rule; code may hold `---`."""
+    vault = tmp_path / "vault"
+    rule_only = vault / "concepts/rule-only.md"
+    rule_only.parent.mkdir(parents=True, exist_ok=True)
+    rule_only.write_text(
+        "---\nnot a closed block, so this is not frontmatter\n\n# Rule only\n\nBody.\n\n---\n\nMore.\n",
+        encoding="utf-8",
+    )
+    rule_first = vault / "concepts/rule.md"
+    rule_first.parent.mkdir(parents=True, exist_ok=True)
+    rule_first.write_text(
+        "---\ntitle: Rule\ncategory: concepts\ntags: [test]\nsources: [manual]\n"
+        "created: 2026-07-01\nupdated: 2026-07-01\nbase_confidence: 0.8\nlifecycle: reviewed\nsummary: Rule.\n"
+        "---\n\nIntro.\n\n---\n\nMore.\n",
+        encoding="utf-8",
+    )
+    code_block = vault / "concepts/code.md"
+    code_block.write_text(
+        "---\ntitle: Code\ncategory: concepts\ntags: [test]\nsources: [manual]\n"
+        "created: 2026-07-01\nupdated: 2026-07-01\nbase_confidence: 0.8\nlifecycle: reviewed\nsummary: Code.\n"
+        "---\n\n```yaml\n---\ntitle: inner\n---\n```\n",
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["nested_frontmatter"] == []
+    assert any(item["page"] == "concepts/rule-only.md" for item in report["findings"]["missing_frontmatter"]), \
+        "the rule-only page is reported for what it is: no frontmatter"
+
 def test_lint_vault_broken_links_ignores_embeds_and_normalises_md_and_escaped_pipe(
     tmp_path: Path,
 ) -> None:

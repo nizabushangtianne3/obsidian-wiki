@@ -23,7 +23,14 @@ from obsidian_wiki.provenance import (
     parse_snapshots_field,
 )
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
-from obsidian_wiki.vault import iter_instruction_files, iter_md, okignore_patterns, okignored, split_frontmatter
+from obsidian_wiki.vault import (
+    _NESTED_FRONTMATTER_RE,
+    iter_instruction_files,
+    iter_md,
+    okignore_patterns,
+    okignored,
+    split_frontmatter,
+)
 from obsidian_wiki.temporal import (
     SUPERSEDED_FIELD,
     superseded_target,
@@ -329,6 +336,23 @@ def _undated_claims(body: str, first_line: int) -> list[dict[str, Any]]:
 def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None = None) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8", errors="replace")
     frontmatter, body = split_frontmatter(text)
+    # A second `---` block right after the first means a writer prepended a
+    # header instead of replacing the page's own. Every reader stops at the
+    # first block, so the second one's fields are invisible to search, context
+    # packs and this lint. Record where it starts and what it hides.
+    nested_match = _NESTED_FRONTMATTER_RE.match(body) if frontmatter else None
+    if nested_match:
+        # The body starts right after the first block's closing `---`, so its
+        # first line is the line after that one; add the blank lines the match
+        # skipped before the second `---`.
+        nested_line = (
+            text[: len(text) - len(body)].count("\n")
+            + 1
+            + nested_match.group(0)[: nested_match.group(0).index("---")].count("\n")
+        )
+        nested_hidden = sorted(set(_FIELD_RE.findall(nested_match.group(0))))
+    else:
+        nested_line, nested_hidden = 0, []
     relative_parts = path.relative_to(vault).parts
     dated_page = relative_parts[0] == "journal" or bool(_DATED_STEM_RE.match(path.stem))
     undated = (
@@ -376,6 +400,8 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
 
     return {
         "anchors": anchors,
+        "nested_frontmatter_line": nested_line,
+        "nested_frontmatter_hidden": nested_hidden,
         "headings": {_norm_anchor(h) for h in _HEADING_TEXT_RE.findall(stripped_body)},
         "block_ids": set(_BLOCK_ID_RE.findall(stripped_body)),
         "path": relative.as_posix(),
@@ -473,11 +499,20 @@ def lint_vault(
                 )
 
     missing_frontmatter = []
+    nested_frontmatter = []
     confidence_missing_fields = []
     trust_metadata_errors = []
     for page in pages:
         if page["slug"] in RESERVED_PAGE_STEMS:
             continue
+        if page["nested_frontmatter_line"]:
+            nested_frontmatter.append(
+                {
+                    "page": page["path"],
+                    "line": page["nested_frontmatter_line"],
+                    "hidden": page["nested_frontmatter_hidden"],
+                }
+            )
         missing = [field for field in REQUIRED_FRONTMATTER if field not in page["fields"]]
         if missing:
             missing_frontmatter.append({"page": page["path"], "missing": missing})
@@ -796,6 +831,7 @@ def lint_vault(
         "broken_links": broken_links,
         "broken_heading_anchors": broken_heading_anchors,
         "missing_frontmatter": missing_frontmatter,
+        "nested_frontmatter": sorted(nested_frontmatter, key=lambda item: item["page"]),
         "duplicate_titles": duplicate_titles,
         "duplicate_stems": duplicate_stems,
         "missing_summaries": sorted(missing_summaries),
@@ -850,6 +886,7 @@ def lint_vault(
     if (
         counts["broken_links"]
         or counts["missing_frontmatter"]
+        or counts["nested_frontmatter"]
         or counts["trust_metadata_errors"]
         or counts["temporal_errors"]
         or trust_fails
