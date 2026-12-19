@@ -16,7 +16,7 @@ set -uo pipefail
 
 # Never let a hung filesystem or a huge vault stall session startup.
 RECAP_TIMEOUT="${WIKI_RECAP_TIMEOUT:-10}"
-RECAP_MAX_WORDS="${WIKI_RECAP_MAX_WORDS:-350}"
+RECAP_MAX_WORDS="${WIKI_RECAP_MAX_WORDS:-500}"
 RECAP_MIN_CONFIDENCE="${WIKI_RECAP_MIN_CONFIDENCE:-0.0}"
 
 # Every silent exit goes through here; WIKI_RECAP_DEBUG=1 says why on stderr.

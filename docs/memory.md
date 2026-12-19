@@ -195,7 +195,7 @@ Tune or disable per session:
 | Variable | Default | Effect |
 |---|---|---|
 | `WIKI_SESSION_RECAP` | *(on)* | `false` skips recap injection |
-| `WIKI_RECAP_MAX_WORDS` | `350` | Word budget for the injected block |
+| `WIKI_RECAP_MAX_WORDS` | `500` | Word budget for the injected block |
 | `WIKI_RECAP_MIN_CONFIDENCE` | `0.0` | Drop profile facts below this confidence |
 | `WIKI_RECAP_TIMEOUT` | `10` | Seconds before the recap is abandoned |
 | `WIKI_RECAP_PROJECT` | *(auto)* | Override the scoped project (default: git repo name) |

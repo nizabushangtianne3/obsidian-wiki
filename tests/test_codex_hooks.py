@@ -154,7 +154,7 @@ def _vault(tmp_path: Path) -> Path:
 
 def test_session_recap_uses_existing_memory_api(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
-    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self: "# Vault memory\nhello\n"})())
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "# Vault memory\nhello\n"})())
     code, output = _invoke("SessionStart", {}, vault)
     assert code == 0
     assert output["hookSpecificOutput"]["additionalContext"] == "# Vault memory\nhello"
@@ -177,7 +177,7 @@ def test_prompt_includes_raw_and_fallback_and_never_invents_a_page(monkeypatch: 
 
 def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
-    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self: "context"})())
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
     _, output = _invoke("Stop", {"last_assistant_message": "Found a durable fix."}, vault, "capture")
     assert output["decision"] == "block" and "wiki-capture" in output["reason"]
     assert _invoke("Stop", {"stop_hook_active": True}, vault, "capture")[1] == {}
@@ -296,7 +296,7 @@ def test_capture_reports_success_and_explicit_skip_without_false_failures(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
     vault = _vault(tmp_path)
-    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self: "context"})())
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
     _invoke("Stop", {"last_assistant_message": "Found a durable fix."}, vault, "capture")
     assert ch._health(home, vault)["Stop:capture"]["outcome"] == "ok"
     _invoke("Stop", {"last_assistant_message": "SKIP: 本次只有寒暄"}, vault, "capture")

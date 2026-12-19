@@ -576,7 +576,9 @@ def _memory(vault: Path):
 def _recap(payload: dict, vault: Path) -> dict:
     if os.environ.get("WIKI_SESSION_RECAP", "").strip().lower() in ("0", "false", "off", "no"):
         return {}
-    text = _memory(vault).recap().strip()
+    from obsidian_wiki.memory import recap_max_words
+
+    text = _memory(vault).recap(max_words=recap_max_words()).strip()
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
@@ -608,7 +610,9 @@ def _capture(payload: dict, vault: Path) -> dict:
         return {}
     if SKIP_RE.search(str(payload.get("last_assistant_message", ""))[-1200:]):
         return {}
-    recap = _memory(vault).recap().strip()
+    from obsidian_wiki.memory import recap_max_words
+
+    recap = _memory(vault).recap(max_words=recap_max_words()).strip()
     reason = CAPTURE_REASON + (f"\n\nCurrent vault context:\n{recap}" if recap else "")
     return {"decision": "block", "reason": reason}
 

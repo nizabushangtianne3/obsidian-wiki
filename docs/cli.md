@@ -712,7 +712,7 @@ The hook never breaks session startup: a missing vault, a missing install, an em
 | Variable | Default | Effect |
 |---|---|---|
 | `WIKI_SESSION_RECAP` | *(on)* | `false` skips injection for this session |
-| `WIKI_RECAP_MAX_WORDS` | `350` | Word budget for the injected block |
+| `WIKI_RECAP_MAX_WORDS` | `500` | Word budget for the injected block |
 | `WIKI_RECAP_MIN_CONFIDENCE` | `0.0` | Drop profile facts below this confidence |
 | `WIKI_RECAP_TIMEOUT` | `10` | Seconds before the recap is abandoned |
 | `WIKI_PROMPT_RECALL` | *(on once registered)* | `false` silences the opt-in per-prompt recall hook |

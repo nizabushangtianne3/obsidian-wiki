@@ -831,6 +831,34 @@ def test_every_recap_entry_point_shares_one_default_budget() -> None:
     assert inspect.signature(server.http_recap).parameters["max_words"].default == mem.DEFAULT_RECAP_MAX_WORDS
 
 
+def test_recap_budget_reads_one_env_var_from_every_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`WIKI_RECAP_MAX_WORDS` was read by the Claude Code bash hook alone. The
+    CLI hardcoded 400, and the Codex hook never looked at the variable at all,
+    so an operator who lowered the budget still got the old block."""
+    from obsidian_wiki import codex_hooks
+
+    monkeypatch.setenv("WIKI_RECAP_MAX_WORDS", "120")
+    assert mem.recap_max_words() == 120
+
+    # The Codex SessionStart and Stop hooks pass the same budget to the client.
+    seen: list = []
+
+    class _Memory:
+        def recap(self, *, max_words: int = 0) -> str:
+            seen.append(max_words)
+            return "# Vault memory\n"
+
+    monkeypatch.setattr(codex_hooks, "_memory", lambda _: _Memory())
+    codex_hooks._recap({}, None)
+    codex_hooks._capture({"last_assistant_message": "done"}, None)
+    assert seen == [120, 120]
+
+    monkeypatch.setenv("WIKI_RECAP_MAX_WORDS", "not-a-number")
+    assert mem.recap_max_words() == mem.DEFAULT_RECAP_MAX_WORDS
+    monkeypatch.setenv("WIKI_RECAP_MAX_WORDS", "0")
+    assert mem.recap_max_words() == mem.DEFAULT_RECAP_MAX_WORDS
+
+
 def test_recap_shortens_a_thread_like_hot_does_and_keeps_its_origin(vault: Path) -> None:
     """A thread's text is often a whole diagnosis. Replaying it in full every
     session spent the injection budget the newest activity needs, and let the

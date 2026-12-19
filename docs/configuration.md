@@ -79,7 +79,7 @@ Two Claude Code hooks bracket a session. Register them with `obsidian-wiki hooks
 | Variable | What it does | Default |
 |---|---|---|
 | `WIKI_SESSION_RECAP` | `false` skips recap injection for this session | *(on)* |
-| `WIKI_RECAP_MAX_WORDS` | Word budget for the injected block | `350` |
+| `WIKI_RECAP_MAX_WORDS` | Word budget for the injected block | `500` |
 | `WIKI_RECAP_MIN_CONFIDENCE` | Drop profile facts below this confidence | `0.0` |
 | `WIKI_RECAP_TIMEOUT` | Seconds before the recap is abandoned | `10` |
 | `WIKI_RECAP_PROJECT` | Override the project the recap is scoped to (default: git repo name) | *(auto)* |

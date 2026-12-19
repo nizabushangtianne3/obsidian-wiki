@@ -87,6 +87,23 @@ DEFAULT_ACTIVE_THREADS = 7
 DEFAULT_CONTRADICTIONS = 5
 DEFAULT_TODO_STALE_DAYS = 30
 
+
+def recap_max_words() -> int:
+    """The recap budget a caller gets when it does not name one.
+
+    The number lived in three places that disagreed: this module said 500,
+    the Claude Code bash hook defaulted to 350, and the `memory recap` CLI
+    path hardcoded 400. Every entry point now reads the same variable, so one
+    vault injects the same block whichever door the agent came through.
+    """
+    raw = os.environ.get("WIKI_RECAP_MAX_WORDS", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_RECAP_MAX_WORDS
+    return value if value > 0 else DEFAULT_RECAP_MAX_WORDS
+
+
 #: Frontmatter marker proving a file is ours to regenerate. A vault whose
 #: index.md or hot.md predates this module is hand-curated: regenerating it
 #: would reorder or discard someone's work, so we refuse until `memory migrate`

@@ -3462,7 +3462,7 @@ def cmd_memory(args: argparse.Namespace) -> int:
             print(
                 mem.build_recap(
                     vault,
-                    max_words=args.max_words or 400,
+                    max_words=args.max_words or mem.recap_max_words(),
                     min_confidence=args.min_confidence,
                     project=args.project,
                 ),
@@ -4804,7 +4804,11 @@ need quoting: query="how do transformers work".""",
     )
     mm_write.add_argument("--expect-takeaways-sha256", help="current hot.takeaways_sha256 from memory status --json")
     mm_write.add_argument("--operation-id", help="sync only: stable retry identity (same request is a no-op)")
-    mm_write.add_argument("--max-words", type=int, help="word cap for hot/recap (default: OBSIDIAN_HOT_MAX_WORDS or 500)")
+    mm_write.add_argument(
+        "--max-words",
+        type=int,
+        help="word cap for hot/recap (hot: OBSIDIAN_HOT_MAX_WORDS or 500; recap: WIKI_RECAP_MAX_WORDS or 500)",
+    )
     mm_write.add_argument("--check", action="store_true", help="report drift and exit 2 without writing (CI gate)")
 
     mm_recap = mm.add_argument_group("recap")
