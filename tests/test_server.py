@@ -1361,6 +1361,53 @@ def test_source_descriptions_name_the_default_the_lower_layer_uses(client):
         assert "`agent`" in description, f"{where} does not name this tool's own default `agent`"
 
 
+def test_http_and_mcp_doors_agree_on_required_and_defaults(client):
+    """Each MCP tool that has an HTTP route must accept the same request shape.
+
+    `PackRequest.topic` defaulted to `""` while the MCP tool required it: a
+    POST with no topic reached `build_context_pack("")` instead of being
+    rejected the way the MCP caller would have been. The audit below compares
+    every (HTTP body model, MCP tool) pair on the fields they share — both
+    `required` and `default` — and fails on any drift not listed as deliberate.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    pairs = [
+        ("PageWrite", "memory_write"),
+        ("PageWrite", "memory_write_many"),
+        ("PackRequest", "memory_context_pack"),
+        ("ProfileWrite", "memory_profile"),
+        ("TodoWrite", "memory_todo"),
+        ("SyncRequest", "memory_sync"),
+    ]
+    # Defaults that differ on purpose: the HTTP POST routes are write-only and
+    # default to the write action; the MCP tool also serves reads and defaults
+    # to `list`. A new entry here needs the same kind of reason.
+    deliberate = {
+        ("ProfileWrite", "memory_profile", "action"),
+        ("TodoWrite", "memory_todo", "action"),
+    }
+    drift: list[str] = []
+    for model_name, tool_name in pairs:
+        model = getattr(server, model_name)
+        http_required = {k for k, f in model.model_fields.items() if f.is_required()}
+        http_defaults = {k: f.default for k, f in model.model_fields.items() if not f.is_required()}
+        schema = tools[tool_name].input_schema
+        mcp_required = set(schema.get("required") or [])
+        mcp_props = schema.get("properties") or {}
+        mcp_defaults = {k: v.get("default") for k, v in mcp_props.items() if "default" in v}
+        shared = set(mcp_props) & set(model.model_fields)
+        for key in shared:
+            if (key in http_required) != (key in mcp_required):
+                drift.append(f"{tool_name}.{key}: http required={key in http_required} mcp required={key in mcp_required}")
+            if key in http_defaults and key in mcp_defaults and http_defaults[key] != mcp_defaults[key]:
+                if (model_name, tool_name, key) not in deliberate:
+                    drift.append(f"{tool_name}.{key}: http default={http_defaults[key]!r} mcp default={mcp_defaults[key]!r}")
+    assert not drift, "HTTP and MCP doors disagree:\n  " + "\n  ".join(drift)
+
+
 def test_every_model_validate_site_has_a_round_trip_test(client):
     """`model_validate(dict)` is the one constructor that drops keys in silence.
 

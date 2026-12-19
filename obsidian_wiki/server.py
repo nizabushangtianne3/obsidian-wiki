@@ -594,7 +594,7 @@ def write_pages(
 
 
 class PackRequest(BaseModel):
-    topic: str = ""
+    topic: str
     budget: int = 8000
     recent: bool = False
     public_only: bool = False
