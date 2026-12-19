@@ -569,6 +569,23 @@ class SyncRequest(BaseModel):
     fields: dict[str, str] | None = None
 
 
+class SyncIndex(BaseModel):
+    total: int = Field(description="Number of pages in index.md after the rebuild.")
+    added: list[str] = Field(description="Paths that were missing from index.md and are now listed; empty when nothing was new.")
+
+
+class SyncHot(BaseModel):
+    words: int = Field(description="Length of hot.md in CJK-aware words, against the budget hot.md is trimmed to.")
+    takeaways: str = Field(description="hot.md's Key Takeaways prose after this sync. Carry it forward when writing new ones.")
+    takeaways_sha256: str = Field(description="New revision token for `takeaways`. The next memory_sync that replaces them must pass it as expected_takeaways_sha256; a stale one is rejected.")
+
+
+class SyncResult(BaseModel):
+    log_line: str = Field(description="The line appended to log.md, verbatim. Quote it when reporting what was recorded.")
+    index: SyncIndex = Field(description="What the index rebuild did; `added` is what the agent should check to confirm new pages were indexed.")
+    hot: SyncHot = Field(description="The hot cache after this sync, including the new takeaways revision token.")
+
+
 def _scope(user_id: str) -> str:
     """Validate a caller-supplied user_id before it becomes a filename."""
     from obsidian_wiki import memory as mem
@@ -667,7 +684,7 @@ def memory_sync(
     takeaways: Annotated[str, Field(description="Replaces hot.md's Key Takeaways; requires `expected_takeaways_sha256` when prose already exists.")] = "",
     expected_takeaways_sha256: Annotated[str, Field(description="Current `hot.takeaways_sha256` from `memory_recap`, to reject a stale edit.")] = "",
     fields: Annotated[dict[str, str] | None, Field(description="Extra `key=value` fields for the log line.")] = None,
-) -> dict[str, Any]:
+) -> SyncResult:
     """Reconcile the index and hot cache after writes, under one lock."""
     from obsidian_wiki import memory as mem
 
@@ -683,15 +700,15 @@ def memory_sync(
         if exc.code == "unmigrated":
             raise HTTPException(409, str(exc))
         raise HTTPException(400, f"{exc.code}: {exc}")
-    return {
-        "log_line": line,
-        "index": {"total": index.total, "added": list(index.added)},
-        "hot": {
-            "words": hot.words,
-            "takeaways": mem._section_body(hot.text, "Key Takeaways"),
-            "takeaways_sha256": mem._takeaways_revision(hot.text),
-        },
-    }
+    return SyncResult(
+        log_line=line,
+        index=SyncIndex(total=index.total, added=list(index.added)),
+        hot=SyncHot(
+            words=hot.words,
+            takeaways=mem._section_body(hot.text, "Key Takeaways"),
+            takeaways_sha256=mem._takeaways_revision(hot.text),
+        ),
+    )
 
 
 # Annotations let a client auto-approve the read tools and ask before the rest.
@@ -1299,7 +1316,7 @@ def http_memory_sync(body: SyncRequest) -> dict[str, Any]:
         verb=body.verb, takeaways=body.takeaways,
         expected_takeaways_sha256=body.expected_takeaways_sha256,
         fields=body.fields,
-    )
+    ).model_dump()
 
 
 @app.get("/ui", response_class=HTMLResponse)

@@ -1307,6 +1307,48 @@ def test_forget_publishes_its_return_shape(client):
         assert props[name].get("description"), f"memory_forget output {name} has no description"
 
 
+def test_sync_publishes_its_return_shape(client):
+    """`hot.takeaways_sha256` is the credential for the *next* edit.
+
+    memory_recap's description tells the agent to pass its revision token
+    here. But after a successful sync the token has rotated, and only the
+    sync result carries the new one. An agent that cannot see the nested
+    field either calls memory_recap again for no reason or reuses the stale
+    token and gets `takeaways_revision_required`.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    props = (tools["memory_sync"].output_schema or {}).get("properties") or {}
+    for name in ("log_line", "index", "hot"):
+        assert name in props, f"memory_sync output does not declare {name}"
+        assert props[name].get("description"), f"memory_sync output {name} has no description"
+    defs = (tools["memory_sync"].output_schema or {}).get("$defs") or {}
+    hot = (defs.get("SyncHot") or {}).get("properties") or {}
+    for name in ("words", "takeaways", "takeaways_sha256"):
+        assert name in hot, f"memory_sync output hot does not declare {name}"
+        assert hot[name].get("description"), f"memory_sync output hot {name} has no description"
+
+
+def test_sync_returns_the_rotated_revision_to_the_python_caller(client):
+    """The HTTP route converts to a dict; the MCP path must still get a model.
+
+    Both entry points go through `memory_sync`. If the HTTP route's
+    `.model_dump()` were applied inside the function instead, FastAPI would
+    serialize it fine but the MCP tool would publish no output_schema. The
+    contract is: model out of the function, dict at the HTTP boundary.
+    """
+    from obsidian_wiki.server import SyncResult
+
+    result = sys.modules["obsidian_wiki.server"].memory_sync(verb="PROBE")
+    assert isinstance(result, SyncResult)
+    assert len(result.hot.takeaways_sha256) == 64
+    assert result.log_line.endswith("PROBE")
+    assert result.index.added == []
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
