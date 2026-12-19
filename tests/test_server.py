@@ -1288,6 +1288,25 @@ def test_bulk_write_publishes_its_return_shape(client):
         assert props[name].get("description"), f"memory_write_many output {name} has no description"
 
 
+def test_forget_publishes_its_return_shape(client):
+    """`archived_to` is the only way back.
+
+    The tool description says the page is recoverable, but an agent that cannot
+    see where it went has to guess the `_archives/forgotten/<date>/` layout —
+    including the date folder, which changes every day. Guess wrong and the
+    "recoverable" promise is worthless.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    props = (tools["memory_forget"].output_schema or {}).get("properties") or {}
+    for name in ("forgotten", "archived_to"):
+        assert name in props, f"memory_forget output does not declare {name}"
+        assert props[name].get("description"), f"memory_forget output {name} has no description"
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
@@ -1300,12 +1319,12 @@ def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
 
     assert not (tmp_path / path).exists()
     assert "API_FORGET" in (tmp_path / "log.md").read_text() and path in (tmp_path / "log.md").read_text()
-    archived = tmp_path / out["archived_to"]
-    assert out["archived_to"].startswith("_archives/forgotten/") and archived.read_text().endswith("zebra stripes\n")
+    archived = tmp_path / out.archived_to
+    assert out.archived_to.startswith("_archives/forgotten/") and archived.read_text().endswith("zebra stripes\n")
     assert not found()
     # Same page forgotten again the same day keeps both copies.
     (tmp_path / path).write_text("second life")
-    assert server.forget_page(path)["archived_to"] != out["archived_to"]
+    assert server.forget_page(path).archived_to != out.archived_to
 
     (tmp_path / "AGENTS.md").write_text("rules")
     (tmp_path / "concepts" / "node_modules").mkdir()

@@ -228,9 +228,14 @@ def read_page_with_backlinks(
     return ReadResult(**page, backlinks=backlinks[:MAX_BACKLINKS])
 
 
+class ForgetResult(BaseModel):
+    forgotten: str = Field(description="The page you archived, vault-relative.")
+    archived_to: str = Field(description="Where it went: `_archives/forgotten/<date>/<same path>`. Move it back to undo; git still has it.")
+
+
 def forget_page(
     path: Annotated[str, Field(description="Vault-relative path of the page to archive.")],
-) -> dict[str, Any]:
+) -> ForgetResult:
     """Take a page out of the wiki without deleting it.
 
     The page moves to `_archives/forgotten/<date>/<same path>`, which search, the
@@ -249,7 +254,7 @@ def forget_page(
             raise HTTPException(404, str(exc)) from exc
         # So the vault's own log can answer "what happened to this page, and where is it now?"
         mem.append_log(VAULT, "API_FORGET", done)
-    return {"forgotten": done["page"], "archived_to": done["archived_to"]}
+    return ForgetResult(forgotten=done["page"], archived_to=done["archived_to"])
 
 
 def _folded(key: str, value: str) -> str:
