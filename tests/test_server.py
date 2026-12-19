@@ -120,23 +120,21 @@ def test_write_hook_sees_the_metadata_that_will_land(client, tmp_path, monkeypat
     })]
 
 
-def test_memory_write_tool_tells_the_agent_omitted_fields_are_kept():
+def test_memory_write_tool_tells_the_agent_omitted_fields_are_kept(client):
     """The contract lives in the tool description: it is all an agent sees."""
-    import sys
+    import obsidian_wiki.server as server_module
 
-    server = sys.modules["obsidian_wiki.server"]
-    description = next(d for name, _fn, d, _a, _r in server._TOOLS if name == "memory_write")
+    description = next(d for name, _fn, d, _a, _r in server_module._TOOLS if name == "memory_write")
     assert "omit tags, sources or summary to keep" in description
     assert "even an empty one" in description
 
 
-def test_bulk_and_context_pack_tools_state_their_actual_contract():
+def test_bulk_and_context_pack_tools_state_their_actual_contract(client):
     """Both are the agent's usual entry points; a terse description is read as
     "this tool cannot do that" and the agent works around it by hand."""
-    import sys
+    import obsidian_wiki.server as server_module
 
-    server = sys.modules["obsidian_wiki.server"]
-    by_name = {name: d for name, _fn, d, _a, _r in server._TOOLS}
+    by_name = {name: d for name, _fn, d, _a, _r in server_module._TOOLS}
     bulk = by_name["memory_write_many"]
     assert "omit tags, sources or summary" in bulk and "keep the values already on disk" in bulk
     assert "`path`" in bulk
@@ -145,6 +143,27 @@ def test_bulk_and_context_pack_tools_state_their_actual_contract():
     for phrase in ("`budget` tokens", "Chinese", "_raw/", "include_raw=false",
                    "as_of", "metadata_only=true"):
         assert phrase in pack, f"memory_context_pack description lost {phrase!r}"
+
+
+def test_destructive_tools_say_how_to_undo_them(client):
+    """An agent that cannot tell whether an action is reversible plays it safe
+    and does nothing. Each tool that removes something must say what is left and
+    how to get it back, in the description — the docstring is invisible to it."""
+    import obsidian_wiki.server as server_module
+
+    by_name = {name: d for name, _fn, d, _a, _r in server_module._TOOLS}
+
+    forget = by_name["memory_forget"]
+    assert "_archives/forgotten" in forget, "memory_forget does not say where the page goes"
+    assert "restore it by moving it back" in forget
+
+    profile = by_name["memory_profile"]
+    assert "`forget` removes the fact for good" in profile
+    assert "prefer overwriting it with `set`" in profile
+
+    todo = by_name["memory_todo"]
+    assert "only change the row's status" in todo
+    assert "include_closed=true" in todo
 
 
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
