@@ -301,6 +301,65 @@ def test_http_failures_fail_open(fake_server, status, payload, reason):
     assert out["decision"]["sent"] is True  # the backend answered, so the request reached it
 
 
+def test_fail_open_carries_the_backends_own_words_as_detail(fake_server, tmp_path):
+    """`reason` is the enum; `detail` is what tells a bad key from a dead proxy.
+
+    All four fail-open paths used to drop `DecisionError.detail` on the floor,
+    so a caller saw `reason="network"` and nothing else — the exception class
+    that names the actual problem (ConnectionAbortedError vs ConnectionRefusedError
+    vs a proxy's 502 text) never reached them. That is how a 2%-flaky test went
+    undiagnosed for a day: the one field that would have named the cause was
+    discarded one frame before the assertion could read it.
+    """
+    # relevance_gate: the backend's status text comes through verbatim.
+    server = fake_server(lambda body: (401, {"detail": "bad key"}, 0))
+    out = d.relevance_gate("alpha", CANDS, cfg(base_url=server.url), env={d.ENV_KEY: FAKE_KEY})
+    assert out["decision"]["reason"] == "http_401"
+    assert "bad key" in out["decision"]["detail"]
+
+    # ingest_triage and contradiction_screen go through the same `_record`.
+    triage = d.ingest_triage("source text", CANDS, cfg(base_url=server.url), env={d.ENV_KEY: FAKE_KEY})
+    assert triage["decision"]["reason"] == "http_401"
+    assert "bad key" in triage["decision"]["detail"]
+
+    # contradiction_screen resolves the backend per pair; a scripted backend that
+    # fails exercises the per-pair path, which aggregates by reason.
+    class Failing(d.DecisionBackend):
+        name = "typesafe"
+
+        def ask(self, state, questions):
+            raise d.DecisionError("network", "ConnectionAbortedError")
+
+    pairs = d.find_section_pairs(_contra_vault(tmp_path))["pairs"]
+    contra = d.contradiction_screen(pairs, cfg(), backend=Failing())
+    assert contra["decision"]["failed_open"] is True
+    # Per-pair failures aggregate by reason; the first backend's wording of each
+    # reason is kept alongside the count so a caller can name the actual problem.
+    assert contra["decision"]["errors"] == {"network": len(pairs)}
+    assert contra["decision"]["error_details"] == {"network": "ConnectionAbortedError"}
+    assert all(r["decision"]["detail"] == "ConnectionAbortedError" for r in contra["to_read"])
+
+
+def test_fail_open_names_the_exception_class_for_a_network_error():
+    """A `network` verdict without the class name is not actionable.
+
+    `ConnectionRefusedError` means nothing is listening; `ConnectionAbortedError`
+    means something reset the socket mid-request. The fix for each is different,
+    and only `detail` carries the distinction.
+    """
+
+    class Refused(d.DecisionBackend):
+        name = "typesafe"
+
+        def ask(self, state, questions):
+            raise d.DecisionError("network", "ConnectionRefusedError")
+
+    out = d.relevance_gate("alpha", CANDS, cfg(), backend=Refused(), env={d.ENV_KEY: FAKE_KEY})
+    assert out["decision"]["reason"] == "network"
+    assert out["decision"]["detail"] == "ConnectionRefusedError"
+    assert out["decision"]["sent"] is None
+
+
 def test_http_redirect_is_refused_and_key_not_forwarded(fake_server):
     target = fake_server(lambda body: (200, {"model": "m", "answers": {}, "usage": {}}, 0))
 

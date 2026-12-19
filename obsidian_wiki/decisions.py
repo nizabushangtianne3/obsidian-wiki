@@ -294,7 +294,7 @@ class TypeSafeBackend(DecisionBackend):
                 raw = response.read(_MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             detail = ""
-            if exc.code in (400, 422):  # validation errors describe our request, not secrets
+            if 400 <= exc.code < 500:  # 4xx bodies describe our request or key, never secrets
                 try:
                     detail = exc.read(400).decode("utf-8", "replace")
                 except Exception:  # noqa: BLE001 - detail is best effort
@@ -451,6 +451,7 @@ def _record(
     latency_ms: Optional[float] = None,
     failed_open: bool = False,
     reason: Optional[str] = None,
+    detail: str = "",
     usage: Optional[Dict[str, Any]] = None,
     payload: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
@@ -469,6 +470,11 @@ def _record(
         "thresholds": cfg.thresholds(),
         "failed_open": failed_open,
         "reason": reason,
+        # Why the backend failed, in the backend's own words: the HTTP status
+        # text, the exception class, the model's malformed answer. `reason` is
+        # a stable enum for branching; `detail` is what a person reads to tell a
+        # bad key from a network blip from a proxy that resets connections.
+        "detail": detail,
         "usage": usage or {},
         "sent": sent,
         "payload": payload or {},
@@ -596,7 +602,7 @@ def relevance_gate(
     except DecisionError as exc:
         return {"candidates": original, "dropped": [],
                 "decision": _record("relevance_gate", cfg, backend=backend, failed_open=True,
-                                    reason=exc.reason, payload=payload)}
+                                    reason=exc.reason, detail=exc.detail, payload=payload)}
 
     promoted: List[tuple] = []
     rest: List[Dict[str, Any]] = []
@@ -727,9 +733,10 @@ def ingest_triage(
     original = [dict(c) for c in candidates]
 
     def _plain(reason: Optional[str], *, failed: bool = False, be: Optional[DecisionBackend] = None,
-               payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+               payload: Optional[Dict[str, Any]] = None, detail: str = "") -> Dict[str, Any]:
         verdict = "new_page" if not original else "undecided"
-        rec = _record("ingest_triage", cfg, backend=be, failed_open=failed, reason=reason, payload=payload)
+        rec = _record("ingest_triage", cfg, backend=be, failed_open=failed, reason=reason,
+                      detail=detail, payload=payload)
         rec["decided_by"] = "code" if not original else None
         return {"verdict": verdict, "shortlist": original, "skip": [], "decision": rec}
 
@@ -772,7 +779,7 @@ def ingest_triage(
         answer = be.ask(state, questions)
         judged = {pid: _read_choice_pair(answer.answers, f"tri_{pid}", _TRIAGE_OPTIONS, cfg) for pid in pages}
     except DecisionError as exc:
-        return _plain(exc.reason, failed=True, be=backend, payload=payload)
+        return _plain(exc.reason, failed=True, be=backend, payload=payload, detail=exc.detail)
 
     decided: List[tuple] = []
     undecided: List[Dict[str, Any]] = []
@@ -1010,8 +1017,9 @@ def contradiction_screen(
     """
     items = list(pairs)
 
-    def unscreened(reason: Optional[str], failed: bool = False) -> Dict[str, Any]:
+    def unscreened(reason: Optional[str], failed: bool = False, detail: str = "") -> Dict[str, Any]:
         rec = _record("contradiction_screen", cfg, failed_open=failed, reason=reason,
+                      detail=detail,
                       payload={"fields": ["entity_title", "page_title", "heading", "section_text"], "pairs": 0})
         to_read = [{**_strip_text(p), "priority": 3, "decision": None} for p in items]
         return {"to_read": to_read, "skipped": [], "decision": rec}
@@ -1023,7 +1031,7 @@ def contradiction_screen(
     try:
         be = _resolve_backend(cfg, backend, env)
     except DecisionError as exc:
-        return unscreened(exc.reason, failed=True)
+        return unscreened(exc.reason, failed=True, detail=exc.detail)
 
     def ask(i: int) -> Dict[str, Any]:
         pair = items[i]
@@ -1046,7 +1054,7 @@ def contradiction_screen(
             answer = be.ask(state, questions)
             judged = _read_choice_pair(answer.answers, "rel", _CONTRA_OPTIONS, cfg)
         except DecisionError as exc:
-            return {"error": exc.reason}
+            return {"error": exc.reason, "detail": exc.detail}
         return {"judged": judged, "latency_ms": answer.latency_ms, "model": answer.model, "usage": answer.usage}
 
     started = time.perf_counter()
@@ -1061,13 +1069,16 @@ def contradiction_screen(
     to_read: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
     errors: Dict[str, int] = {}
+    error_details: Dict[str, str] = {}  # reason -> the first backend's wording of it
     usage = {"input_tokens": 0, "output_tokens": 0}
     models = set()
     for pair, res in zip(items, results):
         row = _strip_text(pair)
         if "error" in res:
             errors[res["error"]] = errors.get(res["error"], 0) + 1
-            to_read.append({**row, "priority": 3, "decision": {"failed_open": True, "reason": res["error"]}})
+            error_details.setdefault(res["error"], res.get("detail", ""))
+            to_read.append({**row, "priority": 3, "decision": {
+                "failed_open": True, "reason": res["error"], "detail": res.get("detail", "")}})
             continue
         j = res["judged"]
         models.add(res["model"])
@@ -1096,5 +1107,6 @@ def contradiction_screen(
     if all_failed and not all(r.startswith("http_") or r in _POST_RESPONSE for r in errors):
         rec["sent"] = None  # every call errored; whether any reached the backend is unknown
     rec["errors"] = errors
+    rec["error_details"] = error_details
     rec["counts"] = {"pairs": len(items), "to_read": len(to_read), "skipped": len(skipped)}
     return {"to_read": to_read, "skipped": skipped, "decision": rec}

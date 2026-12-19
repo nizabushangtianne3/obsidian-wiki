@@ -100,6 +100,12 @@ record with `failed_open: true` and a `reason`:
 `invalid_response` (not JSON, no `answers`), `invalid_answer` (wrong type, missing question,
 probability out of range).
 
+`reason` is a stable enum for branching. The record also carries `detail`: what the backend actually
+said, in its own words — the HTTP status text, the exception class name (`ConnectionAbortedError`,
+`ConnectionRefusedError`), the model's malformed answer. It is empty when there is nothing to say.
+Read `detail` to tell a bad key from a network blip from a proxy that resets connections; read
+`reason` to decide what to do.
+
 There are no retries. A failed call costs one timeout at most and the work goes on without the
 decision. None of the decision functions writes to the vault, and a test checks that every file is
 byte-identical after all three checks run.
@@ -118,6 +124,7 @@ Every result carries a `decision` record:
   "thresholds": {"act": 0.9, "confirm": 0.5},
   "failed_open": false,
   "reason": null,
+  "detail": "",
   "usage": {"input_tokens": 512, "output_tokens": 24},
   "sent": true,
   "payload": {"fields": ["query", "title", "summary", "tags"], "pages": 6, "withheld_pii": 0}
