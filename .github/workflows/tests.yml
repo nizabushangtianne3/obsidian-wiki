@@ -5,6 +5,10 @@ on:
   push:
     branches:
       - main
+  # Forks get their Actions disabled by GitHub after inactivity, and
+  # re-enabling does not replay past pushes. Without a manual trigger there
+  # is no way to put a given commit under CI again.
+  workflow_dispatch:
 
 permissions:
   contents: read
