@@ -210,4 +210,5 @@ You have long-term memory through the \`wiki-memory\` MCP tools.
 - When \`memory_search\` returns more than you can read, call \`memory_context_pack\` for a token-bounded bundle of the relevant pages and body excerpts; it includes the rough \`_raw/\` evidence by default and works for Chinese.
 - When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with \`memory_write\` using category \`_raw\`, then call \`memory_sync\`. Use \`memory_write_many\` to save several pages in one call; all are checked first, so one bad page rejects the batch.
 - Record stable facts about me with \`memory_profile\` (action \`set\`) only when I state them; track unfinished work with \`memory_todo\`.
+- When a page is obsolete but must stay recoverable, archive it with \`memory_forget\` rather than deleting it; it leaves search and the graph, then call \`memory_sync\`.
 - Never write secrets or credentials to memory.`

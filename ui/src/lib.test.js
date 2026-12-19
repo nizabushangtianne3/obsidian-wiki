@@ -77,7 +77,7 @@ test('agent instructions name every tool the server registers', async () => {
   // agent will not reach for, however well its own description is written.
   for (const tool of [
     'memory_recap', 'memory_search', 'memory_read', 'memory_write',
-    'memory_write_many', 'memory_context_pack', 'memory_sync',
+    'memory_write_many', 'memory_forget', 'memory_context_pack', 'memory_sync',
     'memory_profile', 'memory_todo',
   ]) {
     assert.ok(AGENT_INSTRUCTIONS.includes(`\`${tool}\``), `instructions never mention ${tool}`)

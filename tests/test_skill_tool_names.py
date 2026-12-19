@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOL_RE = re.compile(r"`(memory_[a-z_]+)`")
 
 #: Tools a skill must name, because its job cannot be done without them.
+#: `test_required_tools_are_all_registered` checks every name here against the
+#: server: a hand-written list is exactly where a rename or a dropped tool hides.
 REQUIRED = {
     "wiki-capture": {"memory_write", "memory_write_many", "memory_sync"},
     "wiki-context-pack": {"memory_context_pack"},
@@ -64,3 +66,39 @@ def test_skills_name_the_tools_their_job_requires() -> None:
     }
     missing = {skill: names for skill, names in missing.items() if names}
     assert not missing, f"skills do not name the tools they need: {missing}"
+
+
+def test_required_tools_are_all_registered() -> None:
+    """The requirement list is hand-written, so it can name a tool that is gone.
+
+    Without this check, renaming a tool turns its requirement into a permanent
+    failure that nobody can fix without also editing this file.
+    """
+    registered = _registered_tools()
+    unknown = {
+        skill: sorted(tools - registered)
+        for skill, tools in REQUIRED.items()
+        if tools - registered
+    }
+    assert not unknown, f"REQUIRED names tools the server does not register: {unknown}"
+
+
+def test_webui_instructions_name_every_tool_the_server_registers() -> None:
+    """The WebUI's copyable agent instructions are a third surface, not a skill.
+
+    Its own Node test checks a hand-written list of names, which is how
+    `memory_forget` came to be missing from both the instructions and that list
+    at once. Reading `_TOOLS` here is the check that cannot drift.
+    """
+    source = ROOT / "ui" / "src" / "lib.js"
+    text = source.read_text(encoding="utf-8")
+    start = text.index("AGENT_INSTRUCTIONS")
+    # The value is a template literal, so it is full of escaped backticks. Cut
+    # at the next top-level `export` instead of trying to find the closing one.
+    following = text.find("\nexport ", start + 1)
+    block = text[start:] if following == -1 else text[start:following]
+    # Inside the template literal every backtick is escaped, so unescape before
+    # looking for the `tool` form the agent actually reads.
+    block = block.replace("\\`", "`")
+    missing = sorted(name for name in _registered_tools() if f"`{name}`" not in block)
+    assert not missing, f"WebUI instructions never mention: {missing}"
