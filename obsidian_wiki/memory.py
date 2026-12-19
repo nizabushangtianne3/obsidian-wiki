@@ -60,7 +60,7 @@ TODOS_REL = "_meta/todos.md"
 _SCOPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 #: Directories that hold staging, archives, or tool state rather than pages.
-SKIP_DIRS = VAULT_SKIP_DIRS | {"_readouts", "_meta"}
+SKIP_DIRS = VAULT_SKIP_DIRS
 #: Root files that are the memory surface itself, not catalog entries.
 SKIP_FILES = frozenset({
     "index.md", "log.md", "hot.md", "_insights.md",

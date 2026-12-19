@@ -37,13 +37,12 @@ from obsidian_wiki.trust import (
     validate_trust_metadata,
 )
 
-#: `_meta` holds the memory module's own state — the owner profile, the todo
-#: table, facts, the trust ledger. `memory.SKIP_DIRS` already excludes it, so
-#: the files are written and read without ever being treated as pages. Lint was
-#: built on a separate list that forgot the directory, so it reported the todo
-#: table as a page with no summary and no links — a tool flagging its own
-#: generated output.
-SKIP_DIRS = VAULT_SKIP_DIRS | {"_bootstrap", "_meta"}
+#: Tool state (`_meta`, `_readouts`) lives in `vault.SKIP_DIRS`, shared with
+#: every other reader. `_bootstrap` is different: those are installed copies of
+#: skills and instructions, so they *are* graph pages — `duplicate_stems` reads
+#: them through `iter_graph_pages` and must keep doing so — but they are not
+#: authored knowledge, so the page-health rules leave them alone.
+SKIP_DIRS = VAULT_SKIP_DIRS | {"_bootstrap"}
 REQUIRED_FRONTMATTER = (
     "title",
     "category",

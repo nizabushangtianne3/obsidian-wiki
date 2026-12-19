@@ -107,7 +107,7 @@ def _page_slug(path: Path, root: Path) -> str:
 #: Directories that hold staging / archive / config material, not knowledge.
 #: Dot-prefixed paths (`.venv`, `.git`) are skipped wholesale by `is_wiki_page`;
 #: this list also covers the non-hidden equivalents (`venv/`, `node_modules/`).
-SKIP_DIRS = VAULT_SKIP_DIRS | {"_meta", "_readouts"}
+SKIP_DIRS = VAULT_SKIP_DIRS
 
 #: `_raw` holds the un-promoted rough notes an ingest works from. It is skipped
 #: for graph analysis (its pages are not yet knowledge pages), but a search may

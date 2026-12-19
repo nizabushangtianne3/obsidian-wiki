@@ -28,7 +28,7 @@ from obsidian_wiki.temporal import current_entries, parse_date, superseded_targe
 DEFAULT_BUDGET = 8_000
 MIN_BUDGET = 256
 MAX_BUDGET = 100_000
-SKIP_DIRS = VAULT_SKIP_DIRS | {"_readouts"}
+SKIP_DIRS = VAULT_SKIP_DIRS
 SKIP_FILES = frozenset({"AGENTS.md", "CLAUDE.md", "GEMINI.md", "hot.md", "index.md", "log.md", "_insights.md"})
 BLOCKED_PUBLIC_TAGS = frozenset({"visibility/internal", "visibility/pii"})
 TIER_ORDER = {"core": 0, "supporting": 1, "peripheral": 2}

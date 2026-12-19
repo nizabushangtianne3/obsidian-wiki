@@ -16,10 +16,22 @@ from typing import Iterable
 #: Staging, archive, and tool-owned directories that never hold knowledge pages.
 #: Dot-prefixed paths (`.venv`, `.git`, `.obsidian`) are skipped wholesale by
 #: `iter_md`; this list adds the non-hidden equivalents.
+#:
+#: This is the single source of truth. Six modules used to keep their own copy
+#: and add a directory here or there, which is how `context_pack` ended up
+#: packaging the todo table as page content while `memory` and `lint` skipped
+#: it. A directory that is tool state belongs in this set, not in a caller's
+#: private addition.
 SKIP_DIRS = frozenset({
     "_raw", "_archived", "_staging", "_archives",
     # A folder's split index files (memory.INDEX_SPLIT_DIR): catalogs, not pages.
     "_index",
+    # `memory`'s own state: owner profile, todo table, facts, trust ledger.
+    # Written by `memory todo` / `memory profile`, never by an author.
+    "_meta",
+    # Voice and fact-check output (`voice check _readouts/post.md`): drafts
+    # produced from pages, not knowledge in their own right.
+    "_readouts",
     ".obsidian", ".git", "venv", "node_modules", "__pycache__",
 })
 

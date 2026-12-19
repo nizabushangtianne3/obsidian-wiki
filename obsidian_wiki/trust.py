@@ -27,6 +27,9 @@ from obsidian_wiki.vault import SKIP_DIRS, iter_md, okignore_patterns, okignored
 TRUST_LEDGER_RELATIVE_PATH = Path("_meta/trust-ledger.json")
 TRUST_LEDGER_SCHEMA_VERSION = 1
 TRUST_REVIEW_METHOD = "manual-lineage-and-claim-coverage-v1"
+#: `_bootstrap/` holds installed copies of skills and instructions. They are
+#: graph pages — lint checks them for duplicate stems — but they are not
+#: authored knowledge, so they stay out of the trust ledger.
 TRUST_SKIP_DIRS = SKIP_DIRS | {"_bootstrap"}
 TRUST_RESERVED_STEMS = frozenset({"index", "log", "hot", "_insights"})
 ALLOWED_LIFECYCLES = frozenset({"draft", "reviewed", "verified", "disputed", "archived"})
