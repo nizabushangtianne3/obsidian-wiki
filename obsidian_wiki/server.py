@@ -420,7 +420,10 @@ def require_write_key(request: Request) -> None:
 
 class PageWrite(BaseModel):
     title: str
-    category: str = "concepts"
+    # No default: `memory_write` requires it, and a bulk page that quietly lands
+    # in `concepts/` because the caller forgot the field is misplaced in a way
+    # nothing reports — the write succeeds, the page is just in the wrong folder.
+    category: str
     content: str
     tags: list[str] | None = None
     sources: list[str] | None = None

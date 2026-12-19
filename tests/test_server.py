@@ -1134,6 +1134,42 @@ def test_bulk_write_is_a_write_tool_only(client):
     assert "memory_write_many" in names(server.mcp) and "memory_write_many" not in names(server.mcp_read)
 
 
+def test_bulk_and_single_write_require_the_same_fields(client):
+    """Two doors to one operation must not disagree about what is mandatory.
+
+    `memory_write` required `category`; the bulk form defaulted it to
+    "concepts". A caller who forgot the field on a `_raw/` note got a page in
+    the wrong folder, and the write reported success.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    single = tools["memory_write"].input_schema
+    bulk_page = tools["memory_write_many"].input_schema["properties"]["pages"]["items"]
+    bulk_page = bulk_page.get("$defs", {}).get("PageWrite") or _resolve_page_write(
+        tools["memory_write_many"].input_schema, bulk_page
+    )
+
+    single_required = set(single.get("required", []))
+    bulk_required = set(bulk_page.get("required", []))
+    assert single_required == bulk_required, (
+        f"memory_write requires {sorted(single_required)} but a bulk page requires {sorted(bulk_required)}"
+    )
+
+
+def _resolve_page_write(schema: dict, item: dict) -> dict:
+    """Follow `#/$defs/PageWrite` to the definition it points at."""
+    ref = item.get("$ref", "")
+    if not ref.startswith("#/"):
+        return item
+    node = schema
+    for part in ref[2:].split("/"):
+        node = node[part]
+    return node
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
