@@ -814,6 +814,9 @@ def test_every_recap_entry_point_shares_one_default_budget() -> None:
     import importlib
     import os
 
+    pytest.importorskip("fastapi", reason="the server entry points need the [server] extra")
+    pytest.importorskip("mcp", reason="the server entry points need the [server] extra")
+
     from obsidian_wiki.client import Memory
 
     assert inspect.signature(mem.build_recap).parameters["max_words"].default == mem.DEFAULT_RECAP_MAX_WORDS

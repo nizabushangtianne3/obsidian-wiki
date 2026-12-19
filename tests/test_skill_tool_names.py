@@ -31,18 +31,12 @@ REQUIRED = {
 
 
 def _registered_tools() -> set[str]:
-    import os
+    # Not `server._TOOLS`: importing server needs the [server] extra, and this
+    # is a documentation contract that has to be checked on a core-only install
+    # too (which is exactly what CI is). `server` asserts its own table matches.
+    from obsidian_wiki.tool_names import MEMORY_TOOL_NAMES
 
-    previous = os.environ.get("WIKI_ALLOW_ANONYMOUS")
-    os.environ["WIKI_ALLOW_ANONYMOUS"] = "1"
-    try:
-        from obsidian_wiki import server
-    finally:
-        if previous is None:
-            os.environ.pop("WIKI_ALLOW_ANONYMOUS", None)
-        else:
-            os.environ["WIKI_ALLOW_ANONYMOUS"] = previous
-    return {spec[0] for spec in server._TOOLS}
+    return set(MEMORY_TOOL_NAMES)
 
 
 def _skill_text(name: str) -> str:
@@ -102,3 +96,36 @@ def test_webui_instructions_name_every_tool_the_server_registers() -> None:
     block = block.replace("\\`", "`")
     missing = sorted(name for name in _registered_tools() if f"`{name}`" not in block)
     assert not missing, f"WebUI instructions never mention: {missing}"
+
+
+def test_tool_names_match_the_servers_tool_table() -> None:
+    """`MEMORY_TOOL_NAMES` is the dependency-free copy of `server._TOOLS`.
+
+    The `assert` in server.py only runs when server is imported, which a
+    core-only install never does — so this reads the table out of the source
+    instead. A tool added to one and not the other must fail here.
+    """
+    import ast
+
+    from obsidian_wiki.tool_names import MEMORY_TOOLS
+
+    source = (ROOT / "obsidian_wiki" / "server.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    table = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "_TOOLS" for target in node.targets
+        ):
+            table = node.value
+            break
+    assert table is not None, "server._TOOLS not found"
+
+    declared: list[tuple[str, bool]] = []
+    for entry in table.elts:  # (name, function, description, annotations, read-only?)
+        name = entry.elts[0].value
+        reads = entry.elts[4].value
+        declared.append((name, reads))
+
+    assert declared == list(MEMORY_TOOLS), (
+        f"server._TOOLS and tool_names.MEMORY_TOOLS disagree: {declared}"
+    )

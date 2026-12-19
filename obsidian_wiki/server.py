@@ -46,6 +46,7 @@ from obsidian_wiki.page_names import page_path, page_stem
 from obsidian_wiki import sync as vault_sync
 from obsidian_wiki.sync import _git
 from obsidian_wiki.memory import DEFAULT_RECAP_MAX_WORDS, atomic_write, parse_frontmatter
+from obsidian_wiki import tool_names
 from obsidian_wiki.vault import (
     FRONTMATTER_RE, iter_md, iter_md_under, okignore_patterns, okignored, split_frontmatter,
 )
@@ -971,6 +972,14 @@ def _build_mcp(read_only: bool) -> MCPServer:
         if reads or not read_only:
             server.tool(name=name, description=description, annotations=annotations)(_surface_errors(fn))
     return server
+
+
+# The names above are promised to agents by skills and by the WebUI
+# instructions; `tool_names` is the copy a core-only install can import. Fail at
+# import rather than let a rename land in one table and not the other.
+assert [(name, reads) for name, _fn, _desc, _ann, reads in _TOOLS] == list(tool_names.MEMORY_TOOLS), (
+    "server._TOOLS and tool_names.MEMORY_TOOLS disagree"
+)
 
 
 # Two servers rather than a per-call check: a read-only caller never even sees a

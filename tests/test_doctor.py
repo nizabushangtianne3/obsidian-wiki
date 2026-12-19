@@ -84,7 +84,11 @@ def test_doctor_json_clean_install(tmp_path: Path) -> None:
     data = json.loads(proc.stdout)
     assert data["status"] == "pass"
     assert any(check["name"] == "manifest-json" and check["status"] == "pass" for check in data["checks"])
-    assert any(check["name"] == "package-modules" and check["status"] == "pass" for check in data["checks"])
+    # `pass` when the [server] extra is installed, `info` on a core-only
+    # install (the extra's deps are absent by design). Either is healthy;
+    # `fail` is the only outcome that means a broken install.
+    modules = [c for c in data["checks"] if c["name"] == "package-modules"]
+    assert modules and modules[0]["status"] in ("pass", "info"), modules
 
 
 def test_doctor_names_a_package_module_that_fails_to_import(tmp_path: Path, monkeypatch) -> None:
@@ -111,6 +115,111 @@ def test_doctor_names_a_package_module_that_fails_to_import(tmp_path: Path, monk
     # The broken module is named, and so is any module that imports it.
     assert "lint" in check["detail"] and "archived_names" in check["detail"]
     assert "reinstall" in check["hint"]
+
+
+def test_doctor_treats_a_missing_optional_extra_as_info_not_fail(monkeypatch) -> None:
+    """The core wheel is dependency-free on purpose; `fastapi`/`mcp` arrive
+    only with `[server]`. On a core-only install `server` and `oauth` cannot
+    import, and that is a feature the user has not installed — not a broken
+    package. Reporting it as `fail` made `doctor` exit 1 on every such install
+    and told the user to reinstall for nothing."""
+    import importlib
+
+    from obsidian_wiki.cli import _package_modules_check
+
+    real_import_module = importlib.import_module
+
+    def missing_server_extra(name, *args, **kwargs):
+        if name == "obsidian_wiki.server":
+            raise ModuleNotFoundError("No module named 'fastapi'", name="fastapi")
+        if name == "obsidian_wiki.oauth":
+            raise ModuleNotFoundError("No module named 'mcp'", name="mcp")
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", missing_server_extra)
+
+    check = _package_modules_check()
+
+    assert check["status"] == "info"
+    assert "server needs fastapi" in check["detail"]
+    assert "oauth needs mcp" in check["detail"]
+    assert "[server]" in check["hint"]
+    assert "reinstall" not in check["detail"]
+
+
+def test_doctor_still_fails_on_a_missing_internal_module(monkeypatch) -> None:
+    """Positive control for the test above: a `ModuleNotFoundError` for one of
+    *this package's* modules is real breakage and must stay `fail`, so the
+    optional-extra carve-out cannot be widened into a blanket downgrade."""
+    import importlib
+
+    from obsidian_wiki.cli import _package_modules_check
+
+    real_import_module = importlib.import_module
+
+    def missing_internal_module(name, *args, **kwargs):
+        if name == "obsidian_wiki.lint":
+            raise ModuleNotFoundError("No module named 'obsidian_wiki.missing_helper'", name="obsidian_wiki.missing_helper")
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", missing_internal_module)
+
+    check = _package_modules_check()
+
+    assert check["status"] == "fail"
+    assert "lint" in check["detail"]
+    assert "reinstall" in check["hint"]
+
+
+def test_optional_extra_roots_match_top_level_imports() -> None:
+    """`_OPTIONAL_EXTRA_ROOTS` is a hand-written list, so it can silently go
+    stale. Derive the truth from the source instead: every third-party package
+    imported at module top level (not inside a function) must be registered,
+    and everything registered must actually be imported that way."""
+    import ast
+    import importlib.util
+    import sys
+
+    from obsidian_wiki import cli
+    import obsidian_wiki
+
+    # sys.stdlib_module_names only exists on 3.10+; the suite still runs on 3.9.
+    # Fall back to "does it import from the stdlib directory or as a builtin",
+    # which needs no hand-maintained list.
+    stdlib_names = getattr(sys, "stdlib_module_names", None)
+    stdlib_dir = os.path.normcase(os.path.dirname(os.__file__))
+
+    def is_stdlib(root: str) -> bool:
+        if stdlib_names is not None:
+            return root in stdlib_names
+        if root in sys.builtin_module_names:
+            return True
+        spec = importlib.util.find_spec(root)
+        origin = getattr(spec, "origin", None) if spec is not None else None
+        if not origin or origin == "built-in":
+            return spec is None  # not importable here is not a third-party dependency
+        return os.path.normcase(os.path.dirname(origin)) == stdlib_dir
+
+    top_level_third_party: set[str] = set()
+    for source_path in Path(obsidian_wiki.__file__).parent.glob("*.py"):
+        tree = ast.parse(source_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            targets: list[str] = []
+            if isinstance(node, ast.Import):
+                targets = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                targets = [node.module]
+            for target in targets:
+                root = target.split(".", 1)[0]
+                if root == "obsidian_wiki" or is_stdlib(root):
+                    continue
+                top_level_third_party.add(root)
+
+    assert top_level_third_party == set(cli._OPTIONAL_EXTRA_ROOTS), (
+        "top-level third-party imports and _OPTIONAL_EXTRA_ROOTS disagree: "
+        f"unregistered={sorted(top_level_third_party - set(cli._OPTIONAL_EXTRA_ROOTS))} "
+        f"stale={sorted(set(cli._OPTIONAL_EXTRA_ROOTS) - top_level_third_party)}"
+    )
 
 
 def test_doctor_reports_installed_skills_that_differ_from_the_package(tmp_path: Path) -> None:

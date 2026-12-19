@@ -992,6 +992,12 @@ def _package_modules_check() -> dict[str, str]:
     place that is run after an upgrade, so it is where that belongs.
     `server` refuses to import without an API key by design; that is not a
     packaging fault, so it is probed with the key it asks for.
+
+    A module can also fail because its third-party dependency is an optional
+    extra (`[server]` ships `fastapi` and `mcp`; the core wheel is deliberately
+    dependency-free). That is a feature the user has not installed, not a
+    broken install, so it is reported as `info` with the install hint instead
+    of `fail` — otherwise every core-only install is told to reinstall.
     """
     import importlib
     import pkgutil
@@ -999,12 +1005,18 @@ def _package_modules_check() -> dict[str, str]:
     import obsidian_wiki
 
     failures: list[str] = []
+    optional: list[str] = []
     for module in pkgutil.iter_modules(obsidian_wiki.__path__):
         previous = os.environ.get("WIKI_ALLOW_ANONYMOUS")
         try:
             if module.name == "server":
                 os.environ["WIKI_ALLOW_ANONYMOUS"] = "1"
             importlib.import_module(f"obsidian_wiki.{module.name}")
+        except ModuleNotFoundError as exc:
+            if exc.name and _is_optional_extra_dependency(exc.name):
+                optional.append(f"{module.name} needs {exc.name}")
+                continue
+            failures.append(f"{module.name}: {type(exc).__name__}: {exc}")
         except Exception as exc:  # a broken module must not take doctor down with it
             failures.append(f"{module.name}: {type(exc).__name__}: {exc}")
         finally:
@@ -1020,12 +1032,31 @@ def _package_modules_check() -> dict[str, str]:
             "detail": f"{len(failures)} package module(s) fail to import: " + "; ".join(failures[:4]),
             "hint": "the installed copy is incomplete or out of step with its own modules; reinstall obsidian-wiki",
         }
+    if optional:
+        return {
+            "name": "package-modules",
+            "status": "info",
+            "detail": "all core modules import; optional extra not installed: " + "; ".join(optional[:4]),
+            "hint": _server_extra_hint(),
+        }
     return {
         "name": "package-modules",
         "status": "pass",
         "detail": "all bundled modules import",
         "hint": "",
     }
+
+
+# Third-party packages that a module imports at top level and that only arrive
+# with an optional extra (`[project.optional-dependencies].server`). The other
+# extras are imported lazily inside the functions that use them, so they never
+# reach this check. Guarded by test_optional_extra_roots_match_top_level_imports.
+_OPTIONAL_EXTRA_ROOTS = frozenset({"mcp", "fastapi", "pydantic", "starlette"})
+
+
+def _is_optional_extra_dependency(module_name: str) -> bool:
+    """Whether a missing import belongs to an optional extra rather than to this package."""
+    return module_name.split(".", 1)[0] in _OPTIONAL_EXTRA_ROOTS
 
 
 def _skill_content_check(agent_summaries: list[str]) -> dict[str, str]:
