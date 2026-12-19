@@ -1193,6 +1193,31 @@ def test_every_tool_parameter_carries_a_description(client):
     assert not missing, f"parameters with no description: {missing}"
 
 
+def test_every_tool_publishes_a_typed_output_schema(client):
+    """A tool whose output schema is the bare `{"type": "object"}` shell publishes nothing.
+
+    That shell is what the SDK emits for a function annotated `-> dict[str, Any]`.
+    Ten of the ten tools returned it when this was written. Each one now has a
+    Pydantic return model; this test is the gate that keeps the eleventh tool
+    from quietly shipping a shell again, and that catches a model whose every
+    field was dropped in a refactor. It reads the real `mcp.list_tools`, not a
+    hand-kept list of tool names, so a tool added later is covered the day it
+    is registered.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    shells = []
+    for tool in anyio.run(server.mcp.list_tools):
+        schema = tool.output_schema or {}
+        typed = len(schema.get("properties") or {})
+        for definition in (schema.get("$defs") or {}).values():
+            typed += len(definition.get("properties") or {})
+        if typed == 0:
+            shells.append(tool.name)
+    assert not shells, f"tools whose output_schema is still the empty shell: {shells}"
+
+
 def test_search_publishes_its_return_shape(client):
     """An output schema with no properties tells the agent nothing about the reply.
 
