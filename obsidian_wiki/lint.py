@@ -117,6 +117,10 @@ _DATE_HINT_RE = re.compile(r"\b(?:19|20)\d{2}\b|\bas of\b", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^(#{1,6})\s")
 _FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+# The parameter-tag names an agent's pasted tool call leaves in a page body.
+# Matched only in the first 500 characters of the body, after `strip_code`, so
+# a concept page that *teaches* the shape in a code span or a fence stays clean.
+_PASTED_TOOL_CALL_RE = re.compile(r"</arg_key>|<arg_value>")
 _DATED_STEM_RE = re.compile(r"^(?:19|20)\d{2}-\d{2}")
 
 
@@ -353,6 +357,22 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
         nested_hidden = sorted(set(_FIELD_RE.findall(nested_match.group(0))))
     else:
         nested_line, nested_hidden = 0, []
+    # A serialized page instead of a page: the second block's `---` is followed
+    # by the two characters `\` and `n` rather than a newline, so the nested
+    # check above cannot see it. Three real pages were written this way (an agent
+    # pasted a tool call's arguments into `content`); their real metadata sat
+    # in the body as literal text and only `unsearchable_raw_notes` hinted at
+    # it. Report the shape directly, with the reason, so the fix is "decode the
+    # string" rather than "guess why summary is empty".
+    escaped_reason = ""
+    if frontmatter:
+        body_head = body.lstrip("\n")
+        if body_head.startswith("---\\n") or body_head.startswith("---\\"):
+            escaped_reason = "escaped frontmatter"
+        elif body_head.startswith('{"content"'):
+            escaped_reason = "serialized tool call"
+        elif _PASTED_TOOL_CALL_RE.search(strip_code(body_head[:500])):
+            escaped_reason = "serialized tool call"
     relative_parts = path.relative_to(vault).parts
     dated_page = relative_parts[0] == "journal" or bool(_DATED_STEM_RE.match(path.stem))
     undated = (
@@ -402,6 +422,7 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
         "anchors": anchors,
         "nested_frontmatter_line": nested_line,
         "nested_frontmatter_hidden": nested_hidden,
+        "escaped_frontmatter_reason": escaped_reason,
         "headings": {_norm_anchor(h) for h in _HEADING_TEXT_RE.findall(stripped_body)},
         "block_ids": set(_BLOCK_ID_RE.findall(stripped_body)),
         "path": relative.as_posix(),
@@ -500,6 +521,7 @@ def lint_vault(
 
     missing_frontmatter = []
     nested_frontmatter = []
+    escaped_frontmatter = []
     confidence_missing_fields = []
     trust_metadata_errors = []
     for page in pages:
@@ -512,6 +534,10 @@ def lint_vault(
                     "line": page["nested_frontmatter_line"],
                     "hidden": page["nested_frontmatter_hidden"],
                 }
+            )
+        if page["escaped_frontmatter_reason"]:
+            escaped_frontmatter.append(
+                {"page": page["path"], "reason": page["escaped_frontmatter_reason"]}
             )
         missing = [field for field in REQUIRED_FRONTMATTER if field not in page["fields"]]
         if missing:
@@ -832,6 +858,7 @@ def lint_vault(
         "broken_heading_anchors": broken_heading_anchors,
         "missing_frontmatter": missing_frontmatter,
         "nested_frontmatter": sorted(nested_frontmatter, key=lambda item: item["page"]),
+        "escaped_frontmatter": sorted(escaped_frontmatter, key=lambda item: item["page"]),
         "duplicate_titles": duplicate_titles,
         "duplicate_stems": duplicate_stems,
         "missing_summaries": sorted(missing_summaries),
@@ -887,6 +914,7 @@ def lint_vault(
         counts["broken_links"]
         or counts["missing_frontmatter"]
         or counts["nested_frontmatter"]
+        or counts["escaped_frontmatter"]
         or counts["trust_metadata_errors"]
         or counts["temporal_errors"]
         or trust_fails

@@ -320,6 +320,96 @@ def test_lint_does_not_mistake_rules_or_code_for_a_second_block(tmp_path: Path) 
     assert any(item["page"] == "concepts/rule-only.md" for item in report["findings"]["missing_frontmatter"]), \
         "the rule-only page is reported for what it is: no frontmatter"
 
+
+def test_lint_reports_a_serialized_page_hidden_in_the_body_and_fails(tmp_path: Path) -> None:
+    """A page whose second frontmatter block carries literal `\\n` is invisible
+    to the nested-block check.
+
+    Three real pages were written by an agent that pasted a tool call's
+    arguments into `content`: a complete shell header, then the real page as a
+    JSON string whose every newline was the two characters `\\` and `n`. The
+    nested check needs a real newline after `---`, so it matched nothing; the
+    only trace was `unsearchable_raw_notes`, which says "summary is empty", not
+    "this page is corrupt". Report the shape and the reason.
+    """
+    vault = tmp_path / "vault"
+    page = _page(vault, "concepts/buried.md", tags="[test]")
+    shell = (
+        "---\ntitle: Buried\ncategory: concepts\ntags: []\nsources: []\nsummary:\n"
+        "created: 2026-12-20\nupdated: 2026-12-20\n---\n\n"
+    )
+    page.write_text(
+        shell + '---\\ntitle: Buried\\ncategory: concepts\\n---\\n\\nReal body.\\n',
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["status"] == "fail"
+    assert report["findings"]["nested_frontmatter"] == [], \
+        "the nested check must stay silent: this block has no real newline to match"
+    assert report["findings"]["escaped_frontmatter"] == [
+        {"page": "concepts/buried.md", "reason": "escaped frontmatter"}
+    ]
+
+
+def test_lint_reports_a_pasted_tool_call_body_and_fails(tmp_path: Path) -> None:
+    """The other two shapes from the same incident: a JSON body, and XML tags."""
+    vault = tmp_path / "vault"
+    json_page = _page(vault, "concepts/as-json.md", tags="[test]")
+    json_page.write_text(
+        "---\ntitle: As JSON\ncategory: concepts\ntags: []\nsources: []\nsummary:\n"
+        "created: 2026-12-20\nupdated: 2026-12-20\n---\n\n"
+        '{"content":"body","path":"concepts/as-json.md","upsert":true}\n',
+        encoding="utf-8",
+    )
+    tagged = _page(vault, "concepts/as-xml.md", tags="[test]")
+    tagged.write_text(
+        "---\ntitle: As XML\ncategory: concepts\ntags: []\nsources: []\nsummary:\n"
+        "created: 2026-12-20\nupdated: 2026-12-20\n---\n\n"
+        '"path":"concepts/as-xml.md","summary</arg_key><arg_value>Body.</arg_value>\n',
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["escaped_frontmatter"] == [
+        {"page": "concepts/as-json.md", "reason": "serialized tool call"},
+        {"page": "concepts/as-xml.md", "reason": "serialized tool call"},
+    ]
+
+
+def test_lint_leaves_prose_that_quotes_the_escape_sequence_alone(tmp_path: Path) -> None:
+    """A page that *teaches* `---\\n` (it quotes the frontmatter regex) is prose.
+
+    The guard looks at the start of the body and at the two XML tag names, not
+    at every occurrence of the two characters, so a concept page that explains
+    the regex in a code span or a fenced block stays clean.
+    """
+    vault = tmp_path / "vault"
+    page = _page(vault, "concepts/regex-lesson.md", tags="[test]")
+    page.write_text(
+        "---\ntitle: Regex lesson\ncategory: concepts\ntags: [test]\nsources: [manual]\n"
+        "created: 2026-12-20\nupdated: 2026-12-20\nbase_confidence: 0.8\nlifecycle: reviewed\n"
+        "summary: How to read the frontmatter regex.\n---\n\n"
+        "The regex is `---\\n(.*?)\\n---`; `group(1)` is the frontmatter.\n\n"
+        "```python\nFM = re.compile(r\"^---\\r?\\n(.*?)\\r?\\n---(?:\\r?\\n|$)\", re.DOTALL)\n```\n",
+        encoding="utf-8",
+    )
+    # The same page also names the two parameter tags, in a code span, because
+    # it documents the pasted-tool-call shape. That must stay clean too.
+    page.write_text(
+        page.read_text(encoding="utf-8")
+        + "\nThe tag names are `</arg_key>` and `<arg_value>`.\n",
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["escaped_frontmatter"] == []
+    assert report["findings"]["nested_frontmatter"] == []
+
+
 def test_lint_vault_broken_links_ignores_embeds_and_normalises_md_and_escaped_pipe(
     tmp_path: Path,
 ) -> None:
