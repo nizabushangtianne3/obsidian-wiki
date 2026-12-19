@@ -1253,6 +1253,30 @@ def test_mcp_servers_carry_instructions_and_read_only_has_no_write_advice(monkey
     assert "secrets" in server.mcp.instructions and "project" in server.mcp_read.instructions
 
 
+def test_mcp_instructions_name_every_tool_the_server_registers(monkeypatch):
+    """The initialization instructions are the one text every connecting agent reads.
+
+    `_INSTRUCTIONS_WRITE` is a hand-written sibling of the WebUI's
+    `AGENT_INSTRUCTIONS`, and the comment above it says to keep them in step —
+    which is exactly the kind of promise that only a test can keep. When the
+    WebUI gained `memory_write_many` and `memory_forget`, this text did not.
+    """
+    monkeypatch.setenv("WIKI_ALLOW_ANONYMOUS", "1")
+    sys.modules.pop("obsidian_wiki.server", None)
+    server = importlib.import_module("obsidian_wiki.server")
+
+    write_instructions = server.mcp.instructions
+    read_instructions = server.mcp_read.instructions
+    missing = [name for name, _fn, _d, _a, _reads in server._TOOLS if name not in write_instructions]
+    assert not missing, f"write-mode instructions never mention: {missing}"
+
+    # Read-only mode must not advertise a tool it does not register.
+    for name, _fn, _d, _a, reads in server._TOOLS:
+        if reads:
+            continue
+        assert name not in read_instructions, f"read-only instructions advertise {name}"
+
+
 def test_write_hook_covers_bulk_writes_and_a_veto_rejects_the_whole_batch(client, tmp_path, monkeypatch):
     _hook(tmp_path, monkeypatch, "sys.exit(1 if 'sk-' in page['content'] else 0)\n")
     ok = {"title": "Fine", "category": "concepts", "content": "fine"}

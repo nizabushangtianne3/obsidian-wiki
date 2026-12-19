@@ -663,8 +663,12 @@ _INSTRUCTIONS_WRITE = (
     + " Before writing, search for an existing page and update it rather than adding a duplicate. "
     "When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with "
     "memory_write using category '_raw', then call memory_sync once to refresh index.md and hot.md. "
+    "Use memory_write_many for several pages at once; all are checked first, so one bad page rejects "
+    "the batch and a partial write cannot masquerade as a complete capture. "
     "Record stable facts about the owner with memory_profile (action set) only when they state them; "
-    "track unfinished work with memory_todo. Never write secrets or credentials to memory."
+    "track unfinished work with memory_todo. Archive an obsolete page with memory_forget rather than "
+    "deleting it; it moves to _archives/forgotten and can be moved back. "
+    "Never write secrets or credentials to memory."
 )
 
 
