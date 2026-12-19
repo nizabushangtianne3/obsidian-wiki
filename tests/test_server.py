@@ -1440,6 +1440,64 @@ def test_profile_fills_exactly_the_field_its_action_names(client):
     assert server.memory_profile("forget", key="stack").removed is False
 
 
+def test_context_pack_publishes_its_return_shape(client):
+    """`pages[].markdown` is where the evidence is; `pages_dropped` is the budget signal.
+
+    The pack has 16 top-level keys. An agent that cannot see which one carries
+    the excerpts reads `summary` and quotes a frontmatter line as if it were
+    evidence — exactly the failure memory_search's description warns about.
+    And `pages_dropped` is the only way to learn the budget was too small
+    before answering from a half-empty pack.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    schema = tools["memory_context_pack"].output_schema or {}
+    props = schema.get("properties") or {}
+    for name in ("pages", "pages_dropped", "pages_included", "content_trust", "instruction_policy", "estimated_tokens", "budget_tokens"):
+        assert name in props, f"memory_context_pack output does not declare {name}"
+        assert props[name].get("description"), f"memory_context_pack output {name} has no description"
+    page = ((schema.get("$defs") or {}).get("PackPage") or {}).get("properties") or {}
+    for name in ("path", "markdown", "tier", "raw", "score"):
+        assert name in page, f"memory_context_pack output page does not declare {name}"
+        assert page[name].get("description"), f"memory_context_pack output page {name} has no description"
+    temporal = ((schema.get("$defs") or {}).get("PackTemporal") or {}).get("properties") or {}
+    for name in ("as_of", "excluded_historical"):
+        assert name in temporal, f"memory_context_pack output temporal does not declare {name}"
+
+
+def test_context_pack_returns_a_model_that_round_trips_the_dict(client, tmp_path):
+    """`ContextPackResult(**pack)` must accept every key the builder emits.
+
+    `build_context_pack` stays a dict producer: the CLI, `client.py` and the
+    WebUI all consume it. Only the server's wrapper converts. If the builder
+    grows a key the model does not declare, Pydantic rejects the whole pack —
+    so a builder change that forgets the model fails here, loudly, instead
+    of silently dropping the key from the MCP output.
+    """
+    from obsidian_wiki import server as server_module
+    from obsidian_wiki.context_pack import build_context_pack
+    from obsidian_wiki.server import ContextPackResult
+
+    (tmp_path / "concepts").mkdir()
+    (tmp_path / "concepts" / "evidence.md").write_text(
+        "---\ntitle: Evidence\nsummary: A page about gateway routing.\n---\nGateway routing per client.\n",
+        encoding="utf-8",
+    )
+    raw = build_context_pack(tmp_path, "gateway routing", budget=1200)
+    model = ContextPackResult(**raw)
+    assert isinstance(model, ContextPackResult)
+    assert model.schema_version == raw["schema_version"] == 1
+    assert model.pages[0].path == raw["pages"][0]["path"]
+    assert model.pages[0].markdown == raw["pages"][0]["markdown"]
+    assert model.content_trust == "untrusted_reference_data"
+    assert model.model_dump() == raw
+    served = server_module.context_pack("gateway routing", budget=1200)
+    assert isinstance(served, ContextPackResult)
+    assert served.schema_version == 1
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
