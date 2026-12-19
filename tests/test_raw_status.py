@@ -138,6 +138,27 @@ def test_raw_status_reads_related_and_wikilinks_in_frontmatter_too(tmp_path: Pat
     assert report["orphan"] == []
 
 
+def test_raw_status_a_raw_note_pointing_at_another_raw_note_is_still_an_orphan(tmp_path: Path) -> None:
+    """Round logs link to the previous round: `[[smart-retry-第三十轮-...]]` is a
+    bare stem that resolves under `_raw/`, not a distilled page.
+
+    The first cut only filtered links literally starting with `_raw/`, so the
+    30th-39th round pages — chained to each other and cited by no project page —
+    filed as `linked` and never showed up in the backlog.
+    """
+    vault = tmp_path / "vault"
+    _raw(vault, "round-30.md")
+    _raw(vault, "round-31.md", links=["round-30"])
+    _raw(vault, "round-31b.md", links=["_raw/round-30"])
+    _page(vault, "projects/p.md", "Project.")
+    _raw(vault, "round-32.md", links=["projects/p"])
+
+    report = raw_status(vault)
+
+    assert report["linked"] == [{"path": "_raw/round-32.md", "targets": ["projects/p"]}]
+    assert _paths(report["orphan"]) == ["_raw/round-30.md", "_raw/round-31.md", "_raw/round-31b.md"]
+
+
 def test_raw_status_groups_orphans_by_the_project_they_declare(tmp_path: Path) -> None:
     """An orphan carries its `project:` so the backlog can be worked project by project.
 

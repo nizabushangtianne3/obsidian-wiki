@@ -90,10 +90,12 @@ def raw_status(vault) -> dict[str, Any]:
     for page in iter_pages(vault):
         text = page.read_text(encoding="utf-8", errors="replace")
         pages.append((page.relative_to(vault).as_posix(), text, strip_code(text)))
+    notes = iter_raw_pages(vault)
+    raw_stems = {note.stem.casefold() for note in notes}
     covered: list[dict[str, Any]] = []
     linked: list[dict[str, Any]] = []
     orphan: list[dict[str, str]] = []
-    for note in iter_raw_pages(vault):
+    for note in notes:
         rel = note.relative_to(vault).as_posix()
         text = note.read_text(encoding="utf-8", errors="replace")
         front = split_frontmatter(text)[0]
@@ -104,9 +106,11 @@ def raw_status(vault) -> dict[str, Any]:
         # Frontmatter included: `related: ["[[concepts/x]]"]` is a pointer out
         # even when the body never links anything.
         body = strip_code(split_frontmatter(text)[1])
+        # A link to another `_raw/` note (by path or bare stem: round logs chain
+        # to the previous round) is not a link out to a distilled page.
         targets = sorted(
             {t.strip() for t in _WIKILINK_RE.findall(body) + _WIKILINK_RE.findall(front)
-             if not t.strip().startswith("_raw/")}
+             if not t.strip().startswith("_raw/") and t.strip().split("/")[-1].casefold() not in raw_stems}
         )
         if targets:
             linked.append({"path": rel, "targets": targets})
