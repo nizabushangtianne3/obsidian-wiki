@@ -91,8 +91,15 @@ def superseded_target(raw: str) -> str:
 
     Returns the last path segment with any `.md`, alias, and heading anchor
     stripped. Callers apply their own slugging.
+
+    The YAML spellings of "nothing" — `null`, `~`, `None`, quoted or not —
+    read as "". A dict serialised into frontmatter writes `null` for a missing
+    pointer, and taken literally that is a page named "null": the candidate
+    payload would advertise it as a replacement that does not exist.
     """
     target = (raw or "").strip().strip("\"'")
+    if target in ("null", "Null", "NULL", "~", "None"):
+        return ""
     target = target.removeprefix("[[").removesuffix("]]")
     target = target.split("|", 1)[0].split("#", 1)[0].strip()
     return target.removesuffix(".md").split("/")[-1].strip()

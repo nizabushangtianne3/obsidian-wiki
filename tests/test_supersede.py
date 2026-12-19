@@ -108,6 +108,27 @@ def test_supersede_reports_the_previous_target(vault: Path) -> None:
     assert values["superseded_by"] == "[[latest]]"
 
 
+def test_supersede_treats_a_serialised_null_pointer_as_no_pointer(vault: Path) -> None:
+    """44 real `_raw/` pages carried `superseded_by: null` from a dict dump.
+
+    Reported literally, `previous_target` would tell the agent the page had
+    been replaced by something called "null" — and the real pointer it is
+    about to write would look like a redirect away from a real predecessor.
+    """
+    (vault / "references/old.md").write_text(
+        (vault / "references/old.md").read_text(encoding="utf-8").replace(
+            "lifecycle: draft", "lifecycle: draft\nsuperseded_by: null"
+        ),
+        encoding="utf-8",
+    )
+
+    done = supersede_page(vault, "references/old.md", "references/new.md")
+
+    assert done["previous_target"] == ""
+    text = (vault / "references/old.md").read_text(encoding="utf-8")
+    assert "superseded_by: null" not in text and text.count("superseded_by:") == 1
+
+
 def test_supersede_keeps_a_folded_summary_and_multibyte_names(vault: Path) -> None:
     _page(vault, "references/网关.md", "网关")
 

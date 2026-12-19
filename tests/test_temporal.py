@@ -70,6 +70,33 @@ def test_superseded_target_unwraps_wikilinks_aliases_and_paths() -> None:
     assert superseded_target("") == ""
 
 
+def test_superseded_target_reads_yaml_null_spellings_as_unset() -> None:
+    """`superseded_by: null` is how a serialised `None` lands in a page.
+
+    Tools that write frontmatter from a dict used to emit the literal `null`,
+    and `~`/`None` are the other spellings a YAML writer produces. Read as a
+    page name, `null` is a non-empty string: the candidate payload showed
+    `"superseded_by": "null"`, and `memory_supersede` would report it as the
+    pointer it replaced. Every spelling of "nothing" must read as nothing.
+    """
+    for raw in ("null", "Null", "NULL", "~", "None", '"null"', "'~'"):
+        assert superseded_target(raw) == "", raw
+
+
+def test_candidate_never_advertises_a_null_replacement(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _page(vault, "references/stale.md", summary="Gateway stale claim.",
+          extra="superseded_by: null")
+    _page(vault, "references/live.md", summary="Gateway live claim.")
+
+    result = query(vault, "gateway")
+
+    stale = next(c for c in result["candidates"] if c["page"] == "references/stale.md")
+    assert "superseded_by" not in stale, "a null pointer must not reach the agent"
+    assert {c["page"] for c in result["candidates"]} == {"references/stale.md", "references/live.md"}, \
+        "a null pointer hides nothing: the page is as current as it was"
+
+
 # --- currency --------------------------------------------------------------
 
 def test_page_without_temporal_fields_is_always_current() -> None:
