@@ -42,6 +42,13 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
 
 6. **Write raw files** — for each cluster, write `$OBSIDIAN_RAW_DIR/<ISO-date>-<slug>.md`. Read `references/RAW-FORMAT.md` for the full frontmatter spec, finding-block body structure, and provenance/confidence calibration. Per-cluster fields that vary: `category` (`skills` for technical findings, `references` for research findings), `title`, `tags` (2–4 from taxonomy), `summary` (≤200 chars), `project` (inferred or `null`), `base_confidence` (0.6 discussed → 0.75 fix applied → 0.9 test confirmed), `provenance.extracted`/`provenance.inferred` (sum to 1.0), `lifecycle_changed` (today), `sources` (`"<project> session (<YYYY-MM-DD>)"`).
 
+   Writing through the MCP server, use `memory_write_many` when a session
+   produced more than one cluster rather than calling `memory_write` per page.
+   The batch is checked first, so one malformed page rejects all of them — that
+   is the point: a per-page loop that fails on page three leaves two pages
+   written and the third silently missing, which reads later as a complete
+   capture. Call `memory_sync` once after the batch.
+
    When this session verifies a fix for an earlier captured workaround or
    failure conclusion, do not leave that obsolete advice as current retrieval
    evidence. First search for and read the earlier note. If it is a `_raw/`
