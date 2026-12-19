@@ -74,6 +74,14 @@ CATEGORY_ORDER = (
 )
 
 DEFAULT_HOT_MAX_WORDS = 500
+#: One budget for the session recap, wherever it is served from. It was spelled
+#: separately as 500 in `build_recap` and 350 in the client and the server, so
+#: the same vault injected a different recap depending on which entry point a
+#: caller happened to use. 500 holds a profile, the open threads and the newest
+#: activity for a Chinese-language vault (CJK counts per character): 400 was set
+#: when `str.split()` scored a whole Chinese sentence as one word, and once the
+#: count was honest it dropped the activity section from every session.
+DEFAULT_RECAP_MAX_WORDS = 500
 DEFAULT_RECENT_ACTIVITY = 3
 DEFAULT_ACTIVE_THREADS = 7
 DEFAULT_CONTRADICTIONS = 5
@@ -1257,7 +1265,25 @@ def _section_body(text: str, heading: str, *, prefix: bool = False) -> str:
 
 
 def word_count(text: str) -> int:
-    return len(text.split())
+    """Words as a budget sees them: whitespace runs plus each CJK character.
+
+    `str.split()` counts an unsegmented Chinese sentence as one word, so a
+    49-character Chinese thread scored 1 against the same budget its
+    166-character English translation scored 25. The recap budget then never
+    fired for Chinese and fired arbitrarily for mixed text.
+    """
+    cjk = sum(1 for char in text if _is_cjk_char(char))
+    return len(text.split()) + cjk
+
+
+def _is_cjk_char(char: str) -> bool:
+    code = ord(char)
+    return (
+        0x4E00 <= code <= 0x9FFF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x3040 <= code <= 0x30FF
+        or 0xAC00 <= code <= 0xD7AF
+    )
 
 
 def content_words(text: str) -> int:
@@ -1504,7 +1530,7 @@ def rebuild_hot(
 def build_recap(
     vault: Path,
     *,
-    max_words: int = 400,
+    max_words: int = DEFAULT_RECAP_MAX_WORDS,
     min_confidence: float = 0.0,
     project: Optional[str] = None,
     scope: str = "",
@@ -1578,9 +1604,45 @@ def build_recap(
 
     text = "\n".join(lines).rstrip() + "\n"
     if word_count(text) > max_words:
-        words = text.split()
-        text = " ".join(words[:max_words]) + " …\n"
+        text = _fit_recap_budget(lines, max_words)
     return text
+
+
+def _fit_recap_budget(lines: list[str], max_words: int) -> str:
+    """Fit a recap to its budget by dropping whole sections, never mid-line.
+
+    Joining a truncated word list flattened every heading and bullet into one
+    run-on line, which left the agent unable to tell a thread from a fact. The
+    sections arrive most-important first (profile, threads, activity), so the
+    tail is what goes; a dropped section is named rather than silently missing.
+    """
+    sections: list[list[str]] = []
+    current: list[str] = []
+    for line in lines:
+        if line.startswith("## "):
+            if current:
+                sections.append(current)
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        sections.append(current)
+
+    kept: list[str] = []
+    remaining = max_words
+    dropped: list[str] = []
+    for section in sections:
+        cost = word_count("\n".join(section))
+        if kept and cost > remaining:
+            dropped.append(section[0].lstrip("# ").strip())
+            continue
+        kept.extend(section)
+        remaining -= cost
+    if dropped:
+        kept.append("")
+        kept.append(f"*Not shown for budget: {', '.join(dropped)}.*")
+        kept.append("")
+    return "\n".join(kept).rstrip() + "\n"
 
 
 # --------------------------------------------------------------------------

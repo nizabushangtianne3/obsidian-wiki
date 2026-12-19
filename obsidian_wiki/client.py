@@ -349,7 +349,7 @@ class Memory:
         self,
         *,
         project: str = "",
-        max_words: int = 350,
+        max_words: int = _mem.DEFAULT_RECAP_MAX_WORDS,
         min_confidence: float = 0.0,
         user_id: Optional[str] = None,
     ) -> str:

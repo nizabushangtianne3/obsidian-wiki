@@ -45,7 +45,7 @@ from obsidian_wiki.lint import lint_vault
 from obsidian_wiki.page_names import page_path, page_stem
 from obsidian_wiki import sync as vault_sync
 from obsidian_wiki.sync import _git
-from obsidian_wiki.memory import atomic_write, parse_frontmatter
+from obsidian_wiki.memory import DEFAULT_RECAP_MAX_WORDS, atomic_write, parse_frontmatter
 from obsidian_wiki.vault import (
     FRONTMATTER_RE, iter_md, iter_md_under, okignore_patterns, okignored, split_frontmatter,
 )
@@ -513,7 +513,7 @@ def _scope(user_id: str) -> str:
         raise HTTPException(400, str(exc))
 
 
-def memory_recap(project: str = "", max_words: int = 350, min_confidence: float = 0.0,
+def memory_recap(project: str = "", max_words: int = DEFAULT_RECAP_MAX_WORDS, min_confidence: float = 0.0,
                  user_id: str = "") -> dict[str, Any]:
     """The owner profile, open threads, and recent activity as one block."""
     from obsidian_wiki import memory as mem
@@ -1168,7 +1168,7 @@ _WEBUI = Path(__file__).with_name("webui")
 
 
 @app.get("/v1/memory/recap", dependencies=[Depends(require_key)])
-def http_recap(project: str = "", max_words: int = 350, min_confidence: float = 0.0,
+def http_recap(project: str = "", max_words: int = DEFAULT_RECAP_MAX_WORDS, min_confidence: float = 0.0,
                user_id: str = "") -> dict[str, Any]:
     return memory_recap(project=project, max_words=max_words,
                         min_confidence=min_confidence, user_id=user_id)

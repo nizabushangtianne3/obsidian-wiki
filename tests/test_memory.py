@@ -729,6 +729,73 @@ def test_recap_respects_its_word_budget(vault: Path) -> None:
     assert mem.word_count(mem.build_recap(vault, max_words=100)) <= 101  # +1 for the ellipsis
 
 
+def test_word_count_treats_each_cjk_character_as_a_word() -> None:
+    """`str.split()` scored a whole Chinese sentence as one word, so the recap
+    budget never fired for the language this vault is actually written in."""
+    chinese = "模型路由故障未恢复，四个会话仍绑定故障后端，需要重启应用与服务器"
+    # 30 ideographs, plus the one token `str.split()` sees (the sentence has no space).
+    assert mem.word_count(chinese) == 30 + 1
+    assert mem.word_count("Python Python") == 2
+    assert mem.word_count("NVIDIA 故障 4 个") == 4 + 3  # four ascii words, three ideographs
+
+
+def test_recap_over_budget_drops_whole_sections_and_keeps_markdown(vault: Path) -> None:
+    mem.set_fact(vault, "stack", "Python")
+    mem.add_todo(vault, "first thread about retrieval ranking tuning")
+    mem.add_todo(vault, "second thread about hook health verification")
+    mem.append_log(vault, "INGEST", {"source": "papers/rag.pdf"})
+    full = mem.build_recap(vault)
+
+    recap = mem.build_recap(vault, max_words=mem.word_count(full) - 3)
+
+    # Structure survives: headings stay on their own line, bullets stay bullets.
+    assert "# Vault memory" in recap.splitlines()
+    assert any(line.startswith("- **stack**") for line in recap.splitlines())
+    assert "## Open threads" in recap.splitlines()
+    # What went is named rather than silently missing.
+    assert "*Not shown for budget: Recent vault activity.*" in recap
+    assert "INGEST" not in recap
+    assert mem.word_count(recap) <= mem.word_count(full) - 3 + 12  # the notice costs a few words
+
+
+def test_default_recap_budget_keeps_the_activity_of_a_chinese_vault(vault: Path) -> None:
+    """The default was set when a Chinese sentence scored as one word; once the
+    count became honest it dropped the activity section from every session."""
+    mem.set_fact(vault, "stack", "Python")
+    for index in range(6):
+        mem.add_todo(vault, f"第{index}条待办，关于检索排序与钩子健康的验证计划，需要覆盖并发场景后再决定是否保留")
+    mem.append_log(vault, "INGEST", {"source": "papers/rag.pdf"})
+
+    recap = mem.build_recap(vault)
+
+    assert "INGEST" in recap, "default budget dropped the newest activity"
+    assert "Not shown for budget" not in recap
+
+
+def test_every_recap_entry_point_shares_one_default_budget() -> None:
+    """It was spelled 500 here and 350 in the client and the server, so the same
+    vault injected a different recap depending on which entry point was used."""
+    import inspect
+    import importlib
+    import os
+
+    from obsidian_wiki.client import Memory
+
+    assert inspect.signature(mem.build_recap).parameters["max_words"].default == mem.DEFAULT_RECAP_MAX_WORDS
+    assert inspect.signature(Memory.recap).parameters["max_words"].default == mem.DEFAULT_RECAP_MAX_WORDS
+    previous = os.environ.get("WIKI_ALLOW_ANONYMOUS")
+    os.environ["WIKI_ALLOW_ANONYMOUS"] = "1"
+    try:
+        server = importlib.import_module("obsidian_wiki.server")
+    finally:
+        if previous is None:
+            os.environ.pop("WIKI_ALLOW_ANONYMOUS", None)
+        else:
+            os.environ["WIKI_ALLOW_ANONYMOUS"] = previous
+    assert inspect.signature(server.memory_recap).parameters["max_words"].default == mem.DEFAULT_RECAP_MAX_WORDS
+    assert inspect.signature(server.http_recap).parameters["max_words"].default == mem.DEFAULT_RECAP_MAX_WORDS
+
+
 def test_recap_shortens_a_thread_like_hot_does_and_keeps_its_origin(vault: Path) -> None:
     """A thread's text is often a whole diagnosis. Replaying it in full every
     session spent the injection budget the newest activity needs, and let the
