@@ -431,11 +431,33 @@ def resolve_vault_path(cli_vault: str | None) -> str:
     return existing
 
 
+def bundled_skills_digest() -> str:
+    """SHA-256 over every bundled skill file, so a refresh can be content-triggered.
+
+    The version string alone cannot tell: an editable install keeps one version
+    while its skills change daily, so "installed version == setup version" left
+    every agent copy a release behind the code. Order-independent and limited to
+    real files, so a stray `__pycache__` does not force a refresh.
+    """
+    import hashlib
+
+    root = skills_dir()
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+            continue
+        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:32]
+
+
 def write_config(vault_path: str, *, quiet: bool = False) -> None:
     """Write the setup-managed keys, preserving everything else in the file.
 
-    Only ``OBSIDIAN_VAULT_PATH``, ``OBSIDIAN_WIKI_REPO`` and
-    ``OBSIDIAN_WIKI_VERSION`` are owned by setup. Any other key the user added
+    Only ``OBSIDIAN_VAULT_PATH``, ``OBSIDIAN_WIKI_REPO``,
+    ``OBSIDIAN_WIKI_VERSION`` and ``OBSIDIAN_WIKI_SKILLS_SHA`` are owned by
+    setup. Any other key the user added
     (``OBSIDIAN_LINK_FORMAT``, ``QMD_WIKI_COLLECTION``, sync settings, …) is
     carried over untouched, along with comments and ordering, so re-running
     setup on an existing install is non-destructive.
@@ -448,6 +470,7 @@ def write_config(vault_path: str, *, quiet: bool = False) -> None:
         "OBSIDIAN_VAULT_PATH": vault_path,
         "OBSIDIAN_WIKI_REPO": str(repo_root),
         "OBSIDIAN_WIKI_VERSION": __version__,
+        "OBSIDIAN_WIKI_SKILLS_SHA": bundled_skills_digest(),
     }
 
     existing: list[str] = []
@@ -737,7 +760,13 @@ def _check_stale() -> None:
         return
 
     setup_version = _read_config_value("OBSIDIAN_WIKI_VERSION")
-    if setup_version and setup_version != __version__:
+    recorded_digest = _read_config_value("OBSIDIAN_WIKI_SKILLS_SHA")
+    current_digest = bundled_skills_digest()
+    version_changed = bool(setup_version) and setup_version != __version__
+    # An editable install keeps one version while its bundled skills change, so
+    # the content fingerprint is what actually says the copies are stale.
+    skills_changed = bool(recorded_digest) and recorded_digest != current_digest
+    if version_changed or skills_changed:
         try:
             # Everything here goes to stderr: the command that triggered the
             # check may be printing JSON on stdout.
@@ -746,14 +775,14 @@ def _check_stale() -> None:
                 write_config(_read_config_value("OBSIDIAN_VAULT_PATH"), quiet=True)
         except Exception as exc:  # never fail the user's command over this
             print(
-                f"⚠️  obsidian-wiki upgraded {setup_version} → {__version__} but the skills "
+                f"⚠️  obsidian-wiki {'upgraded ' + setup_version + ' → ' + __version__ if version_changed else 'skills changed'} but the skills "
                 f"could not be refreshed ({exc}).\n   Run: obsidian-wiki setup",
                 file=sys.stderr,
             )
             return
         if refreshed:
             print(
-                f"✅  obsidian-wiki upgraded {setup_version} → {__version__}: "
+                f"✅  obsidian-wiki {'upgraded ' + setup_version + ' → ' + __version__ if version_changed else 'bundled skills changed'}: "
                 f"refreshed skills in {refreshed} agent dir(s).",
                 file=sys.stderr,
             )

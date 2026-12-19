@@ -92,3 +92,68 @@ def test_upgrade_refreshes_only_agents_setup_installed(tmp_path: Path, monkeypat
     assert out.out == ""  # stdout stays clean for --json callers
     assert "refreshed skills in 1 agent dir(s)" in out.err
 
+
+def test_unchanged_version_refreshes_when_bundled_skills_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """An editable install keeps one version while its skills change daily.
+
+    Keying the refresh on the version string alone left every agent copy a
+    release behind the running code — the copy said "fully provisioned" and
+    described behaviour the CLI no longer had.
+    """
+    src = tmp_path / "bundled"
+    _skill(src, "wiki-old")
+    home = tmp_path / "home"
+    claude = home / ".claude" / "skills"
+    claude.mkdir(parents=True)
+    # A copy-mode install (what the user actually gets), holding old content.
+    (claude / "wiki-old").mkdir()
+    (claude / "wiki-old" / "SKILL.md").write_text("---\nname: wiki-old\n---\nold body\n", encoding="utf-8")
+
+    config = tmp_path / "config"
+    config.write_text(
+        f'OBSIDIAN_VAULT_PATH="/v"\nOBSIDIAN_WIKI_VERSION="{cli.__version__}"\n'
+        f'OBSIDIAN_WIKI_SKILLS_SHA="{"f" * 32}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "skills_dir", lambda: src)
+    monkeypatch.setattr(cli, "HOME", home)
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG", config)
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(cli, "_SYMLINK_FALLBACK", False)
+
+    cli._check_stale()
+
+    assert (claude / "wiki-old" / "SKILL.md").read_text(encoding="utf-8") != "old body"
+    assert cli._read_config_value("OBSIDIAN_WIKI_SKILLS_SHA") == cli.bundled_skills_digest()
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "bundled skills changed" in out.err
+
+
+def test_config_without_a_skills_digest_does_not_force_a_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """A config written before this key existed must not refresh on every run."""
+    src = tmp_path / "bundled"
+    _skill(src, "wiki-old")
+    home = tmp_path / "home"
+    claude = home / ".claude" / "skills"
+    claude.mkdir(parents=True)
+    (claude / "wiki-old").mkdir()
+    (claude / "wiki-old" / "SKILL.md").write_text("untouched\n", encoding="utf-8")
+    config = tmp_path / "config"
+    config.write_text(
+        f'OBSIDIAN_VAULT_PATH="/v"\nOBSIDIAN_WIKI_VERSION="{cli.__version__}"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(cli, "skills_dir", lambda: src)
+    monkeypatch.setattr(cli, "HOME", home)
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG", config)
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", tmp_path)
+
+    cli._check_stale()
+
+    assert (claude / "wiki-old" / "SKILL.md").read_text(encoding="utf-8") == "untouched\n"
+    assert "refreshed" not in capsys.readouterr().err
+
