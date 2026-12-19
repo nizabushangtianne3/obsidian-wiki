@@ -289,6 +289,58 @@ def test_full_markdown_without_a_path_stays_body_only(client, tmp_path):
     assert text.endswith(body)
 
 
+def test_path_write_refuses_a_serialized_tool_call(client, tmp_path):
+    # An agent pasted the tool call's arguments into `content`: a JSON body with
+    # the page as an escaped string, followed by XML parameter tags. Before the
+    # guard this fell through to `_generated_page` and landed as body text under
+    # an empty shell frontmatter — the real metadata was invisible to search.
+    payload = ('{"content":"---\\ntitle: Buried\\n---\\n\\nReal body.\\n",'
+               '"path":"concepts/buried.md","upsert":true}')
+    response = client.post("/v1/pages", json={
+        "title": "Buried", "category": "concepts", "path": "concepts/buried.md",
+        "content": payload,
+    })
+
+    assert response.status_code == 422
+    assert "serialized tool call" in response.json()["detail"]
+    assert not (tmp_path / "concepts" / "buried.md").exists()
+
+
+def test_path_write_refuses_arg_key_markup(client, tmp_path):
+    response = client.post("/v1/pages", json={
+        "title": "Buried", "category": "concepts", "path": "concepts/buried.md",
+        "content": "---\ntitle: x\n---\n\nbody\n</arg_key><arg_value>summary</arg_value>",
+    })
+    assert response.status_code == 422
+    assert "serialized tool call" in response.json()["detail"]
+
+
+def test_path_write_refuses_escaped_newlines(client, tmp_path):
+    # The same page, JSON-decoded one level too few: the frontmatter markers
+    # are there but every newline is the two characters `\` and `n`.
+    response = client.post("/v1/pages", json={
+        "title": "Buried", "category": "concepts", "path": "concepts/buried.md",
+        "content": "---\\ntitle: Buried\\n---\\n\\nReal body.",
+    })
+
+    assert response.status_code == 422
+    assert "escaped newlines" in response.json()["detail"]
+    assert not (tmp_path / "concepts" / "buried.md").exists()
+
+
+def test_body_only_write_with_an_escaped_frontmatter_in_the_body_is_still_allowed(client, tmp_path):
+    # A page that *teaches* the `---\\n` regex (concepts/supersede-write-side-
+    # missing quotes it) is legitimate prose, and it has no `path`: the guard
+    # only applies to the complete-document door.
+    body = "The regex is `---\\n(.*?)\\n---`; `group(1)` is the frontmatter."
+    written = client.post("/v1/pages", json={
+        "title": "Regex prose", "category": "concepts", "content": body,
+    })
+
+    assert written.status_code == 200
+    assert body in (tmp_path / written.json()["path"]).read_text(encoding="utf-8")
+
+
 def test_upsert_false_conflicts(client):
     body = {"title": "Paxos", "category": "concepts", "content": "x", "upsert": False}
     assert client.post("/v1/pages", json=body).status_code == 200

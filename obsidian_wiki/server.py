@@ -410,6 +410,8 @@ def _write_page_locked(rel, target, title, category, content, *, tags, sources, 
                        path: str = ""):
     if target.exists() and not upsert:
         raise HTTPException(409, f"page already exists: {rel}")
+    if path:
+        _refuse_escaped_document(content, path)
     if path and FRONTMATTER_RE.match(content):
         metadata = parse_frontmatter(split_frontmatter(content)[0])
         return _store_page(rel, target, title, content,
@@ -418,6 +420,34 @@ def _write_page_locked(rel, target, title, category, content, *, tags, sources, 
     tags, sources, summary = _carry_over_metadata(target, tags, sources, summary)
     document, created, updated = _generated_page(title, category, content, tags, sources, summary, target)
     return _store_page(rel, target, title, document, created=created, updated=updated)
+
+
+def _refuse_escaped_document(content: str, path: str) -> None:
+    """Refuse a `path` write whose content is a serialized page, not a page.
+
+    An agent that pastes a tool call's arguments, or a JSON-decoded string that
+    still carries its escapes, sends `---\\ntitle: ...` (a backslash and an `n`,
+    four characters) where a document has a newline. `FRONTMATTER_RE` does not
+    match it, so the write used to fall through to `_generated_page`, which
+    treats it as body text under a fresh header — the page on disk then has an
+    empty shell frontmatter and the real one buried in the body as literal
+    text, invisible to search, context packs and lint. Catch the shapes that
+    can only mean "this is a serialization, not a page" and refuse with a
+    message that says what to send instead.
+    """
+    head = content.lstrip()
+    if head.startswith('{"content"') or "</arg_key>" in content or "<arg_value>" in content:
+        raise HTTPException(
+            422,
+            f"content for {path} looks like a serialized tool call, not a Markdown document; "
+            "send the page itself (starting with `---` and a real newline) in `content`",
+        )
+    if "---\\n" in content[:200] or content[:200].startswith("---\\"):
+        raise HTTPException(
+            422,
+            f"content for {path} carries escaped newlines (literal `\\\\n`) where a document "
+            "needs real ones; decode the string before sending, or send the body with `path` empty",
+        )
 
 
 def _carry_over_metadata(target: Path, tags, sources, summary) -> tuple[list[str], list[str], str]:
