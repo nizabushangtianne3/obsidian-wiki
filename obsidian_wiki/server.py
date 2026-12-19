@@ -554,12 +554,42 @@ class ProfileWrite(BaseModel):
     user_id: str = ""
 
 
+class FactRow(BaseModel):
+    key: str = Field(description="Fact name; pass it to `set` to update or `forget` to remove.")
+    value: str = Field(description="The fact itself, as asserted.")
+    confidence: float = Field(description="0.6 discussed → 0.75 fix applied → 0.9 test confirmed.")
+    source: str = Field(description="Who asserted it: `agent` or a person's name.")
+    updated: str = Field(description="YYYY-MM-DD the fact was last written.")
+    until: str = Field(description="YYYY-MM-DD after which the fact no longer holds; empty means durable.")
+
+
+class ProfileResult(BaseModel):
+    facts: list[FactRow] | None = Field(default=None, description="Set by `list`: every fact on file for this person, in file order.")
+    fact: FactRow | None = Field(default=None, description="Set by `set`: the fact as written, including the `updated` date stamped now.")
+    removed: bool | None = Field(default=None, description="Set by `forget`: True when a fact with that key existed and is now gone; False when there was nothing to remove.")
+
+
 class TodoWrite(BaseModel):
     action: str = "add"
     text: str = ""
     todo_id: str = ""
     origin: str = ""
     user_id: str = ""
+
+
+class TodoRow(BaseModel):
+    id: str = Field(description="Thread id, e.g. `t7`. Pass it as `todo_id` to `done` or `drop`.")
+    text: str = Field(description="The thread, as recorded when it was added.")
+    status: str = Field(description="`open`, `done` or `dropped`. `done`/`drop` only change this field.")
+    origin: str = Field(description="Vault-relative page the thread came from; read it for the detail. Empty when unknown.")
+    created: str = Field(description="YYYY-MM-DD the thread was added.")
+    touched: str = Field(description="YYYY-MM-DD the thread was last added or changed. `list` uses it to compute `stale`.")
+    stale: bool | None = Field(default=None, description="Set by `list` only: True when an `open` thread has not been touched for a while and deserves a decision.")
+
+
+class TodoResult(BaseModel):
+    todos: list[TodoRow] | None = Field(default=None, description="Set by `list`: the threads for this person, open ones only unless include_closed=true.")
+    todo: TodoRow | None = Field(default=None, description="Set by `add`, `done` and `drop`: the thread as written. `id` is assigned on `add`, so read it here.")
 
 
 class SyncRequest(BaseModel):
@@ -628,7 +658,7 @@ def memory_profile(
     source: Annotated[str, Field(description="Who asserted it: `agent` by default, or a person's name.")] = "agent",
     until: Annotated[str, Field(description="`YYYY-MM-DD`. A time-bound fact stops being injected after this date.")] = "",
     user_id: Annotated[str, Field(description="Read or update another person's facts instead of the owner's.")] = "",
-) -> dict[str, Any]:
+) -> ProfileResult:
     """Read or update facts about a person. `user_id` scopes them.
 
     Pass `until` (YYYY-MM-DD) for a time-bound fact ("travelling until Friday")
@@ -638,15 +668,15 @@ def memory_profile(
 
     scope = _scope(user_id)
     if action == "list":
-        return {"facts": [fact.__dict__ for fact in mem.load_profile(VAULT, scope)]}
+        return ProfileResult(facts=[FactRow(**fact.__dict__) for fact in mem.load_profile(VAULT, scope)])
     if action == "set":
         if not key or not value:
             raise HTTPException(400, "key and value are required for action='set'")
-        return {"fact": mem.set_fact(
+        return ProfileResult(fact=FactRow(**mem.set_fact(
             VAULT, key, value, confidence=confidence, source=source, until=until, scope=scope
-        ).__dict__}
+        ).__dict__))
     if action == "forget":
-        return {"removed": mem.forget_fact(VAULT, key, scope=scope)}
+        return ProfileResult(removed=mem.forget_fact(VAULT, key, scope=scope))
     raise HTTPException(400, f"action must be list, set, or forget; got {action!r}")
 
 
@@ -657,7 +687,7 @@ def memory_todo(
     origin: Annotated[str, Field(description="Vault-relative page the thread came from, so the detail stays one read away.")] = "",
     include_closed: Annotated[bool, Field(description="Also list `done` and `dropped` threads.")] = False,
     user_id: Annotated[str, Field(description="Read or update another person's threads instead of the owner's.")] = "",
-) -> dict[str, Any]:
+) -> TodoResult:
     """Read or update threads carried between sessions. `user_id` scopes them."""
     from obsidian_wiki import memory as mem
 
@@ -666,16 +696,16 @@ def memory_todo(
         todos = mem.load_todos(VAULT, scope)
         if not include_closed:
             todos = [todo for todo in todos if todo.status == "open"]
-        return {"todos": [dict(todo.__dict__, stale=todo.is_stale()) for todo in todos]}
+        return TodoResult(todos=[TodoRow(**todo.__dict__, stale=todo.is_stale()) for todo in todos])
     if action == "add":
         if not text:
             raise HTTPException(400, "text is required for action='add'")
-        return {"todo": mem.add_todo(VAULT, text, origin=origin, scope=scope).__dict__}
+        return TodoResult(todo=TodoRow(**mem.add_todo(VAULT, text, origin=origin, scope=scope).__dict__))
     if action in ("done", "drop"):
         if not todo_id:
             raise HTTPException(400, f"todo_id is required for action={action!r}")
         status = "done" if action == "done" else "dropped"
-        return {"todo": mem.set_todo_status(VAULT, todo_id, status, scope=scope).__dict__}
+        return TodoResult(todo=TodoRow(**mem.set_todo_status(VAULT, todo_id, status, scope=scope).__dict__))
     raise HTTPException(400, f"action must be list, add, done, or drop; got {action!r}")
 
 
@@ -1288,7 +1318,7 @@ def http_recap(project: str = "", max_words: int = DEFAULT_RECAP_MAX_WORDS, min_
 
 @app.get("/v1/memory/profile", dependencies=[Depends(require_key)])
 def http_profile_list(user_id: str = "") -> dict[str, Any]:
-    return memory_profile("list", user_id=user_id)
+    return memory_profile("list", user_id=user_id).model_dump()
 
 
 @app.post("/v1/memory/profile", dependencies=[Depends(require_write_key)])
@@ -1296,18 +1326,18 @@ def http_profile_set(body: ProfileWrite) -> dict[str, Any]:
     return memory_profile(
         body.action, key=body.key, value=body.value,
         confidence=body.confidence, source=body.source, until=body.until, user_id=body.user_id,
-    )
+    ).model_dump()
 
 
 @app.get("/v1/memory/todos", dependencies=[Depends(require_key)])
 def http_todo_list(include_closed: bool = False, user_id: str = "") -> dict[str, Any]:
-    return memory_todo("list", include_closed=include_closed, user_id=user_id)
+    return memory_todo("list", include_closed=include_closed, user_id=user_id).model_dump()
 
 
 @app.post("/v1/memory/todos", dependencies=[Depends(require_write_key)])
 def http_todo_write(body: TodoWrite) -> dict[str, Any]:
     return memory_todo(body.action, text=body.text, todo_id=body.todo_id,
-                       origin=body.origin, user_id=body.user_id)
+                       origin=body.origin, user_id=body.user_id).model_dump()
 
 
 @app.post("/v1/memory/sync", dependencies=[Depends(require_write_key)])

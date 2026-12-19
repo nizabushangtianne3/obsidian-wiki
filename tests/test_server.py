@@ -1349,6 +1349,97 @@ def test_sync_returns_the_rotated_revision_to_the_python_caller(client):
     assert result.index.added == []
 
 
+def _output_props(tool_name, client):
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    return (tools[tool_name].output_schema or {}).get("properties") or {}
+
+
+def test_todo_publishes_its_return_shape(client):
+    """`todo.id` is assigned on `add`; `list` is where `stale` lives.
+
+    An agent that adds a thread and cannot see the assigned id has to call
+    `list` to find it — and an agent that cannot see `stale` has no way to
+    tell which open thread deserves a decision first.
+    """
+    props = _output_props("memory_todo", client)
+    for name in ("todos", "todo"):
+        assert name in props, f"memory_todo output does not declare {name}"
+        assert props[name].get("description"), f"memory_todo output {name} has no description"
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    defs = (tools["memory_todo"].output_schema or {}).get("$defs") or {}
+    row = (defs.get("TodoRow") or {}).get("properties") or {}
+    for name in ("id", "text", "status", "origin", "stale"):
+        assert name in row, f"memory_todo output row does not declare {name}"
+        assert row[name].get("description"), f"memory_todo output row {name} has no description"
+
+
+def test_todo_fills_exactly_the_field_its_action_names(client):
+    """`list` fills `todos`, the other three fill `todo`; never both.
+
+    Both fields are Optional so one model can serve every action. The cost is
+    that an agent has to know which one to read — so the function must never
+    fill both, or the "which one" question comes back at runtime.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+
+    empty = server.memory_todo("list")
+    assert empty.todos == [] and empty.todo is None
+
+    added = server.memory_todo("add", text="a thread", origin="concepts/x.md")
+    assert added.todo is not None and added.todos is None
+    todo_id = added.todo.id
+
+    done = server.memory_todo("done", todo_id=todo_id)
+    assert done.todo.status == "done" and done.todos is None
+
+
+def test_profile_publishes_its_return_shape(client):
+    """`until` and `removed` are the two fields an agent cannot guess.
+
+    `until` is empty for a durable fact and a date for a time-bound one; an
+    agent that cannot see it treats "travelling until Friday" as permanent.
+    `removed` is the only feedback `forget` gives — False means the key was
+    already gone, which is not the same as an error.
+    """
+    props = _output_props("memory_profile", client)
+    for name in ("facts", "fact", "removed"):
+        assert name in props, f"memory_profile output does not declare {name}"
+        assert props[name].get("description"), f"memory_profile output {name} has no description"
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    defs = (tools["memory_profile"].output_schema or {}).get("$defs") or {}
+    row = (defs.get("FactRow") or {}).get("properties") or {}
+    for name in ("key", "value", "confidence", "source", "until"):
+        assert name in row, f"memory_profile output row does not declare {name}"
+        assert row[name].get("description"), f"memory_profile output row {name} has no description"
+
+
+def test_profile_fills_exactly_the_field_its_action_names(client):
+    """`list` fills `facts`, `set` fills `fact`, `forget` fills `removed`."""
+    server = sys.modules["obsidian_wiki.server"]
+
+    empty = server.memory_profile("list")
+    assert empty.facts == [] and empty.fact is None and empty.removed is None
+
+    written = server.memory_profile("set", key="stack", value="python", confidence=0.75)
+    assert written.fact is not None and written.fact.key == "stack" and written.facts is None
+
+    listed = server.memory_profile("list")
+    assert [fact.key for fact in listed.facts] == ["stack"] and listed.fact is None
+
+    removed = server.memory_profile("forget", key="stack")
+    assert removed.removed is True and removed.fact is None and removed.facts is None
+    assert server.memory_profile("forget", key="stack").removed is False
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
