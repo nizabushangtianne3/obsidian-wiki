@@ -372,6 +372,14 @@ class WriteResult(BaseModel):
     path: str = Field(description="Vault-relative path of the page just written. Pass it to memory_read or memory_forget.")
     created: str = Field(description="Creation date stamped into the frontmatter.")
     updated: str = Field(description="Last-edit date stamped into the frontmatter.")
+    warnings: list[str] = Field(
+        description=(
+            "Non-fatal notes about the page as written; empty on a clean write. The page is on "
+            "disk regardless. Today one kind: the page's `project:` names no page under "
+            "`projects/`, with the nearest registered name — fix the field or create the "
+            "project page, then `memory raw` stops listing it."
+        )
+    )
 
 
 def write_page(
@@ -455,7 +463,29 @@ def _store_page(rel: str, target: Path, title: str, document: str,
     from obsidian_wiki import memory as mem
 
     mem.append_log(VAULT, "API_WRITE", {"page": rel, "title": title})
-    return {"path": rel, "created": created, "updated": updated}
+    return {"path": rel, "created": created, "updated": updated, "warnings": _project_warnings(document)}
+
+
+def _project_warnings(document: str) -> list[str]:
+    """Warn when the page's `project:` names no page under `projects/`.
+
+    Checked on the document as written, not on a parameter: `project:` travels
+    inside a complete-document `content`, and `_generated_page` never emits it.
+    A warning rather than a refusal — the first page of a new project arrives
+    before its project page, and refusing it would make the normal order
+    impossible. `memory raw` reports the same fact for pages already on disk.
+    """
+    from obsidian_wiki.raw_status import _nearest, registered_projects
+
+    project = str(parse_frontmatter(split_frontmatter(document)[0]).get("project") or "").strip()
+    if not project or project.lower() == "null":
+        return []
+    registered = registered_projects(VAULT)
+    if project in registered or project.casefold() in {name.casefold() for name in registered}:
+        return []
+    nearest = _nearest(project, registered)
+    hint = f"; nearest registered name is '{nearest}'" if nearest else "; no project page like it"
+    return [f"project '{project}' has no page under projects/{hint}"]
 
 
 class PackScope(BaseModel):

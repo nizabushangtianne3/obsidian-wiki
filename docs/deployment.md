@@ -338,6 +338,8 @@ Eleven tools. Seven for knowledge — `memory_search`, `memory_read`, `memory_wr
 
 `memory_write` (also `POST /v1/pages`) accepts an optional `path`. Omit it to write `content` as a body under the title-derived slug. Supply a vault-relative `.md` path and a complete Markdown document to update a stable English slug after a title becomes Chinese, or to preserve custom metadata such as `provenance`, `valid_from`, and `superseded_by`. The complete-document form keeps exactly one frontmatter block; it does not nest the supplied metadata in a generated one. The title/category tags and other write parameters remain available to the operator's write hook.
 
+The result carries `warnings`, empty on a clean write. A page whose `project:` names no page under `projects/` (flat `projects/<name>.md` or nested `projects/<name>/<name>.md`, case-insensitive) is written anyway — the first page of a new project arrives before its project page — but the warning names the nearest registered project, so the field can be fixed in one step. `memory raw` reports the same fact for pages already on disk, grouped by declared value.
+
 In the body-only form, an update keeps the existing page's `tags`, `sources` and `summary`
 when the request leaves them out, and replaces one only when the request names it — an empty
 list or string clears it. Search ranks on those three fields, so a body-only update must not

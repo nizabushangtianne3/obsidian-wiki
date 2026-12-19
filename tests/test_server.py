@@ -237,6 +237,7 @@ provenance:
     assert written.json() == {
         "path": "concepts/current-policy.md",
         "created": "2026-01-01", "updated": "2026-12-18",
+        "warnings": [],  # no `project:` in the document, so nothing to flag
     }
     assert old.read_text(encoding="utf-8") == document
     assert not (tmp_path / "concepts" / "替代链与循环保护.md").exists()
@@ -1826,6 +1827,64 @@ def test_memory_supersede_retires_a_claim_in_place_over_mcp(client, tmp_path):
     third = client.post("/v1/pages", json={"title": "Third Idea", "category": "concepts", "content": "zebra stripes"}).json()["path"]
     again = anyio.run(server.mcp.call_tool, "memory_supersede", {"old": old, "new": third})
     assert SupersedeResult.model_validate(again.structured_content).previous_target == "new-idea"
+
+
+def test_write_warns_when_the_declared_project_has_no_project_page(client, tmp_path):
+    """A `project:` nobody registered is written, but the writer is told.
+
+    `memory raw` found 21 pages declaring `smart-retry-standalone` — the GitHub
+    repo name — while the project page is `smart-retry.md`. Nothing checked the
+    field, so every writer invented a spelling. Refusing would be wrong: the
+    first page of a new project legitimately arrives before its project page.
+    So the write succeeds and carries a warning with the nearest registered
+    name, which is what the agent needs to fix it in one step.
+    """
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "projects" / "smart-retry.md").write_text(
+        "---\ntitle: smart-retry\n---\nThe project.\n", encoding="utf-8"
+    )
+    document = (
+        "---\ntitle: Round\ncategory: _raw\nproject: smart-retry-standalone\n"
+        "summary: A round.\n---\nBody.\n"
+    )
+
+    unregistered = client.post("/v1/pages", json={
+        "title": "Round", "category": "_raw", "path": "_raw/round.md", "content": document,
+    })
+    assert unregistered.status_code == 200, unregistered.text
+    body = unregistered.json()
+    assert body["path"] == "_raw/round.md"
+    assert body["warnings"] == [
+        "project 'smart-retry-standalone' has no page under projects/; nearest registered name is 'smart-retry'"
+    ]
+    assert (tmp_path / "_raw" / "round.md").read_text(encoding="utf-8").startswith("---\ntitle: Round"), \
+        "a warning is not a refusal: the page is on disk"
+
+    registered = client.post("/v1/pages", json={
+        "title": "Round 2", "category": "_raw", "path": "_raw/round-2.md",
+        "content": document.replace("smart-retry-standalone", "Smart-Retry"),
+    })
+    assert registered.json()["warnings"] == [], "a case-insensitive match to a registered page is fine"
+
+    no_project = client.post("/v1/pages", json={
+        "title": "Plain", "category": "concepts", "content": "No project field at all.",
+    })
+    assert no_project.json()["warnings"] == [], "pages without a project: never warn"
+
+
+def test_bulk_write_surfaces_project_warnings_per_page(client, tmp_path):
+    """`written[i].warnings` is per page: one misplaced project must not be averaged away."""
+    pages = [
+        {"title": "A", "category": "_raw", "path": "_raw/a.md",
+         "content": "---\ntitle: A\ncategory: _raw\nproject: ghost-project\n---\nA.\n"},
+        {"title": "B", "category": "_raw", "path": "_raw/b.md", "content": "B body."},
+    ]
+    response = client.post("/v1/pages/bulk", json=pages)  # the HTTP body is the bare list
+    assert response.status_code == 200, response.text
+    written = response.json()["written"]
+    assert [len(w["warnings"]) for w in written] == [1, 0]
+    assert "ghost-project" in written[0]["warnings"][0]
+    assert "no project page like it" in written[0]["warnings"][0]
 
 
 def test_memory_supersede_refusals_reach_the_agent_as_messages(client, tmp_path):
