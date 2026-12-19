@@ -25,6 +25,37 @@ def test_configure_console_output_replaces_unencodable_status_text(
     stream.detach()
 
 
+def test_configure_console_output_pins_utf8_on_a_pipe_but_not_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pipe is read by whoever spawned us; a terminal is read by the user.
+
+    With stdout redirected Python still encodes with the locale — GBK on a
+    Chinese Windows — so the Stop hook's worker, a CI runner and every test
+    that captures CLI output receives bytes it cannot decode as UTF-8. The
+    `setup` box-drawing border (`╗ ═`) came out as `\\xa8X\\xa8T` and three
+    Windows tests failed with `UnicodeDecodeError` and `stdout is None`.
+    A terminal keeps its encoding so the console font can render the output.
+    """
+    pipe_raw = io.BytesIO()
+    pipe = io.TextIOWrapper(pipe_raw, encoding="gbk", errors="strict")
+    monkeypatch.setattr(cli.sys, "stdout", pipe)
+    monkeypatch.setattr(pipe, "isatty", lambda: False, raising=False)
+
+    cli._configure_console_output()
+    assert pipe.encoding.lower() == "utf-8", pipe.encoding
+    pipe.detach()
+
+    tty_raw = io.BytesIO()
+    tty = io.TextIOWrapper(tty_raw, encoding="gbk", errors="strict")
+    monkeypatch.setattr(cli.sys, "stdout", tty)
+    monkeypatch.setattr(tty, "isatty", lambda: True, raising=False)
+
+    cli._configure_console_output()
+    assert tty.encoding.lower() == "gbk", tty.encoding
+    tty.detach()
+
+
 @pytest.mark.skipif(os.name != "nt", reason="directory junctions are Windows-only")
 def test_install_skills_replaces_windows_junction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source_root = tmp_path / "bundled-skills"

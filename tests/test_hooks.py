@@ -155,17 +155,17 @@ def test_reachability_reports_a_path_the_hook_can_use() -> None:
 def test_cli_status_exits_nonzero_until_installed(home: Path) -> None:
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     before = subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", "hooks", "status"],
-                            capture_output=True, text=True, env=env)
+                            capture_output=True, text=True, encoding="utf-8", env=env)
     assert before.returncode == 1
     assert "NOT registered" in before.stdout
 
     installed = subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", "hooks", "install", "--json"],
-                               capture_output=True, text=True, env=env)
+                               capture_output=True, text=True, encoding="utf-8", env=env)
     assert installed.returncode == 0, installed.stderr
     assert json.loads(installed.stdout)["added"]
 
     after = subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", "hooks", "status", "--json"],
-                           capture_output=True, text=True, env=env)
+                           capture_output=True, text=True, encoding="utf-8", env=env)
     if os.name == "nt" and not json.loads(after.stdout)["reachability"]["reachable"]:
         # The hooks find the package via `obsidian-wiki` or `python3`; a source
         # checkout on Windows has neither (python.org ships only python.exe).
@@ -183,7 +183,7 @@ def test_memory_and_hooks_commands_do_not_print_the_stale_install_nag(home: Path
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     for args in (["memory", "status", "--vault", str(vault)], ["hooks", "status"]):
         proc = subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", *args],
-                              capture_output=True, text=True, env=env)
+                              capture_output=True, text=True, encoding="utf-8", env=env)
         assert "setup has never been run" not in proc.stderr, args
         assert "Run: obsidian-wiki setup" not in proc.stderr, args
 
@@ -196,7 +196,7 @@ def test_setup_registers_the_hooks_by_default(tmp_path: Path) -> None:
     proc = subprocess.run(
         [sys.executable, "-m", "obsidian_wiki.cli", "setup",
          "--vault", str(tmp_path / "brain"), "--project-only"],
-        capture_output=True, text=True, env=env, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", env=env, timeout=300,
     )
     assert proc.returncode == 0, proc.stderr
     assert "Session hooks:" in proc.stdout
@@ -210,7 +210,7 @@ def test_setup_honours_no_hooks(tmp_path: Path) -> None:
     proc = subprocess.run(
         [sys.executable, "-m", "obsidian_wiki.cli", "setup",
          "--vault", str(tmp_path / "brain"), "--project-only", "--no-hooks"],
-        capture_output=True, text=True, env=env, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", env=env, timeout=300,
     )
     assert proc.returncode == 0, proc.stderr
     assert "skipped (--no-hooks)" in proc.stdout

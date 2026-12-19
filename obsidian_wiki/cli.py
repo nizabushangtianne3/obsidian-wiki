@@ -4993,13 +4993,30 @@ def _add_setup_args(sp: argparse.ArgumentParser) -> None:
 
 
 def _configure_console_output() -> None:
-    """Keep status output from aborting when a console encoding lacks Unicode."""
+    """Keep status output readable on both ends of a pipe, and never abort on it.
+
+    Two different failures, two different fixes:
+
+    - A console whose encoding lacks a character (`cp1252` meeting a box-drawing
+      border) raised UnicodeEncodeError and killed the command. `errors="replace"`
+      turns that into a `?`.
+    - A *pipe* is read by whatever spawned us. When stdout is redirected Python
+      still encodes with the locale (GBK on a Chinese Windows), so a UTF-8 reader
+      on the other end gets bytes it cannot decode — the Stop hook's worker, a
+      CI runner, and every test that captures the CLI's output. For a non-tty
+      stream we therefore pin UTF-8, which is what every consumer in this
+      project already speaks. An interactive terminal keeps the locale encoding
+      so the user's console font can actually render the output.
+    """
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
         try:
-            reconfigure(errors="replace")
+            if stream.isatty():
+                reconfigure(errors="replace")
+            else:
+                reconfigure(encoding="utf-8", errors="replace")
         except (OSError, ValueError):
             continue
 

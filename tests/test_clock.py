@@ -326,14 +326,14 @@ class TestSetup:
         proc = subprocess.run(
             [sys.executable, "-m", "obsidian_wiki.cli", "setup", "--vault", str(vault),
              "--project-only", "--no-hooks", "--timezone", "America/Detroit"],
-            capture_output=True, text=True, env=env, timeout=300,
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300,
         )
         assert proc.returncode == 0, proc.stderr
         assert "Timezone: America/Detroit" in proc.stdout
         assert clock.timezone_name(vault) == "America/Detroit"
         again = subprocess.run(
             [sys.executable, "-m", "obsidian_wiki.cli", "setup", "--vault", str(vault), "--project-only", "--no-hooks"],
-            capture_output=True, text=True, env=env, timeout=300,
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300,
         )
         assert again.returncode == 0, again.stderr
         assert "Timezone: America/Detroit (index.md)" in again.stdout
@@ -347,7 +347,7 @@ class TestSetup:
         proc = subprocess.run(
             [sys.executable, "-m", "obsidian_wiki.cli", "setup", "--vault", str(vault),
              "--project-only", "--no-hooks", "--timezone", "Americas/Detroit"],
-            capture_output=True, text=True, env=env, timeout=300,
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300,
         )
         assert proc.returncode == 1
         assert "Americas/Detroit" in proc.stderr
