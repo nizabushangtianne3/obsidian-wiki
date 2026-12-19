@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from obsidian_wiki import __version__
+from obsidian_wiki.vault import SKIP_DIRS
 
 HOME = Path.home()
 
@@ -550,10 +551,19 @@ def _folder_colors_css() -> str:
 
 
 def _graph_settings() -> dict:
+    # Obsidian's own search syntax, built from the same list every Python reader
+    # uses. Spelling the folders here by hand meant a directory added to
+    # SKIP_DIRS stayed in the graph until someone remembered to update this
+    # string too. Dot-prefixed and build directories are skipped by Obsidian
+    # itself, so only the vault-visible ones need an explicit `-path:`.
+    excluded_dirs = sorted(
+        name for name in SKIP_DIRS
+        if not name.startswith(".") and name not in {"node_modules", "venv", "__pycache__"}
+    )
     return {
         # Bookkeeping and staging folders are not knowledge; keep them out of the graph.
-        "search": "-path:_raw -path:_archives -path:_staging -path:_meta -path:_readouts "
-                  "-file:index -file:log -file:hot",
+        "search": " ".join(f"-path:{name}" for name in excluded_dirs)
+                  + " -file:index -file:log -file:hot",
         "showTags": False,
         "showOrphans": True,
         "showArrow": True,

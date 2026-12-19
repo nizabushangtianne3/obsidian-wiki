@@ -1105,6 +1105,27 @@ def test_a_scaffolded_vault_is_born_migrated(tmp_path: Path) -> None:
     assert mem.memory_status(vault)["migrated"] is True
 
 
+def test_graph_excludes_every_directory_the_readers_skip(tmp_path: Path) -> None:
+    """Obsidian's graph is built from a search string in its own syntax.
+
+    It used to be spelled by hand, so a directory added to `SKIP_DIRS` stayed in
+    the graph until someone remembered to update that string too — `_index` and
+    `_archived` were both missing. It is now derived from the shared list.
+    """
+    from obsidian_wiki.cli import _graph_settings
+    from obsidian_wiki.vault import SKIP_DIRS
+
+    search = _graph_settings()["search"]
+
+    excluded = {token.removeprefix("-path:") for token in search.split() if token.startswith("-path:")}
+    # Every vault-visible directory the readers skip is out of the graph.
+    expected = {name for name in SKIP_DIRS if not name.startswith(".")} - {"node_modules", "venv", "__pycache__"}
+    assert expected <= excluded, f"missing from graph exclusion: {sorted(expected - excluded)}"
+    # Build and dot directories are not spelled out: Obsidian never shows them.
+    assert not any(name.startswith(".") for name in excluded)
+    assert "node_modules" not in excluded and "venv" not in excluded
+
+
 def test_the_guard_refuses_to_clobber_a_hand_curated_vault(vault: Path) -> None:
     _legacy(vault)
     for call in (lambda: mem.rebuild_index(vault), lambda: mem.rebuild_hot(vault)):
