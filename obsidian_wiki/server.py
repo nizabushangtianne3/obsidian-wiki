@@ -618,7 +618,7 @@ class FactRow(BaseModel):
     key: str = Field(description="Fact name; pass it to `set` to update or `forget` to remove.")
     value: str = Field(description="The fact itself, as asserted.")
     confidence: float = Field(description="0.6 discussed → 0.75 fix applied → 0.9 test confirmed.")
-    source: str = Field(description="Who asserted it: `agent` or a person's name.")
+    source: str = Field(description="Who asserted it. `conversation` is the default from the CLI and `memory.set_fact`; `agent` is the default when set through this tool; otherwise a person's name.")
     updated: str = Field(description="YYYY-MM-DD the fact was last written.")
     until: str = Field(description="YYYY-MM-DD after which the fact no longer holds; empty means durable.")
 
@@ -715,7 +715,7 @@ def memory_profile(
     key: Annotated[str, Field(description="Fact name, e.g. `stack`.")] = "",
     value: Annotated[str, Field(description="Fact value; required for `set`.")] = "",
     confidence: Annotated[float, Field(description="0.6 discussed → 0.75 fix applied → 0.9 test confirmed.")] = 0.6,
-    source: Annotated[str, Field(description="Who asserted it: `agent` by default, or a person's name.")] = "agent",
+    source: Annotated[str, Field(description="Who asserted it: defaults to `agent` here (the CLI and `memory.set_fact` default to `conversation`); otherwise a person's name.")] = "agent",
     until: Annotated[str, Field(description="`YYYY-MM-DD`. A time-bound fact stops being injected after this date.")] = "",
     user_id: Annotated[str, Field(description="Read or update another person's facts instead of the owner's.")] = "",
 ) -> ProfileResult:

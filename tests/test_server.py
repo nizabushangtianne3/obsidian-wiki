@@ -1330,6 +1330,37 @@ def test_tier_descriptions_cover_every_tier_and_do_not_list_raw(client):
         assert "`raw`" not in values_clause, f"{where} lists `raw` as a tier value; it is a separate field"
 
 
+def test_source_descriptions_name_the_default_the_lower_layer_uses(client):
+    """`source` has two defaults and the description named neither.
+
+    `memory.set_fact` and the CLI default `source` to `conversation`; the MCP
+    tool defaults it to `agent`. `FactRow.source` said "`agent` or a person's
+    name" and the input parameter said "`agent` by default" — so an agent
+    reading a fact written by the CLI met `source="conversation"` with no way
+    to know it was expected, and an agent reasoning about the input default
+    got the wrong one. Both descriptions are checked against the lower
+    layer's own default, read from the function signature.
+    """
+    import inspect
+
+    import anyio
+
+    from obsidian_wiki import memory as mem
+
+    lower_default = inspect.signature(mem.set_fact).parameters["source"].default
+    assert lower_default == "conversation", lower_default
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+    tool = tools["memory_profile"]
+    out_desc = tool.output_schema["$defs"]["FactRow"]["properties"]["source"]["description"]
+    in_desc = tool.input_schema["properties"]["source"]["description"]
+    for where, description in (("memory_profile.FactRow.source", out_desc),
+                               ("memory_profile input source", in_desc)):
+        assert f"`{lower_default}`" in description, f"{where} does not name the lower-layer default `{lower_default}`"
+        assert "`agent`" in description, f"{where} does not name this tool's own default `agent`"
+
+
 def test_every_model_validate_site_has_a_round_trip_test(client):
     """`model_validate(dict)` is the one constructor that drops keys in silence.
 
