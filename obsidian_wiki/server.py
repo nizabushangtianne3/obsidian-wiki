@@ -26,7 +26,7 @@ import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -156,7 +156,11 @@ def _listed(frontmatter: dict | None, key: str) -> list[str] | None:
     return [str(item) for item in (value or [])] if isinstance(value, list) else ([] if not value else [str(value)])
 
 
-def search(q: str, limit: int = 8, path_prefix: str = "") -> dict[str, Any]:
+def search(
+    q: Annotated[str, Field(description="The question or topic. Lexical, so use the words a page would use.")],
+    limit: Annotated[int, Field(description="How many candidates to return.")] = 8,
+    path_prefix: Annotated[str, Field(description="Restrict to one folder, e.g. `projects/acme`. The reply's `scope.searched` tells you whether anything was there.")] = "",
+) -> dict[str, Any]:
     """Search the wiki, optionally inside one folder; the reply's `scope` says what was searched."""
     return graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix)
 
@@ -176,7 +180,9 @@ def read_page(path: str) -> dict[str, Any]:
 MAX_BACKLINKS = 50
 
 
-def read_page_with_backlinks(path: str) -> dict[str, Any]:
+def read_page_with_backlinks(
+    path: Annotated[str, Field(description="Vault-relative path of a `.md` page, e.g. `concepts/alpha.md`.")],
+) -> dict[str, Any]:
     """Read one wiki page, plus `backlinks`: the pages that link to it."""
     page = read_page(path)
     rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
@@ -188,7 +194,9 @@ def read_page_with_backlinks(path: str) -> dict[str, Any]:
     return {**page, "backlinks": backlinks[:MAX_BACKLINKS]}
 
 
-def forget_page(path: str) -> dict[str, Any]:
+def forget_page(
+    path: Annotated[str, Field(description="Vault-relative path of the page to archive.")],
+) -> dict[str, Any]:
     """Take a page out of the wiki without deleting it.
 
     The page moves to `_archives/forgotten/<date>/<same path>`, which search, the
@@ -266,15 +274,15 @@ def _write_hook(rel: str, title: str, category: str, content: str,
 
 
 def write_page(
-    title: str,
-    category: str,
-    content: str,
+    title: Annotated[str, Field(description="Page title; becomes the H1 and the file name when `path` is empty.")],
+    category: Annotated[str, Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")],
+    content: Annotated[str, Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set.")],
     *,
-    tags: list[str] | None = None,
-    sources: list[str] | None = None,
-    summary: str | None = None,
-    upsert: bool = True,
-    path: str = "",
+    tags: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
+    sources: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
+    summary: Annotated[str | None, Field(description="Omit on an update to keep the existing value; search ranks on it, so a body-only update must not wipe it.")] = None,
+    upsert: Annotated[bool, Field(description="False refuses to overwrite an existing page.")] = True,
+    path: Annotated[str, Field(description="Vault-relative path of a complete Markdown document to write at a stable location.")] = "",
 ) -> dict[str, Any]:
     page = PageWrite(title=title, category=category, content=content,
                      tags=tags, sources=sources, summary=summary,
@@ -349,15 +357,15 @@ def _store_page(rel: str, target: Path, title: str, document: str,
 
 
 def context_pack(
-    topic: str,
+    topic: Annotated[str, Field(description="What to gather evidence for. Works for Chinese and unspaced text.")],
     *,
-    budget: int = 8000,
-    recent: bool = False,
-    public_only: bool = False,
-    metadata_only: bool = False,
-    as_of: str = "",
-    include_historical: bool = False,
-    include_raw: bool = True,
+    budget: Annotated[int, Field(description="Token ceiling for the whole pack.")] = 8000,
+    recent: Annotated[bool, Field(description="Rank by recency instead of relevance to `topic`.")] = False,
+    public_only: Annotated[bool, Field(description="Leave out pages tagged `visibility/internal` or `visibility/pii`.")] = False,
+    metadata_only: Annotated[bool, Field(description="Rank pages without their bodies; cheap, but no evidence to quote.")] = False,
+    as_of: Annotated[str, Field(description="`YYYY-MM-DD`. Pages whose claims no longer hold after this date are skipped.")] = "",
+    include_historical: Annotated[bool, Field(description="Also return superseded pages; default shows only current evidence.")] = False,
+    include_raw: Annotated[bool, Field(description="Include the rough `_raw/` evidence; usually what you want.")] = True,
 ) -> dict[str, Any]:
     try:
         return build_context_pack(
@@ -419,23 +427,25 @@ def require_write_key(request: Request) -> None:
 
 
 class PageWrite(BaseModel):
-    title: str
+    title: str = Field(description="Page title; becomes the H1 and the file name when `path` is empty.")
     # No default: `memory_write` requires it, and a bulk page that quietly lands
     # in `concepts/` because the caller forgot the field is misplaced in a way
     # nothing reports — the write succeeds, the page is just in the wrong folder.
-    category: str
-    content: str
-    tags: list[str] | None = None
-    sources: list[str] | None = None
-    summary: str | None = None
-    upsert: bool = True
-    path: str = ""
+    category: str = Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")
+    content: str = Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set.")
+    tags: list[str] | None = Field(None, description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")
+    sources: list[str] | None = Field(None, description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")
+    summary: str | None = Field(None, description="Omit on an update to keep the existing value; search ranks on it, so a body-only update must not wipe it.")
+    upsert: bool = Field(True, description="False refuses to overwrite an existing page.")
+    path: str = Field("", description="Vault-relative path of a complete Markdown document to write at a stable location.")
 
 
 MAX_BULK_PAGES = 50
 
 
-def write_pages(pages: list[PageWrite]) -> dict[str, Any]:
+def write_pages(
+    pages: Annotated[list[PageWrite], Field(description="1 to 50 pages. Everything is checked before anything is written, so one bad page rejects the whole batch.")],
+) -> dict[str, Any]:
     """Write several pages in one call. Everything is checked before anything is written.
 
     A bad path, a duplicate in the batch, or an `upsert=false` page that already
@@ -518,8 +528,12 @@ def _scope(user_id: str) -> str:
         raise HTTPException(400, str(exc))
 
 
-def memory_recap(project: str = "", max_words: int = DEFAULT_RECAP_MAX_WORDS, min_confidence: float = 0.0,
-                 user_id: str = "") -> dict[str, Any]:
+def memory_recap(
+    project: Annotated[str, Field(description="Scope threads and activity to one project, e.g. the repo name.")] = "",
+    max_words: Annotated[int, Field(description="Word budget for the whole block.")] = DEFAULT_RECAP_MAX_WORDS,
+    min_confidence: Annotated[float, Field(description="Drop profile facts below this confidence.")] = 0.0,
+    user_id: Annotated[str, Field(description="Read another person's profile and threads instead of the owner's.")] = "",
+) -> dict[str, Any]:
     """The owner profile, open threads, and recent activity as one block."""
     from obsidian_wiki import memory as mem
 
@@ -535,9 +549,15 @@ def memory_recap(project: str = "", max_words: int = DEFAULT_RECAP_MAX_WORDS, mi
     }
 
 
-def memory_profile(action: str = "list", key: str = "", value: str = "",
-                   confidence: float = 0.6, source: str = "agent",
-                   until: str = "", user_id: str = "") -> dict[str, Any]:
+def memory_profile(
+    action: Annotated[str, Field(description="`list`, `set` (upsert) or `forget` (removes for good).")] = "list",
+    key: Annotated[str, Field(description="Fact name, e.g. `stack`.")] = "",
+    value: Annotated[str, Field(description="Fact value; required for `set`.")] = "",
+    confidence: Annotated[float, Field(description="0.6 discussed → 0.75 fix applied → 0.9 test confirmed.")] = 0.6,
+    source: Annotated[str, Field(description="Who asserted it: `agent` by default, or a person's name.")] = "agent",
+    until: Annotated[str, Field(description="`YYYY-MM-DD`. A time-bound fact stops being injected after this date.")] = "",
+    user_id: Annotated[str, Field(description="Read or update another person's facts instead of the owner's.")] = "",
+) -> dict[str, Any]:
     """Read or update facts about a person. `user_id` scopes them.
 
     Pass `until` (YYYY-MM-DD) for a time-bound fact ("travelling until Friday")
@@ -559,9 +579,14 @@ def memory_profile(action: str = "list", key: str = "", value: str = "",
     raise HTTPException(400, f"action must be list, set, or forget; got {action!r}")
 
 
-def memory_todo(action: str = "list", text: str = "", todo_id: str = "",
-                origin: str = "", include_closed: bool = False,
-                user_id: str = "") -> dict[str, Any]:
+def memory_todo(
+    action: Annotated[str, Field(description="`list`, `add`, `done` or `drop`. `done`/`drop` only change status; nothing is lost.")] = "list",
+    text: Annotated[str, Field(description="The thread; required for `add`.")] = "",
+    todo_id: Annotated[str, Field(description="Which thread, e.g. `t7`; required for `done`/`drop`.")] = "",
+    origin: Annotated[str, Field(description="Vault-relative page the thread came from, so the detail stays one read away.")] = "",
+    include_closed: Annotated[bool, Field(description="Also list `done` and `dropped` threads.")] = False,
+    user_id: Annotated[str, Field(description="Read or update another person's threads instead of the owner's.")] = "",
+) -> dict[str, Any]:
     """Read or update threads carried between sessions. `user_id` scopes them."""
     from obsidian_wiki import memory as mem
 
@@ -583,9 +608,12 @@ def memory_todo(action: str = "list", text: str = "", todo_id: str = "",
     raise HTTPException(400, f"action must be list, add, done, or drop; got {action!r}")
 
 
-def memory_sync(verb: str = "API_WRITE", takeaways: str = "",
-                expected_takeaways_sha256: str = "",
-                fields: dict[str, str] | None = None) -> dict[str, Any]:
+def memory_sync(
+    verb: Annotated[str, Field(description="Log verb recorded for this write, e.g. `API_WRITE`.")] = "API_WRITE",
+    takeaways: Annotated[str, Field(description="Replaces hot.md's Key Takeaways; requires `expected_takeaways_sha256` when prose already exists.")] = "",
+    expected_takeaways_sha256: Annotated[str, Field(description="Current `hot.takeaways_sha256` from `memory_recap`, to reject a stale edit.")] = "",
+    fields: Annotated[dict[str, str] | None, Field(description="Extra `key=value` fields for the log line.")] = None,
+) -> dict[str, Any]:
     """Reconcile the index and hot cache after writes, under one lock."""
     from obsidian_wiki import memory as mem
 

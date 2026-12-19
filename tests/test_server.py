@@ -1170,6 +1170,29 @@ def _resolve_page_write(schema: dict, item: dict) -> dict:
     return node
 
 
+def test_every_tool_parameter_carries_a_description(client):
+    """A parameter with no description is a parameter the agent has to guess at.
+
+    All 51 of them were bare when this was written: `q`, `until`,
+    `expected_takeaways_sha256`. The tool descriptions explained the operation
+    but never said what each argument was for, so an agent filled them in from
+    the name alone and got `until` or `include_raw` wrong.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    missing = []
+    for tool in anyio.run(server.mcp.list_tools):
+        for name, prop in tool.input_schema.get("properties", {}).items():
+            if not prop.get("description"):
+                missing.append(f"{tool.name}.{name}")
+        for definition in (tool.input_schema.get("$defs") or {}).values():
+            for name, prop in (definition.get("properties") or {}).items():
+                if not prop.get("description"):
+                    missing.append(f"{tool.name}.$defs.{name}")
+    assert not missing, f"parameters with no description: {missing}"
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
