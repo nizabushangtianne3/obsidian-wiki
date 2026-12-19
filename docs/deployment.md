@@ -338,6 +338,12 @@ Ten tools. Six for knowledge — `memory_search`, `memory_read`, `memory_write`,
 
 `memory_write` (also `POST /v1/pages`) accepts an optional `path`. Omit it to write `content` as a body under the title-derived slug. Supply a vault-relative `.md` path and a complete Markdown document to update a stable English slug after a title becomes Chinese, or to preserve custom metadata such as `provenance`, `valid_from`, and `superseded_by`. The complete-document form keeps exactly one frontmatter block; it does not nest the supplied metadata in a generated one. The title/category tags and other write parameters remain available to the operator's write hook.
 
+In the body-only form, an update keeps the existing page's `tags`, `sources` and `summary`
+when the request leaves them out, and replaces one only when the request names it — an empty
+list or string clears it. Search ranks on those three fields, so a body-only update must not
+erase them; before this rule, re-saving a page's body silently dropped it out of search. The
+operator's write hook sees the resolved values, never a missing field.
+
 `memory_write_many` (also `POST /v1/pages/bulk`) takes up to 50 pages in one call, for an agent saving a whole ingest at once. It supports the same optional `path`, and checks every page first — bad path, two pages with the same target, or an `upsert: false` page that already exists — and rejects the whole batch with nothing written. Call `memory_sync` once afterward instead of once per page.
 
 `memory_forget` takes a page path and moves the page to `_archives/forgotten/<date>/<same path>` instead of deleting it. Search, the graph and lint skip that folder and git keeps it, so restoring is moving the file back. Links to a forgotten page become broken, so call `memory_sync` afterward. `index.md`, `log.md`, `hot.md` and anything under `_`- or `.`-prefixed folders are refused.

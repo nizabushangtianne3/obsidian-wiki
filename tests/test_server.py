@@ -70,6 +70,107 @@ def test_created_date_survives_an_update(client, tmp_path):
     assert (tmp_path / first["path"]).read_text().endswith("two\n")
 
 
+def test_body_only_update_keeps_the_metadata_retrieval_ranks_on(client, tmp_path):
+    """Omitting tags/sources/summary must not wipe them: search ranks on them."""
+    first = client.post("/v1/pages", json={
+        "title": "Hook health", "category": "concepts", "tags": ["obsidian-wiki", "codex-hooks"],
+        "sources": ["conversation:2026-12-19"], "summary": "Per-vault hook health records.",
+        "content": "Hook health evidence.",
+    }).json()
+    body_only = {
+        "title": "Hook health", "category": "concepts",
+        "content": "Hook health evidence.\n\n## Stale sync\n\nA killed worker reads stale.",
+    }
+    assert client.post("/v1/pages", json=body_only).status_code == 200
+    front = (tmp_path / first["path"]).read_text(encoding="utf-8").split("---")[1]
+    assert _parse_frontmatter_values(front)["summary"] == "Per-vault hook health records."
+    assert "tags: [obsidian-wiki, codex-hooks]" in front
+    assert "sources: [conversation:2026-12-19]" in front
+
+    # Naming a field is an instruction for that field, including an empty one.
+    cleared = client.post("/v1/pages", json={
+        **body_only, "tags": [], "sources": [], "summary": "",
+    })
+    assert cleared.status_code == 200
+    front = (tmp_path / first["path"]).read_text(encoding="utf-8").split("---")[1]
+    assert "tags: []" in front and "sources: []" in front and "summary:" in front
+    assert "Per-vault hook health records." not in front
+
+
+def test_write_hook_sees_the_metadata_that_will_land(client, tmp_path, monkeypatch):
+    import json as _json
+    import sys
+
+    first = client.post("/v1/pages", json={
+        "title": "Carry over", "category": "concepts", "tags": ["kept-tag"],
+        "summary": "Kept summary.", "content": "Body.",
+    }).json()
+    seen = []
+
+    def fake_hook(rel, title, category, content, tags, sources, summary):
+        seen.append(_json.dumps({"tags": tags, "sources": sources, "summary": summary}))
+        return content
+
+    monkeypatch.setattr(sys.modules["obsidian_wiki.server"], "_write_hook", fake_hook)
+    assert client.post("/v1/pages", json={
+        "title": "Carry over", "category": "concepts", "content": "Longer body.",
+    }).status_code == 200
+    assert seen == [_json.dumps({
+        "tags": ["kept-tag"], "sources": [], "summary": "Kept summary.",
+    })]
+
+
+def test_memory_write_tool_tells_the_agent_omitted_fields_are_kept():
+    """The contract lives in the tool description: it is all an agent sees."""
+    import sys
+
+    server = sys.modules["obsidian_wiki.server"]
+    description = next(d for name, _fn, d, _a, _r in server._TOOLS if name == "memory_write")
+    assert "omit tags, sources or summary to keep" in description
+    assert "even an empty one" in description
+
+
+def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
+    """An agent that sends a whole document without `path` keeps its body as-is
+    (the body-only contract) but the generated block must not come out empty:
+    the page's own tags, sources and summary describe it, and search reads them."""
+    document = """---
+title: Queue depth alert
+category: concepts
+tags: [observability, alerts]
+sources:
+  - conversation:2026-12-19
+summary: >-
+  Alert when the queue depth stays above the watermark for five minutes.
+created: 2026-01-01
+---
+
+## Threshold
+
+Five minutes above the watermark.
+"""
+    written = client.post("/v1/pages", json={
+        "title": "Queue depth alert", "category": "concepts", "content": document,
+    })
+    assert written.status_code == 200, written.text
+    on_disk = (tmp_path / written.json()["path"]).read_text(encoding="utf-8")
+    front = on_disk.split("---")[1]
+    assert _parse_frontmatter_values(front)["summary"].startswith("Alert when the queue depth")
+    assert "tags: [observability, alerts]" in front
+    assert "sources: [conversation:2026-12-19]" in front
+    assert on_disk.endswith(document), "the body-only contract keeps the body byte-for-byte"
+
+    # An explicit request value still wins over the document's own.
+    replaced = client.post("/v1/pages", json={
+        "title": "Queue depth alert", "category": "concepts", "content": document,
+        "summary": "Replacement summary.", "tags": ["only-this"],
+    })
+    assert replaced.status_code == 200
+    front = (tmp_path / replaced.json()["path"]).read_text(encoding="utf-8").split("---")[1]
+    assert "Replacement summary." in front and "tags: [only-this]" in front
+    assert "observability" not in front
+
+
 def test_full_markdown_can_update_a_stable_path_without_nested_metadata(client, tmp_path):
     old = tmp_path / "concepts" / "current-policy.md"
     old.parent.mkdir()

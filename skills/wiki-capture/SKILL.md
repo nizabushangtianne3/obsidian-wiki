@@ -184,6 +184,8 @@ When updating an existing page through `memory_write`, preserve its stable path 
 re-deriving a slug from a changed title. Pass the vault-relative `path` and the complete
 Markdown document in `content`; this keeps the supplied frontmatter intact instead of nesting
 it in a generated block. Without `path`, `content` is body-only: do not include frontmatter.
+In that body-only form, omit `tags`, `sources` and `summary` unless you are replacing them:
+the server keeps the values already on the page. Passing `""` or `[]` does clear the field.
 After adding a new topic to a long-lived page, update its `summary:` too — metadata recall
 does not index every new body paragraph. Local file-based vault edits follow the same rule:
 write one frontmatter block at the existing path, then run `memory sync` as described below.

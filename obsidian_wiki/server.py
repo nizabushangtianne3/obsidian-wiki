@@ -126,9 +126,34 @@ def _write_target(title: str, category: str, path: str = "") -> str:
 
 def _write_hook_for_page(page: "PageWrite") -> "PageWrite":
     rel = _write_target(page.title, page.category, page.path)
+    target = _resolve(rel)
+    if not (page.path and FRONTMATTER_RE.match(page.content)):
+        supplied = None
+        if not page.path and FRONTMATTER_RE.match(page.content):
+            # A body-only write whose body starts with its own frontmatter. The
+            # body stays byte-for-byte (that is the body-only contract), but an
+            # agent that sent a whole document clearly meant its tags, sources
+            # and summary to describe the page: reuse them for the generated
+            # block instead of writing an empty one that hides the page from search.
+            supplied = parse_frontmatter(split_frontmatter(page.content)[0])
+        tags = page.tags if page.tags is not None else _listed(supplied, "tags")
+        sources = page.sources if page.sources is not None else _listed(supplied, "sources")
+        summary = page.summary if page.summary is not None else (
+            str(supplied.get("summary") or "") if supplied is not None else None)
+        page = page.model_copy(update={
+            **dict(zip(("tags", "sources", "summary"),
+                       _carry_over_metadata(target, tags, sources, summary))),
+        })
     content = _write_hook(rel, page.title, page.category, page.content,
-                          page.tags, page.sources, page.summary)
+                          page.tags or [], page.sources or [], page.summary or "")
     return page.model_copy(update={"content": content})
+
+
+def _listed(frontmatter: dict | None, key: str) -> list[str] | None:
+    if frontmatter is None:
+        return None
+    value = frontmatter.get(key)
+    return [str(item) for item in (value or [])] if isinstance(value, list) else ([] if not value else [str(value)])
 
 
 def search(q: str, limit: int = 8, path_prefix: str = "") -> dict[str, Any]:
@@ -200,7 +225,7 @@ WRITE_HOOK_TIMEOUT = 10
 
 
 def _write_hook(rel: str, title: str, category: str, content: str,
-                tags: list[str], sources: list[str], summary: str) -> str:
+                tags: list[str] | None, sources: list[str] | None, summary: str | None) -> str:
     """Run the operator's `WIKI_WRITE_HOOK` on a page about to be written.
 
     The command (no shell) gets the page as JSON on stdin. Exit 0 accepts it; a
@@ -245,12 +270,12 @@ def write_page(
     *,
     tags: list[str] | None = None,
     sources: list[str] | None = None,
-    summary: str = "",
+    summary: str | None = None,
     upsert: bool = True,
     path: str = "",
 ) -> dict[str, Any]:
     page = PageWrite(title=title, category=category, content=content,
-                     tags=tags or [], sources=sources or [], summary=summary,
+                     tags=tags, sources=sources, summary=summary,
                      upsert=upsert, path=path)
     page = _write_hook_for_page(page)
     with _VAULT_WRITE_LOCK:
@@ -270,8 +295,29 @@ def _write_page_locked(rel, target, title, category, content, *, tags, sources, 
         return _store_page(rel, target, title, content,
                            created=str(metadata.get("created") or ""),
                            updated=str(metadata.get("updated") or ""))
+    tags, sources, summary = _carry_over_metadata(target, tags, sources, summary)
     document, created, updated = _generated_page(title, category, content, tags, sources, summary, target)
     return _store_page(rel, target, title, document, created=created, updated=updated)
+
+
+def _carry_over_metadata(target: Path, tags, sources, summary) -> tuple[list[str], list[str], str]:
+    """Keep an existing page's frontmatter the caller did not mention.
+
+    `None` means the field was omitted from the request; `""` or `[]` means the
+    caller asked for it to be emptied. Resolving that distinction here, at the
+    write, is what stops a body-only update from wiping the tags, sources and
+    summary that retrieval ranks on — a page silently drops out of search.
+    """
+    if target.exists():
+        front = split_frontmatter(target.read_text(encoding="utf-8"))[0]
+        existing = parse_frontmatter(front)
+        if tags is None:
+            tags = [str(tag) for tag in existing.get("tags") or [] if str(tag)]
+        if sources is None:
+            sources = [str(source) for source in existing.get("sources") or [] if str(source)]
+        if summary is None:
+            summary = str(existing.get("summary") or "")
+    return list(tags or []), list(sources or []), summary or ""
 
 
 def _generated_page(title, category, content, tags, sources, summary, target) -> tuple[str, str, str]:
@@ -374,9 +420,9 @@ class PageWrite(BaseModel):
     title: str
     category: str = "concepts"
     content: str
-    tags: list[str] = Field(default_factory=list)
-    sources: list[str] = Field(default_factory=list)
-    summary: str = ""
+    tags: list[str] | None = None
+    sources: list[str] | None = None
+    summary: str | None = None
     upsert: bool = True
     path: str = ""
 
@@ -571,7 +617,7 @@ _EDITS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_worl
 _TOOLS = (
     ("memory_search", search, "Search the wiki. Read every path in should_read with memory_read before answering: a high-scoring summary is not body evidence. A non-null graph is the complete structural answer; candidates without should_read paths are only clues. Use scope to tell no evidence from a wrong path_prefix (e.g. projects/acme).", _READS, True),
     ("memory_read", read_page_with_backlinks, "Read one wiki page as markdown, by vault-relative path. `backlinks` lists the pages that link to it: read those next for wider context.", _READS, True),
-    ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture.", _OVERWRITES, False),
+    ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture. Updating an existing page: omit tags, sources or summary to keep the values already on disk, or pass a value (even an empty one) to replace it — search ranks on those fields, so a body-only update must not wipe them. Pass `path` with a full Markdown document to rewrite a page at a stable path.", _OVERWRITES, False),
     ("memory_write_many", write_pages, "Write up to 50 pages in one call; all are checked first, so a bad one rejects the batch. Run memory_sync once after.", _OVERWRITES, False),
     ("memory_forget", forget_page, "Archive a wiki page (recoverable, not deleted) so it leaves search and the graph. Run memory_sync afterward.", _OVERWRITES, False),
     ("memory_context_pack", context_pack, "Compile a token-bounded context pack on a topic.", _READS, True),
