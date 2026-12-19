@@ -130,6 +130,23 @@ def test_memory_write_tool_tells_the_agent_omitted_fields_are_kept():
     assert "even an empty one" in description
 
 
+def test_bulk_and_context_pack_tools_state_their_actual_contract():
+    """Both are the agent's usual entry points; a terse description is read as
+    "this tool cannot do that" and the agent works around it by hand."""
+    import sys
+
+    server = sys.modules["obsidian_wiki.server"]
+    by_name = {name: d for name, _fn, d, _a, _r in server._TOOLS}
+    bulk = by_name["memory_write_many"]
+    assert "omit tags, sources or summary" in bulk and "keep the values already on disk" in bulk
+    assert "`path`" in bulk
+
+    pack = by_name["memory_context_pack"]
+    for phrase in ("`budget` tokens", "Chinese", "_raw/", "include_raw=false",
+                   "as_of", "metadata_only=true"):
+        assert phrase in pack, f"memory_context_pack description lost {phrase!r}"
+
+
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
     """An agent that sends a whole document without `path` keeps its body as-is
     (the body-only contract) but the generated block must not come out empty:
