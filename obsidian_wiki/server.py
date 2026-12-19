@@ -156,13 +156,41 @@ def _listed(frontmatter: dict | None, key: str) -> list[str] | None:
     return [str(item) for item in (value or [])] if isinstance(value, list) else ([] if not value else [str(value)])
 
 
+class SearchScope(BaseModel):
+    path_prefix: str | None = Field(None, description="Folder searched, or null for the whole vault.")
+    searched: int = Field(description="Pages actually searched. 0 with a path_prefix means the folder was empty, not that the vault lacks the answer.")
+    indexed: int = Field(description="Pages in the index before the folder filter.")
+
+
+class SearchCandidate(BaseModel):
+    page: str = Field(description="Vault-relative path to read with memory_read.")
+    title: str = Field(description="Page title.")
+    score: float = Field(description="Lexical score; higher is a better match, not a better answer.")
+    summary: str = Field(description="The page's own summary. Not body evidence — read the page.")
+    tier: str = Field(description="`core` or `supporting`.")
+    raw: bool = Field(description="True for a `_raw/` rough note: evidence for where a detail lives, not the distilled page.")
+
+
+class SearchResult(BaseModel):
+    scope: SearchScope = Field(description="What was searched, so 'nothing there' is distinguishable from 'wrong folder'.")
+    answer_type: str = Field(description="`direct`, `path` or `graph` — which shape the rest of the reply takes.")
+    candidates: list[SearchCandidate] = Field(description="Ranked candidates. Only `should_read` counts as evidence.")
+    path: list[Any] = Field(description="For `answer_type=path`: the hops between two pages.")
+    god_nodes_relevant: list[Any] = Field(description="Hub pages relevant to the question.")
+    should_read: list[str] = Field(description="Read every one of these with memory_read before answering.")
+    index_only: bool = Field(description="True when the answer was fully structural and no page read is needed.")
+    temporal: dict[str, Any] = Field(description="As-of date, retrievable and excluded-historical counts.")
+
+
 def search(
     q: Annotated[str, Field(description="The question or topic. Lexical, so use the words a page would use.")],
     limit: Annotated[int, Field(description="How many candidates to return.")] = 8,
     path_prefix: Annotated[str, Field(description="Restrict to one folder, e.g. `projects/acme`. The reply's `scope.searched` tells you whether anything was there.")] = "",
-) -> dict[str, Any]:
+) -> SearchResult:
     """Search the wiki, optionally inside one folder; the reply's `scope` says what was searched."""
-    return graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix)
+    return SearchResult.model_validate(
+        graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix)
+    )
 
 
 def read_page(path: str) -> dict[str, Any]:
@@ -882,7 +910,9 @@ def health() -> dict[str, Any]:
 
 @app.get("/v1/search", dependencies=[Depends(require_key)])
 def http_search(q: str, limit: int = 8, path_prefix: str = "") -> dict[str, Any]:
-    return search(q, limit, path_prefix)
+    # `search` returns a model so MCP can publish an output schema; HTTP wants the
+    # plain object. Same data, two transports.
+    return search(q, limit, path_prefix).model_dump()
 
 
 @app.get("/v1/pages/{path:path}", dependencies=[Depends(require_key)])

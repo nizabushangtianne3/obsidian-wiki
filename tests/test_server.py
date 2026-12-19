@@ -1193,6 +1193,27 @@ def test_every_tool_parameter_carries_a_description(client):
     assert not missing, f"parameters with no description: {missing}"
 
 
+def test_search_publishes_its_return_shape(client):
+    """An output schema with no properties tells the agent nothing about the reply.
+
+    Every tool returned `{"type": "object", "additionalProperties": true}` — the
+    SDK's shape for an untyped dict. The agent then met `should_read`,
+    `scope.searched` and `index_only` for the first time in the response body,
+    with no way to know which ones it had to act on.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    schema = tools["memory_search"].output_schema or {}
+    props = schema.get("properties") or {}
+    assert props, "memory_search publishes no output properties"
+    for name in ("scope", "should_read", "candidates", "index_only"):
+        assert name in props, f"memory_search output does not declare {name}"
+        assert props[name].get("description"), f"memory_search output {name} has no description"
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
