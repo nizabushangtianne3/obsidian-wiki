@@ -1301,6 +1301,35 @@ def test_search_answer_type_description_names_every_value_the_classifier_returns
     )
 
 
+def test_tier_descriptions_cover_every_tier_and_do_not_list_raw(client):
+    """`tier` has three values; one description listed two, the other invented a third.
+
+    `SearchCandidate.tier` said "`core` or `supporting`" — `peripheral` is the
+    third tier in `context_pack.TIER_ORDER` and `graphrag` passes any
+    frontmatter `tier:` through. `PackPage.tier` said "`core`, `supporting` or
+    `raw`" — `raw` is a separate boolean field on the same model, not a tier;
+    an agent reading that would look for `tier == "raw"` and never find it.
+    Both are read against `TIER_ORDER`, the one place the tier set is defined.
+    """
+    import anyio
+
+    from obsidian_wiki.context_pack import TIER_ORDER
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    search_tier = tools["memory_search"].output_schema["$defs"]["SearchCandidate"]["properties"]["tier"]["description"]
+    pack_tier = tools["memory_context_pack"].output_schema["$defs"]["PackPage"]["properties"]["tier"]["description"]
+    for where, description in (("memory_search.SearchCandidate.tier", search_tier),
+                               ("memory_context_pack.PackPage.tier", pack_tier)):
+        missing = sorted(t for t in TIER_ORDER if f"`{t}`" not in description)
+        assert not missing, f"{where} does not name: {missing}"
+        # `raw` may be *mentioned* (to say it is a separate field) but must not
+        # appear in the value list, which is the text before the first period.
+        values_clause = description.split(".")[0]
+        assert "`raw`" not in values_clause, f"{where} lists `raw` as a tier value; it is a separate field"
+
+
 def test_every_model_validate_site_has_a_round_trip_test(client):
     """`model_validate(dict)` is the one constructor that drops keys in silence.
 

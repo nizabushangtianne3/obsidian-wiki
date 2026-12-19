@@ -167,7 +167,7 @@ class SearchCandidate(BaseModel):
     title: str = Field(description="Page title.")
     score: float = Field(description="Lexical score; higher is a better match, not a better answer.")
     summary: str = Field(description="The page's own summary. Not body evidence — read the page.")
-    tier: str = Field(description="`core` or `supporting`.")
+    tier: str = Field(description="`core`, `supporting` or `peripheral` (from frontmatter `tier:`, default `supporting`). Core pages carry the canonical statement.")
     raw: bool = Field(description="True for a `_raw/` rough note: evidence for where a detail lives, not the distilled page.")
 
 
@@ -436,7 +436,7 @@ class PackPage(BaseModel):
     path: str = Field(description="Vault-relative page path; pass it to memory_read for the whole page.")
     title: str = Field(description="Page title.")
     score: float = Field(description="Relevance to `topic` (or recency rank when recent=true). Higher is more relevant.")
-    tier: str = Field(description="`core`, `supporting` or `raw`. Core pages carry the canonical statement.")
+    tier: str = Field(description="`core`, `supporting` or `peripheral` (from frontmatter `tier:`, default `supporting`). Core pages carry the canonical statement. A `_raw/` page is flagged by the separate `raw` field, not by tier.")
     summary: str = Field(description="Frontmatter summary, verbatim. Not body evidence — read `markdown` or memory_read for that.")
     raw: bool = Field(description="True for a rough `_raw/` capture: evidence, not a curated claim.")
     markdown: str = Field(description="The page as a self-contained Markdown block, labelled with its path: frontmatter plus a body excerpt compressed to fit the budget. This is the evidence to quote; metadata_only=true leaves it frontmatter-only.")
