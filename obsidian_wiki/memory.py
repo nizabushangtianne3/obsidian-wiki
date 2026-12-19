@@ -1418,6 +1418,24 @@ def _shorten_thread_text(text: str, limit: int = _THREAD_TEXT_LIMIT) -> str:
     return cut.rstrip() + "..."
 
 
+def _newest_open_threads(vault: Path, limit: int, scope: str = "") -> list:
+    """Open threads, most recently touched first, capped at ``limit``.
+
+    Both `hot.md` and the session recap cut this list from the tail — the
+    ``thread_limit`` cap and the word-budget trim — so the tail has to be the
+    thread nobody has looked at longest. The todo table is stored oldest-first
+    (`render_todos` writes ascending ids), which is the exact opposite, so
+    reading it in file order silently drops the newest thread first. That
+    happened twice: once in `build_recap`, then again in `build_hot` because the
+    fix was applied to one caller instead of the shared read.
+    """
+    return sorted(
+        (t for t in load_todos(vault, scope) if t.status == "open"),
+        key=lambda t: (t.touched or "", t.id),
+        reverse=True,
+    )[:limit]
+
+
 def build_hot(
     vault: Path,
     *,
@@ -1463,7 +1481,7 @@ def build_hot(
     if pending_log_line:
         activity.append(summarize_log_entry(parse_log_line(pending_log_line)))
         activity = activity[-activity_limit:] if activity_limit else []
-    threads = [t for t in load_todos(vault) if t.status == "open"][:thread_limit]
+    threads = _newest_open_threads(vault, thread_limit)
     contradictions = _contradiction_lines(pages, contradiction_limit, link_format)
 
     def _render(act: list, con: list, thr: list, take: str) -> str:
@@ -1565,14 +1583,9 @@ def build_recap(
         f for f in load_profile(vault, scope)
         if f.confidence >= min_confidence and not f.is_expired(on)
     ]
-    # Most recently touched first. `thread_limit` and the budget trim both cut
-    # the tail, and the tail should be the thread nobody has looked at longest,
-    # not the one opened an hour ago.
-    todos = sorted(
-        (t for t in load_todos(vault, scope) if t.status == "open"),
-        key=lambda t: (t.touched or "", t.id),
-        reverse=True,
-    )[:thread_limit]
+    # Most recently touched first, through the same read hot.md uses, so the two
+    # surfaces cannot disagree about which thread is current.
+    todos = _newest_open_threads(vault, thread_limit, scope)
     entries = read_log(vault, limit=5)
 
     # Scoping keeps a session about project A from being handed project B's

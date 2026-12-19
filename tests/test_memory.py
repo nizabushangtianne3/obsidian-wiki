@@ -890,6 +890,67 @@ def test_recap_limits_how_many_threads_it_opens_with(vault: Path) -> None:
     assert "open thread number 11" in mem.build_recap(vault, thread_limit=12)
 
 
+def test_hot_and_recap_agree_on_which_thread_is_current(vault: Path) -> None:
+    """The todo table is stored oldest-first, and both surfaces trim the tail.
+
+    `build_recap` was sorted newest-first; `build_hot` still read the file in
+    storage order, so the same vault told an agent "t5 is current" from hot.md
+    and "t15 is current" from the recap. The two reads now share one function.
+    """
+    mem.add_todo(vault, "oldest thread", origin="_raw/old.md")
+    for index in range(4):
+        mem.add_todo(vault, f"middle thread {index}")
+    newest = mem.add_todo(vault, "newest thread", origin="_raw/new.md")
+
+    # `touched` is per day, so give the newest a later date to make the order
+    # depend on the sort key rather than on insertion.
+    todos = mem.load_todos(vault)
+    mem.atomic_write(
+        mem.todos_path(vault),
+        mem.render_todos(
+            [
+                t if t.id != newest.id else mem.replace(t, touched="2099-01-01")
+                for t in todos
+            ]
+        ),
+    )
+
+    hot = mem.build_hot(vault, thread_limit=3).text
+    recap = mem.build_recap(vault, thread_limit=3)
+    hot_order = [line.split("**")[1] for line in hot.splitlines() if line.startswith("- **t")]
+    recap_order = [line.split("**")[1] for line in recap.splitlines() if line.startswith("- **t")]
+
+    assert hot_order == recap_order, f"hot={hot_order} recap={recap_order}"
+    assert hot_order[0] == newest.id, "the newest thread must lead both surfaces"
+    assert len(hot_order) == 3, "thread_limit still caps the list"
+
+
+def test_hot_budget_trim_drops_the_oldest_thread_not_the_newest(vault: Path) -> None:
+    """`threads[:-1]` deletes from the tail, so the tail must be the stalest."""
+    for index in range(8):
+        mem.add_todo(vault, f"thread {index} " + "x" * 40)
+    todos = mem.load_todos(vault)
+    oldest = min(todos, key=lambda t: int(t.id[1:]))
+    newest = max(todos, key=lambda t: int(t.id[1:]))
+    mem.atomic_write(
+        mem.todos_path(vault),
+        mem.render_todos(
+            [
+                mem.replace(t, touched="2099-01-01") if t.id == newest.id
+                else mem.replace(t, touched="2020-01-01") if t.id == oldest.id
+                else t
+                for t in todos
+            ]
+        ),
+    )
+
+    result = mem.rebuild_hot(vault, max_words=60, activity_limit=1)
+
+    assert result.trimmed is True
+    assert newest.id in result.text, "budget trimming dropped the newest thread"
+    assert oldest.id not in result.text, "the stalest thread survived the trim"
+
+
 def test_status_reports_index_drift_and_hot_budget(vault: Path) -> None:
     status = mem.memory_status(vault)
     assert status["pages"] == 2
