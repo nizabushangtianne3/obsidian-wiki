@@ -1269,6 +1269,25 @@ def test_write_publishes_its_return_shape(client):
         assert props[name].get("description"), f"memory_write output {name} has no description"
 
 
+def test_bulk_write_publishes_its_return_shape(client):
+    """A bulk write is all-or-nothing, and the schema has to say so.
+
+    The agent's next call depends on it: a full `written` list means run
+    `memory_sync`; anything else means nothing was written. If the schema does
+    not declare `count` and `written`, the agent cannot tell a short batch from
+    a rejected one and syncs after a write that never happened.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    props = (tools["memory_write_many"].output_schema or {}).get("properties") or {}
+    for name in ("written", "count"):
+        assert name in props, f"memory_write_many output does not declare {name}"
+        assert props[name].get("description"), f"memory_write_many output {name} has no description"
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 

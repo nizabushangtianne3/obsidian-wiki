@@ -484,9 +484,14 @@ class PageWrite(BaseModel):
 MAX_BULK_PAGES = 50
 
 
+class BulkWriteResult(BaseModel):
+    written: list[WriteResult] = Field(description="One entry per page, in the order sent. Each carries the authoritative `path`.")
+    count: int = Field(description="How many pages were written. Equals len(written) on success; a rejected batch raises instead of returning a partial list.")
+
+
 def write_pages(
     pages: Annotated[list[PageWrite], Field(description="1 to 50 pages. Everything is checked before anything is written, so one bad page rejects the whole batch.")],
-) -> dict[str, Any]:
+) -> BulkWriteResult:
     """Write several pages in one call. Everything is checked before anything is written.
 
     A bad path, a duplicate in the batch, or an `upsert=false` page that already
@@ -520,7 +525,7 @@ def write_pages(
                                upsert=page.upsert, path=page.path)
             for rel, target, page in plan
         ]
-    return {"written": written, "count": len(written)}
+    return BulkWriteResult(written=written, count=len(written))
 
 
 class PackRequest(BaseModel):
@@ -1009,7 +1014,7 @@ def http_write(body: PageWrite) -> dict[str, Any]:
 
 @app.post("/v1/pages/bulk", dependencies=[Depends(require_write_key)])
 def http_write_bulk(body: list[PageWrite]) -> dict[str, Any]:
-    return write_pages(body)
+    return write_pages(body).model_dump()
 
 
 @app.post("/v1/context-pack", dependencies=[Depends(require_key)])
