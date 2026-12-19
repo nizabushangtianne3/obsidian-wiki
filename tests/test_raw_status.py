@@ -164,6 +164,42 @@ def test_raw_status_groups_orphans_by_the_project_they_declare(tmp_path: Path) -
     assert report["by_project"] == {"smart-retry-standalone": 1, "Queqiao": 1, "": 2}
 
 
+def test_raw_status_flags_a_declared_project_that_has_no_project_page(tmp_path: Path) -> None:
+    """`project:` is only useful if it names something under `projects/`.
+
+    The value's meaning is "the project page this belongs to" — the name of
+    `projects/<name>.md` (or `projects/<name>/<name>.md`, the layout wiki-ingest
+    Step 3 describes). Nobody wrote that down, so writers used the GitHub repo
+    name (`smart-retry-standalone`, 21 pages) while the page is `smart-retry.md`.
+    A value with no page is reported with the nearest registered name, so the
+    fix is a rename, not a hunt. Case is folded: `Queqiao` and `queqiao` are one
+    project to a reader, and both resolve to `projects/queqiao*.md` here only
+    through the nearest-name hint — the page itself is `queqiao-fork-v1-release`.
+    """
+    vault = tmp_path / "vault"
+    _raw(vault, "a.md", project="smart-retry-standalone")
+    _raw(vault, "b.md", project="smart-retry")
+    _raw(vault, "c.md", project="hf-uncensored-top10")
+    _page(vault, "projects/smart-retry.md", "The smart-retry project.")
+    (vault / "projects" / "other").mkdir(parents=True)
+    (vault / "projects" / "other" / "other.md").write_text(
+        "---\ntitle: Other\n---\nNested overview.\n", encoding="utf-8"
+    )
+    _raw(vault, "d.md", project="other")
+    _raw(vault, "e.md", project="Smart-Retry")  # same project, different case: registered
+    _raw(vault, "f.md", project="art")  # short token that is a substring of "smart-retry": no nearest
+
+    report = raw_status(vault)
+
+    assert report["unregistered"] == [
+        {"declared": "art", "nearest": "", "count": 1},
+        {"declared": "hf-uncensored-top10", "nearest": "", "count": 1},
+        {"declared": "smart-retry-standalone", "nearest": "smart-retry", "count": 1},
+    ]
+    assert report["by_project"] == {"Smart-Retry": 1, "art": 1, "smart-retry": 1, "smart-retry-standalone": 1,
+                                    "hf-uncensored-top10": 1, "other": 1}
+
+
 def test_memory_raw_cli_reports_the_split(tmp_path: Path) -> None:
     """The agent-facing door: default text lists the backlog, --json the whole split."""
     vault = tmp_path / "vault"

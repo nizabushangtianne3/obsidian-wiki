@@ -3393,6 +3393,11 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 lines.extend(f"      {path}" for path in shown)
                 if count > 5:
                     lines.append(f"      ... {count - 5} more")
+            if report["unregistered"]:
+                lines.append("unregistered project: values (no page under projects/):")
+                for entry in report["unregistered"]:
+                    hint = f"  -> nearest registered: {entry['nearest']}" if entry["nearest"] else "  -> no project page like it"
+                    lines.append(f"  [{entry['count']}] {entry['declared']}{hint}")
             return emit(report, lines)
 
         if action == "timezone":

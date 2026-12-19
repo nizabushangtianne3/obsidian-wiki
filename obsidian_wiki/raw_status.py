@@ -12,6 +12,8 @@ The split is deterministic and lexical, so it is cheap and reproducible:
 - ``orphan``: no relation either way — the real backlog. Each carries the
   ``project:`` its frontmatter declares, so the list can be worked project by
   project (``by_project`` counts them).
+- ``unregistered``: declared ``project:`` values with no page under
+  ``projects/`` — grouped, with the nearest registered name as a rename hint.
 
 Whether an orphan should be promoted, merged into a project page, or archived
 is a judgement the caller makes; this module only says which notes need one.
@@ -49,6 +51,36 @@ def _citations(text: str, prose: str, rel: str, stem: str) -> bool:
     return False
 
 
+def registered_projects(vault) -> set[str]:
+    """Names a ``project:`` value can legitimately take: a page under ``projects/``.
+
+    Both layouts wiki-ingest has described count: the flat ``projects/<name>.md``
+    and the nested ``projects/<name>/<name>.md`` overview. Dates and ad-hoc
+    notes under ``projects/`` register too — a value naming them is at least
+    resolvable, and the owner may well treat a dated page as a project.
+    """
+    from pathlib import Path
+
+    root = Path(vault) / "projects"
+    if not root.is_dir():
+        return set()
+    names = {p.stem for p in root.glob("*.md")}
+    names |= {p.parent.name for p in root.glob("*/*.md") if p.parent.name == p.stem}
+    return names
+
+
+def _nearest(declared: str, registered: set[str]) -> str:
+    folded = declared.casefold()
+    for name in sorted(registered):
+        candidate = name.casefold()
+        if folded.startswith(candidate) or candidate.startswith(folded):
+            return name
+        # A short token inside a longer name is too weak to call "nearest".
+        if len(folded) >= 5 and folded in candidate:
+            return name
+    return ""
+
+
 def raw_status(vault) -> dict[str, Any]:
     """Classify every ``_raw/`` note by its relation to the distilled pages."""
     from pathlib import Path
@@ -81,9 +113,15 @@ def raw_status(vault) -> dict[str, Any]:
         else:
             project = str(parse_frontmatter(front).get("project") or "").strip()
             orphan.append({"path": rel, "project": "" if project.lower() == "null" else project})
+    registered = registered_projects(vault)
+    unregistered: dict[str, dict[str, Any]] = {}
     by_project: dict[str, int] = {}
     for item in orphan:
         by_project[item["project"]] = by_project.get(item["project"], 0) + 1
+        declared = item["project"]
+        if declared and declared not in registered and declared.casefold() not in {n.casefold() for n in registered}:
+            entry = unregistered.setdefault(declared, {"declared": declared, "nearest": _nearest(declared, registered), "count": 0})
+            entry["count"] += 1
     return {
         "counts": {
             "raw": len(covered) + len(linked) + len(orphan),
@@ -95,6 +133,7 @@ def raw_status(vault) -> dict[str, Any]:
         "linked": linked,
         "orphan": orphan,
         "by_project": dict(sorted(by_project.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "unregistered": sorted(unregistered.values(), key=lambda e: (-e["count"], e["declared"])),
     }
 
 
