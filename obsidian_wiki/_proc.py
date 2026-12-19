@@ -21,14 +21,3 @@ import subprocess
 def no_window_flags() -> int:
     """`creationflags` that stop a child from getting a visible console."""
     return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-
-
-def popen_kwargs(**overrides) -> dict:
-    """Keyword arguments for `subprocess.run`/`Popen` with the flags applied.
-
-    A caller that already passes `creationflags` keeps its own value; this only
-    fills the flag in when the caller said nothing.
-    """
-    kwargs = {"creationflags": no_window_flags()} if os.name == "nt" else {}
-    kwargs.update(overrides)
-    return kwargs

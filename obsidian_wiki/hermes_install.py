@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from obsidian_wiki._proc import no_window_flags
+
 
 def install(args: argparse.Namespace, skills: list[str]) -> int:
     """Install selected upstream skills without bypassing Hermes' security policy."""
@@ -53,7 +55,8 @@ def install(args: argparse.Namespace, skills: list[str]) -> int:
     for command in commands:
         name = command[5]
         try:
-            subprocess.run([executable, *command[1:]], env=env, shell=False)
+            subprocess.run([executable, *command[1:]], env=env, shell=False,
+                           creationflags=no_window_flags())
         except OSError as exc:
             print(f"error: could not launch Hermes: {exc}", file=sys.stderr)
             return 1

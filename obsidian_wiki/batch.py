@@ -39,6 +39,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from obsidian_wiki._proc import no_window_flags
 from obsidian_wiki.vault import okignore_patterns, okignored
 
 # ---------------------------------------------------------------------------
@@ -113,7 +114,7 @@ def _git_tracked_files(source_dir: Path) -> list[Path] | None:
         proc = subprocess.run(
             ["git", "-C", str(source_dir), "ls-files", "-z",
              "--cached", "--others", "--exclude-standard"],
-            capture_output=True, timeout=30,
+            capture_output=True, timeout=30, creationflags=no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError):
         return None

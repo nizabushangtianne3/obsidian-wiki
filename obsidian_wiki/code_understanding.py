@@ -30,6 +30,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from obsidian_wiki._proc import no_window_flags
+
 _SUBPROCESS_TIMEOUT = 60
 
 
@@ -131,6 +133,7 @@ def _git_names(project: Path, *args: str) -> list[str] | None:
             ["git", "-C", str(project), args[0], "-z", *args[1:]],
             capture_output=True,
             timeout=_SUBPROCESS_TIMEOUT,
+            creationflags=no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError):
         return None

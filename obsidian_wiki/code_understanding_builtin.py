@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from obsidian_wiki._proc import no_window_flags
 from obsidian_wiki.code_understanding import _item, _SUBPROCESS_TIMEOUT
 
 
@@ -124,6 +125,7 @@ class BuiltinProvider:
                 encoding="utf-8",
                 errors="replace",
                 timeout=_SUBPROCESS_TIMEOUT,
+                creationflags=no_window_flags(),
             )
         except (OSError, subprocess.SubprocessError):
             return []

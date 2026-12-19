@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from obsidian_wiki._proc import no_window_flags
+
 MARKER = "obsidian-wiki"
 CODEX_HOME_ENV = "CODEX_HOME"
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
@@ -411,6 +413,7 @@ def _runtime_status_request(executable: str, home: Optional[Path], cwd: Optional
         text=True, encoding="utf-8", errors="replace",
         env={**os.environ, CODEX_HOME_ENV: str(codex_home(home).resolve())},
         cwd=str(cwd or Path.home()),
+        creationflags=no_window_flags(),
     )
     try:
         requests = (

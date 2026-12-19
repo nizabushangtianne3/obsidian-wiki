@@ -12,6 +12,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from obsidian_wiki._proc import no_window_flags
 from obsidian_wiki.code_understanding import (
     _item,
     _rel,
@@ -38,6 +39,7 @@ class CodeGraphProvider:
                 errors="replace",
                 timeout=_SUBPROCESS_TIMEOUT,
                 env=self.proc_env,
+                creationflags=no_window_flags(),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise ProviderError(f"codegraph command failed: {exc}") from exc

@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from obsidian_wiki._proc import no_window_flags
 from obsidian_wiki import clock
 
 
@@ -348,7 +349,8 @@ def _ask_cli(system: str, prompt: str, web: bool, model: str) -> tuple[str, floa
     with tempfile.TemporaryDirectory(prefix="obsidian-wiki-ask-") as cwd:
         try:
             done = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", cwd=cwd, timeout=600)
+                                  encoding="utf-8", errors="replace", cwd=cwd, timeout=600,
+                                  creationflags=no_window_flags())
         except subprocess.TimeoutExpired as exc:
             raise UiError(504, "claude took longer than 10 minutes") from exc
     try:
@@ -562,7 +564,8 @@ def _run_job(job: dict[str, Any], cmd: list[str], vault: Path) -> None:
     env = dict(os.environ, OBSIDIAN_VAULT_PATH=str(vault))
     try:
         done = subprocess.run(cmd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", cwd=vault, env=env, timeout=3600)
+                              encoding="utf-8", errors="replace", cwd=vault, env=env, timeout=3600,
+                              creationflags=no_window_flags())
         try:
             out = json.loads(done.stdout)
             result = {"output": str(out.get("result", "")), "cost_usd": out.get("total_cost_usd"),
