@@ -671,10 +671,13 @@ class ProjectCheckResult(TypedDict):
 
 def _git_in(path: Path, *args: str) -> subprocess.CompletedProcess | None:
     """Run git in *path*; None when git itself is unusable (absent, hung)."""
+    from obsidian_wiki._proc import no_window_flags
+
     try:
         return subprocess.run(
             ["git", "-C", str(path), *args],
             capture_output=True, text=True, timeout=_GIT_TIMEOUT,
+            creationflags=no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError):
         return None

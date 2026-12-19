@@ -106,7 +106,12 @@ def _merge_lines(base: str, current: str, incoming: str, union: bool, inserts: b
             path.write_bytes(text.encode("utf-8"))
             files.append(str(path))
         flags = ["--union"] if union else ["--diff3"]
-        result = subprocess.run(["git", "merge-file", "-p", *flags, *files], capture_output=True)
+        from obsidian_wiki._proc import no_window_flags
+
+        result = subprocess.run(
+            ["git", "merge-file", "-p", *flags, *files],
+            capture_output=True, creationflags=no_window_flags(),
+        )
     if result.returncode < 0 or result.returncode > 127:
         raise RuntimeError(f"git merge-file failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     text = result.stdout.decode("utf-8")

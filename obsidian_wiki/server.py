@@ -243,8 +243,10 @@ def _write_hook(rel: str, title: str, category: str, content: str,
         argv = command if os.name == "nt" else shlex.split(command)
         # Bytes in and out: `text=True` would use the locale codec (cp1252 on Windows), which garbles
         # a UTF-8 hook's output or, on bytes it can't map, leaves stdout None.
+        from obsidian_wiki._proc import no_window_flags
+
         proc = subprocess.run(argv, input=payload.encode("utf-8"), capture_output=True,
-                              timeout=WRITE_HOOK_TIMEOUT, cwd=VAULT)
+                              timeout=WRITE_HOOK_TIMEOUT, cwd=VAULT, creationflags=no_window_flags())
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise HTTPException(502, f"write hook failed ({type(exc).__name__}); nothing written") from exc
     if proc.returncode != 0:

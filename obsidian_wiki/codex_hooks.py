@@ -630,11 +630,18 @@ def _auto_sync(vault: Path) -> None:
         return
 
     # The worker is launched with creationflags rather than Start-Process. No
-    # shell, visible window, extra Node runtime, or task-specific watcher file.
+    # shell, extra Node runtime, or task-specific watcher file.
+    #
+    # DETACHED_PROCESS is deliberately absent. It tells Windows "do not inherit
+    # the parent's console", which for a console-subsystem child means "allocate
+    # a new one" — and that new one is visible on the desktop. It also overrides
+    # CREATE_NO_WINDOW, so the flag that was supposed to prevent the window never
+    # took effect. CREATE_NO_WINDOW alone gives the child a hidden console and
+    # keeps it out of the parent's job, which is all a background worker needs.
     worker = [sys.executable, "-m", "obsidian_wiki.codex_hooks", "sync-worker", "--vault", str(vault)]
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
     if os.name == "nt":
-        kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:
         kwargs["start_new_session"] = True
     process = subprocess.Popen(worker, **kwargs)

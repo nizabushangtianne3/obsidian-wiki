@@ -20,6 +20,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from obsidian_wiki._proc import no_window_flags
+
 GITIGNORE_CONTENT = (
     ".obsidian/workspace.json\n"
     ".obsidian/workspace-mobile.json\n"
@@ -47,6 +49,7 @@ def _git(vault_path: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", "-C", str(vault_path), *args],
         capture_output=True, encoding="utf-8", errors="replace",
+        creationflags=no_window_flags(),
     )
 
 
@@ -241,6 +244,7 @@ def bootstrap_remote(vault_path: Path, remote: str) -> str:
         clone = subprocess.run(
             ["git", "clone", "-q", remote, str(vault_path)],
             capture_output=True, encoding="utf-8", errors="replace",
+            creationflags=no_window_flags(),
         )
         if clone.returncode != 0:
             raise RuntimeError(f"git clone failed: {redact_remote(clone.stderr.strip())}")
@@ -310,7 +314,10 @@ def _settle_rebase(vault_path: Path) -> list[str]:
         for path, have in stages.items():
             # Mid-rebase, stage 2 ("ours") is the remote side, stage 3 ("theirs") this machine's commit.
             if "2" in have and "3" in have:
-                local = subprocess.run(["git", "-C", str(vault_path), "show", f":3:{path}"], capture_output=True).stdout
+                local = subprocess.run(
+                    ["git", "-C", str(vault_path), "show", f":3:{path}"],
+                    capture_output=True, creationflags=no_window_flags(),
+                ).stdout
                 copy = conflict_copy_path(path, writer)
                 n = 2
                 while (vault_path / copy).exists():

@@ -278,10 +278,13 @@ def reachability() -> dict:
     python3 = shutil.which("python3", path=search)
     importable = False
     if python3:
+        from obsidian_wiki._proc import no_window_flags
+
         try:
             probe = subprocess.run(
                 [python3, "-c", "import obsidian_wiki"],
                 capture_output=True, text=True, timeout=15,
+                creationflags=no_window_flags(),
             )
             importable = probe.returncode == 0
         except (OSError, subprocess.SubprocessError):
