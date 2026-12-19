@@ -1232,6 +1232,24 @@ def test_recap_publishes_its_return_shape(client):
         assert props[name].get("description"), f"memory_recap output {name} has no description"
 
 
+def test_read_publishes_its_return_shape(client):
+    """`backlinks` is how an agent widens a search without guessing at keywords.
+
+    A page that does not answer the question often has a neighbour that does.
+    The field has to be visible in the schema, or the agent reads the page,
+    finds it incomplete, and stops there.
+    """
+    import anyio
+
+    server = sys.modules["obsidian_wiki.server"]
+    tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
+
+    props = (tools["memory_read"].output_schema or {}).get("properties") or {}
+    for name in ("path", "markdown", "backlinks"):
+        assert name in props, f"memory_read output does not declare {name}"
+        assert props[name].get("description"), f"memory_read output {name} has no description"
+
+
 def test_memory_forget_archives_a_page_recoverably(client, tmp_path):
     from fastapi import HTTPException
 
@@ -1267,8 +1285,8 @@ def test_memory_read_lists_the_pages_that_link_here(client, tmp_path):
     _page(tmp_path, "concepts/code.md", "---\ntitle: c\n---\nNot a link: `[[Offline first]]`.\n")
     _page(tmp_path, "_raw/draft.md", "---\ntitle: d\n---\n[[Offline first]]\n")
     out = server.read_page_with_backlinks("concepts/Offline first.md")
-    assert out["backlinks"] == ["concepts/wiki.md", "notes/md.md"] and "Self" in out["markdown"]
-    assert server.read_page_with_backlinks("_raw/draft.md")["backlinks"] == []
+    assert out.backlinks == ["concepts/wiki.md", "notes/md.md"] and "Self" in out.markdown
+    assert server.read_page_with_backlinks("_raw/draft.md").backlinks == []
 
 
 def test_memory_read_uses_the_same_link_index_as_search(client, tmp_path, monkeypatch):
@@ -1281,7 +1299,7 @@ def test_memory_read_uses_the_same_link_index_as_search(client, tmp_path, monkey
 
     monkeypatch.setattr("obsidian_wiki.graph_analysis.parse_vault_graph", duplicate_graph_parser_must_not_run)
 
-    assert server.read_page_with_backlinks("concepts/target.md")["backlinks"] == ["concepts/source.md"]
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
 
 
 def test_read_only_server_does_not_expose_memory_forget(client):

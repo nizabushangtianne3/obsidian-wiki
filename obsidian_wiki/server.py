@@ -208,18 +208,24 @@ def read_page(path: str) -> dict[str, Any]:
 MAX_BACKLINKS = 50
 
 
+class ReadResult(BaseModel):
+    path: str = Field(description="The path you asked for, echoed back.")
+    markdown: str = Field(description="The whole page, frontmatter included.")
+    backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer; `_raw/`, `_meta/` and `index.md` have none.")
+
+
 def read_page_with_backlinks(
     path: Annotated[str, Field(description="Vault-relative path of a `.md` page, e.g. `concepts/alpha.md`.")],
-) -> dict[str, Any]:
+) -> ReadResult:
     """Read one wiki page, plus `backlinks`: the pages that link to it."""
     page = read_page(path)
     rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
     index = graph_index(VAULT, include_raw=False)
     entry = next((entry for entry in index.values() if entry["path"] == rel), None)
     if entry is None:  # `_meta/`, `_raw/`, `index.md`: readable, but not in the graph
-        return {**page, "backlinks": []}
+        return ReadResult(**page, backlinks=[])
     backlinks = list(dict.fromkeys(index[source]["path"] for source in entry["in_links"]))
-    return {**page, "backlinks": backlinks[:MAX_BACKLINKS]}
+    return ReadResult(**page, backlinks=backlinks[:MAX_BACKLINKS])
 
 
 def forget_page(
