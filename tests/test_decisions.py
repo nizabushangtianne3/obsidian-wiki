@@ -22,6 +22,19 @@ import pytest
 from obsidian_wiki import decisions as d
 from obsidian_wiki.graphrag import query
 
+
+def _serve(server: ThreadingHTTPServer) -> None:
+    """Start `serve_forever` and give the serving thread one scheduler turn.
+
+    `ThreadingHTTPServer(...)` binds and listens in the constructor, but on
+    Windows the client can reach the port before the serving thread's first
+    `select()`. A short sleep is the side-effect-free way to yield; a TCP probe
+    was tried first and did not help (the real cause was elsewhere — see the
+    body-drain comment in `test_http_redirect_is_refused_and_key_not_forwarded`).
+    """
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    time.sleep(0.05)
+
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "examples" / "demo-vault"
 FAKE_KEY = "ts-test-key-0123456789abcdef-never-real"
@@ -109,8 +122,7 @@ class FakeSystemOne:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        _serve(self.server)
 
     def close(self) -> None:
         self.server.shutdown()
@@ -294,6 +306,13 @@ def test_http_redirect_is_refused_and_key_not_forwarded(fake_server):
 
     class Redirect(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
+            # Drain the request body before answering. Windows resets a socket
+            # that is closed while unread data is still in its receive buffer,
+            # and the client then sees ConnectionAbortedError instead of the
+            # 302 — this test failed that way roughly once per 60 full runs.
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
             self.send_response(302)
             self.send_header("Location", target.url + "/v1/systemone")
             self.send_header("Content-Length", "0")
@@ -303,14 +322,15 @@ def test_http_redirect_is_refused_and_key_not_forwarded(fake_server):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _serve(server)
     try:
         url = f"http://127.0.0.1:{server.server_address[1]}"
         out = d.relevance_gate("alpha", CANDS, cfg(base_url=url), env={d.ENV_KEY: FAKE_KEY})
     finally:
         server.shutdown()
         server.server_close()
-    assert out["decision"]["reason"] == "http_302" and out["decision"]["failed_open"]
+    assert out["decision"]["reason"] == "http_302" and out["decision"]["failed_open"], (
+        out["decision"]["reason"])
     assert target.requests == []  # the key never reached the redirect target
 
 
