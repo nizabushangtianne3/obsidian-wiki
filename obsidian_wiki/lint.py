@@ -37,7 +37,13 @@ from obsidian_wiki.trust import (
     validate_trust_metadata,
 )
 
-SKIP_DIRS = VAULT_SKIP_DIRS | {"_bootstrap"}
+#: `_meta` holds the memory module's own state — the owner profile, the todo
+#: table, facts, the trust ledger. `memory.SKIP_DIRS` already excludes it, so
+#: the files are written and read without ever being treated as pages. Lint was
+#: built on a separate list that forgot the directory, so it reported the todo
+#: table as a page with no summary and no links — a tool flagging its own
+#: generated output.
+SKIP_DIRS = VAULT_SKIP_DIRS | {"_bootstrap", "_meta"}
 REQUIRED_FRONTMATTER = (
     "title",
     "category",

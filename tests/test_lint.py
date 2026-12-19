@@ -359,6 +359,31 @@ def test_lint_reports_raw_notes_that_search_cannot_see(tmp_path: Path) -> None:
     assert report["stats"]["pages"] == 1
 
 
+def test_lint_ignores_the_memory_modules_own_state_files(tmp_path: Path) -> None:
+    """`_meta/` is written by `memory todo` / `memory profile`, not by an author.
+
+    `memory.SKIP_DIRS` already excluded it, so the files were written and read
+    without ever being treated as pages. Lint used its own list and forgot the
+    directory, so a freshly generated todo table was reported as a page with no
+    summary and no inbound links — the tool flagging its own output.
+    """
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", summary="Searchable.")
+    (vault / "_meta").mkdir(exist_ok=True)
+    (vault / "_meta" / "todos.default.md").write_text(
+        "---\ntitle: Todo Index\ncategory: _meta\n---\n\n# Todo Index\n",
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["missing_summaries"] == []
+    # The one real page is an orphan (nothing links to it), which is correct;
+    # the point is that the generated todo table is not reported alongside it.
+    assert report["findings"]["orphan_pages"] == ["concepts/alpha.md"]
+    assert report["stats"]["pages"] == 1
+
+
 def test_lint_leaves_bare_raw_dumps_alone(tmp_path: Path) -> None:
     """A `_raw/` file with no frontmatter is a rough capture, not a blind spot:
     only a note whose metadata is otherwise present and lacks a summary looks
