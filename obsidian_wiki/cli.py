@@ -3508,6 +3508,38 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync` before searching for this page")
             return emit(payload, lines)
 
+        if action == "forget":
+            # The CLI door onto MCP `memory_forget`: the same `archive_page`,
+            # lock and log entry. Recoverable by design — the page moves, it is
+            # not deleted — so the output names where it went, which is the
+            # only thing a person needs to undo it.
+            if len(rest) < 1:
+                print("error: memory forget PATH   (vault-relative page)", file=sys.stderr)
+                return 1
+            from obsidian_wiki.page_writer import _VAULT_WRITE_LOCK
+            from obsidian_wiki.sources import archive_page
+            from obsidian_wiki.staging import StagingError
+
+            with _VAULT_WRITE_LOCK:
+                try:
+                    done = archive_page(vault, rest[0])
+                except StagingError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+                except FileNotFoundError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+            lines = [
+                f"archived {done['page']} -> {done['archived_to']}",
+                "restore: move it back, then run `obsidian-wiki memory sync`",
+            ]
+            if not args.no_sync:
+                mem.sync_memory(vault, "FORGET", done, max_words=args.max_words)
+                lines.append("index: rebuilt (memory_sync)")
+            else:
+                lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync`")
+            return emit(done, lines)
+
         if action == "supersede":
             # The CLI door onto MCP `memory_supersede`. Without it, the only way
             # to mark a page historical while the server is down — which is
@@ -5012,7 +5044,7 @@ need quoting: query="how do transformers work".""",
     )
     mm.add_argument(
         "memory_action",
-        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "supersede", "write"],
+        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "forget", "supersede", "write"],
         help="what to do",
     )
     mm.add_argument(
@@ -5021,7 +5053,7 @@ need quoting: query="how do transformers work".""",
         metavar="ARGS",
         help="sync/log: VERB then key=value pairs. profile: list|set KEY VALUE|forget KEY. "
              "todo: list|add TEXT|done ID|drop ID|prune. timezone: [ZONE]. "
-             "supersede: OLD NEW (vault-relative paths). "
+             "supersede: OLD NEW (vault-relative paths). forget: PATH (archives the page; recoverable). "
              "write takes no positional args; see the `write` group below",
     )
     mm.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")

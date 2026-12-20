@@ -1105,6 +1105,29 @@ def test_cli_supersede_is_the_mcp_tools_door(vault: Path) -> None:
     assert short.returncode == 1 and "OLD NEW" in short.stderr
 
 
+def test_cli_forget_archives_and_names_the_restore_path(vault: Path) -> None:
+    """`memory forget PATH` is MCP `memory_forget`'s door: moves, never deletes.
+
+    The page lands under `_archives/forgotten/<date>/`, which every reader
+    skips and git keeps. The output must say where it went — that path is the
+    whole undo procedure, and a person reaching for the CLI has no tool
+    description to read it from.
+    """
+    _page(vault, "concepts/gone.md", title="Gone", summary="x")
+
+    done = _cli("forget", "concepts/gone.md", "--vault", str(vault))
+    assert done.returncode == 0, done.stderr
+    assert "archived concepts/gone.md -> _archives/forgotten/" in done.stdout
+    assert "restore: move it back" in done.stdout
+    assert not (vault / "concepts" / "gone.md").exists()
+    assert len(list((vault / "_archives" / "forgotten").rglob("gone.md"))) == 1
+    assert any("FORGET" in line for line in (vault / "log.md").read_text(encoding="utf-8").splitlines())
+
+    assert _cli("forget", "concepts/absent.md", "--vault", str(vault)).returncode == 1
+    short = _cli("forget", "--vault", str(vault))
+    assert short.returncode == 1 and "PATH" in short.stderr
+
+
 def test_cli_forget_exits_one_when_nothing_was_removed(vault: Path) -> None:
     assert _cli("profile", "forget", "absent", "--vault", str(vault)).returncode == 1
 

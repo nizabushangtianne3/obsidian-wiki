@@ -140,7 +140,7 @@ Most active category: **[category/]** ([N pages added or updated])
 
 - **Drafts to compile** ([count]): [[concepts/foo]], [[concepts/bar]] — still in draft lifecycle
 - **Ambiguous claims**: [N] `^[ambiguous]` markers across [M] pages — run `/wiki-synthesize` to resolve
-- **Unstaged notes**: [N] orphan `_raw/` notes (of [M] total; [C] already cited by a distilled page) — decide per note: promote the reusable ones with `/wiki-capture` into a concept or skill page, merge round-by-round process logs into their project page, or `memory_forget` what was only debugging. List the first few paths.
+- **Unstaged notes**: [N] orphan `_raw/` notes (of [M] total; [C] already cited by a distilled page) — decide per note: promote the reusable ones with `/wiki-capture` into a concept or skill page, merge round-by-round process logs into their project page, or `memory_forget` what was only debugging (`obsidian-wiki memory forget <path> --vault …` when the MCP server is down). List the first few paths.
 - **Taxonomy gaps**: Tags `#newtag1`, `#newtag2` used but not in taxonomy — run `/tag-taxonomy`
 
 *(Omit any subsection where count is 0.)*
