@@ -1785,15 +1785,23 @@ def cmd_graph_query(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_json(result: dict, pretty: bool) -> None:
+def _stdout_is_utf8() -> bool:
     # A pipe on Windows uses the ANSI codepage: "é" would come out as a byte that is
     # not valid UTF-8, and other characters as "?" (`errors="replace"`, see
     # `_configure_console_output`). Only a UTF-8 stream gets the text unescaped.
     try:
-        utf8 = codecs.lookup(getattr(sys.stdout, "encoding", None) or "utf-8").name == "utf-8"
+        return codecs.lookup(getattr(sys.stdout, "encoding", None) or "utf-8").name == "utf-8"
     except LookupError:
-        utf8 = False
-    print(json.dumps(result, indent=2 if pretty else None, ensure_ascii=not utf8))
+        return False
+
+
+def _dumps_for_stdout(payload: object, pretty: bool) -> str:
+    """JSON for stdout: text unescaped only when the stream can carry it."""
+    return json.dumps(payload, indent=2 if pretty else None, ensure_ascii=not _stdout_is_utf8())
+
+
+def _print_json(result: dict, pretty: bool) -> None:
+    print(_dumps_for_stdout(result, pretty))
 
 
 def cmd_decide(args: argparse.Namespace) -> int:
@@ -4081,7 +4089,7 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
         return 1
 
     if args.json:
-        print(json.dumps(payload, indent=2 if args.pretty else None, ensure_ascii=False))
+        print(_dumps_for_stdout(payload, args.pretty))
     else:
         for line in lines:
             print(line)

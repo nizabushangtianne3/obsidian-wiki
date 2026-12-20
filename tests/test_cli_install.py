@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -54,6 +55,33 @@ def test_configure_console_output_pins_utf8_on_a_pipe_but_not_a_terminal(
     cli._configure_console_output()
     assert tty.encoding.lower() == "gbk", tty.encoding
     tty.detach()
+
+
+def test_dumps_for_stdout_follows_the_stream_not_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--json` text is unescaped only when stdout can carry it.
+
+    Upstream hit this as `decide --json` on a Windows pipe: the stream was
+    cp1252, `errors="replace"` turned every character outside it into `?` in
+    valid-but-wrong JSON. This fork pins a non-tty stdout to UTF-8 first, so
+    the usual case is "text, not escapes"; but the helper is still consulted
+    per stream, so a cp1252 stdout (a tty on a Western Windows, or a caller
+    that reconfigured it) gets ASCII escapes a JSON reader decodes exactly.
+    """
+    payload = {"title": "café 만료 知识库"}
+
+    utf8 = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    monkeypatch.setattr(cli.sys, "stdout", utf8)
+    assert cli._dumps_for_stdout(payload, pretty=False) == '{"title": "café 만료 知识库"}'
+    utf8.detach()
+
+    cp1252 = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(cli.sys, "stdout", cp1252)
+    escaped = cli._dumps_for_stdout(payload, pretty=False)
+    assert escaped.isascii()
+    assert json.loads(escaped) == payload
+    cp1252.detach()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="directory junctions are Windows-only")

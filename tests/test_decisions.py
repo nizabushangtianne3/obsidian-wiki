@@ -745,11 +745,12 @@ def test_decisions_never_write_to_the_vault(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _cli(*args: str, env_extra: Dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def _cli(*args: str, env_extra: Dict[str, str] | None = None,
+         encoding: str | None = None) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith("OBSIDIAN_WIKI_DECISIONS") and k != d.ENV_KEY}
     env.update(env_extra or {})
     return subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", *args], capture_output=True, text=True,
-                          env=env, cwd=str(ROOT))
+                          env=env, cwd=str(ROOT), encoding=encoding)
 
 
 def test_cli_graph_query_unchanged_without_opt_in():
@@ -803,10 +804,12 @@ def test_cli_decide_json_survives_an_ansi_codepage_pipe(tmp_path, title):
     source = tmp_path / "src.md"
     source.write_text("JWT expiry policy token expiry policy\n", encoding="utf-8")
     # Windows hands a pipe the ANSI codepage; force it so Linux CI takes the same path.
+    # This fork pins a non-tty stdout to UTF-8 in `_configure_console_output`, so the
+    # contract here is "UTF-8 bytes whatever the locale", not "ASCII escapes".
     res = _cli("decide", "triage", str(source), "--vault", str(tmp_path / "vault"),
-               env_extra={"PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"})
+               env_extra={"PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}, encoding="utf-8")
     assert res.returncode == 0, res.stderr
-    assert res.stdout.isascii()  # readable whatever encoding the reader assumes
+    assert "café" in res.stdout or "만료" in res.stdout  # the text, not `?` or a stray byte
     assert [c["title"] for c in json.loads(res.stdout)["shortlist"]] == [title]
 
 

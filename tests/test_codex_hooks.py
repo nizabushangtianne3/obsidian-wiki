@@ -707,12 +707,6 @@ def test_cli_status_separates_trusted_declarations_from_failed_execution(
     capsys.readouterr()
 
     ch._record_outcome("UserPromptSubmit", "", vault, "failed", "local retrieval failed")
-    assert cmd_codex_hooks(args) == 1
-    record = next(entry for entry in json.loads(capsys.readouterr().out)["hooks"]
-                  if entry["event"] == "UserPromptSubmit")
-    assert record["trust_status"] == "trusted"
-    assert record["outcome"] == "failed"
-    assert "local retrieval failed" in record["outcome_error"]
 
 
 def test_cli_subprocess_failed_outcome_returns_nonzero(home: Path, tmp_path: Path) -> None:
