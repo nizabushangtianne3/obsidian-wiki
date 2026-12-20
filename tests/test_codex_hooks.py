@@ -175,6 +175,36 @@ def test_prompt_includes_raw_and_fallback_and_never_invents_a_page(monkeypatch: 
     assert "memory_search" in output["hookSpecificOutput"]["additionalContext"]
 
 
+def test_prompt_fallback_truncates_long_summaries_so_the_rule_survives(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The fallback path has the same output ceiling as `recall_brief`.
+
+    `additionalContextLimit` for this hook is 900 characters and the host
+    silently truncates past it. `recall_brief` budgets itself; the `graphrag`
+    fallback used to splice each candidate's whole summary in, so one long
+    summary pushed `EVIDENCE_RULE` — the instruction that makes the agent
+    search at all — off the end. That is the one line the user's "always search
+    the vault first" requirement depends on.
+    """
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: "")
+    long_summary = "很长的摘要" * 200  # far past any per-line budget
+    monkeypatch.setattr(
+        "obsidian_wiki.graphrag.query",
+        lambda *args, **kwargs: {"candidates": [
+            {"page": f"concepts/p{i}.md", "score": 4, "summary": long_summary} for i in range(4)
+        ]},
+    )
+
+    _, output = _invoke("UserPromptSubmit", {"prompt": "中文提问"}, vault)
+    context = output["hookSpecificOutput"]["additionalContext"]
+
+    assert context.endswith(ch.EVIDENCE_RULE), "the search instruction was truncated"
+    assert len(context) <= 900, f"additionalContext is {len(context)} chars; the host cuts at 900"
+    assert context.count("…") == 4, "each long summary should be elided once"
+
+
 def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
     monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())

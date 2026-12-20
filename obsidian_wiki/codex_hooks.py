@@ -60,6 +60,14 @@ EVIDENCE_RULE = (
     "必须主动调用 wiki-memory memory_search（或 obsidian-wiki query）复核，"
     "并用 memory_read 阅读全部 should_read 页面；回复开头说明检索是否命中及所用页面。"
 )
+# `additionalContextLimit` for this hook is 900 characters (see the installer).
+# The per-line allowance is derived from that ceiling rather than guessed, so
+# adding a fifth candidate or lengthening EVIDENCE_RULE cannot quietly push the
+# rule — the instruction that makes the agent search at all — past the limit,
+# where the host silently truncates it.
+ADDITIONAL_CONTEXT_LIMIT = 900
+_RECALL_MAX_LINES = 4
+
 CAPTURE_REASON = (
     "结束前必须按 wiki-capture 规则检查并保存有效结论、决策和可复用经验。"
     "不要保存寒暄或临时调试过程，也不要重复写入已有知识。"
@@ -598,10 +606,24 @@ def _prompt(payload: dict, vault: Path) -> dict:
     lines = [line for line in brief.splitlines() if line.startswith("- [[")]
     if not lines:
         result = query(vault, prompt, top_n=4, max_should_read=2)
-        for candidate in result.get("candidates", [])[:4]:
+        # Same output ceiling as `recall_brief`, derived rather than guessed:
+        # whatever is left after the prefix and the rule, split across the
+        # candidates, minus each line's own `- [[path]] — ` scaffolding.
+        scaffolding = len("- [[]] — ") + len("concepts/some-page-name.md")
+        line_budget = max(
+            40,
+            (ADDITIONAL_CONTEXT_LIMIT - len(PROMPT_PREFIX) - len(EVIDENCE_RULE) - _RECALL_MAX_LINES)
+            // _RECALL_MAX_LINES
+            - scaffolding,
+        )
+        for candidate in result.get("candidates", [])[:_RECALL_MAX_LINES]:
             if float(candidate.get("score", 0)) > 0:
                 page = str(candidate.get("page", "")).removesuffix(".md")
-                lines.append(f"- [[{page}]] — {candidate.get('summary') or candidate.get('title', '')}")
+                summary = str(candidate.get("summary") or candidate.get("title", ""))
+                summary = " ".join(summary.split())
+                if len(summary) > line_budget:
+                    summary = summary[: line_budget - 1].rstrip() + "…"
+                lines.append(f"- [[{page}]] — {summary}")
     context = PROMPT_PREFIX + "\n".join(lines) + "\n" + EVIDENCE_RULE if lines else NO_HIT_HINT
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
