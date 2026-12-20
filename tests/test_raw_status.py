@@ -221,6 +221,43 @@ def test_raw_status_flags_a_declared_project_that_has_no_project_page(tmp_path: 
                                     "hf-uncensored-top10": 1, "other": 1}
 
 
+def test_a_project_page_registers_the_name_it_declares(tmp_path: Path) -> None:
+    """A project's overview need not be named after the project.
+
+    `queqiao-fork-v1-release.md` is the Queqiao index and says `project:
+    Queqiao` in its own frontmatter. Matching only on filenames reported that
+    value as unregistered — on the very pages the index organises — and sent
+    the reader hunting for a page that already existed under another name.
+    """
+    vault = tmp_path / "vault"
+    overview = _page(vault, "projects/queqiao-fork-v1-release.md", "The Queqiao index.")
+    text = overview.read_text(encoding="utf-8").replace("\n---\n", "\nproject: Queqiao\n---\n", 1)
+    overview.write_text(text, encoding="utf-8")
+    _raw(vault, "a.md", project="Queqiao")
+    _raw(vault, "b.md", project="queqiao")  # case folded, same project
+
+    report = raw_status(vault)
+
+    assert report["unregistered"] == []
+    assert report["by_project"] == {"Queqiao": 1, "queqiao": 1}
+
+
+def test_a_null_project_on_a_project_page_registers_nothing(tmp_path: Path) -> None:
+    """Positive control: `project: null` is the literal string "null", not a name."""
+    vault = tmp_path / "vault"
+    overview = _page(vault, "projects/index.md", "An index that belongs to nothing.")
+    overview.write_text(
+        overview.read_text(encoding="utf-8").replace("\n---\n", "\nproject: null\n---\n", 1),
+        encoding="utf-8",
+    )
+    _raw(vault, "a.md", project="null")
+
+    report = raw_status(vault)
+
+    assert report["unregistered"] == []
+    assert report["by_project"] == {"": 1}
+
+
 def test_memory_raw_cli_reports_the_split(tmp_path: Path) -> None:
     """The agent-facing door: default text lists the backlog, --json the whole split."""
     vault = tmp_path / "vault"

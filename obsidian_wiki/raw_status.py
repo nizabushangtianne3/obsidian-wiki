@@ -58,6 +58,11 @@ def registered_projects(vault) -> set[str]:
     and the nested ``projects/<name>/<name>.md`` overview. Dates and ad-hoc
     notes under ``projects/`` register too — a value naming them is at least
     resolvable, and the owner may well treat a dated page as a project.
+
+     A page's *own* ``project:`` counts as well. The overview of a project need
+     not be named after it (``queqiao-fork-v1-release.md`` is the Queqiao index
+     and says so in its frontmatter), and without this the value it declares
+     would be reported as unregistered on the very pages it organises.
     """
     from pathlib import Path
 
@@ -66,6 +71,14 @@ def registered_projects(vault) -> set[str]:
         return set()
     names = {p.stem for p in root.glob("*.md")}
     names |= {p.parent.name for p in root.glob("*/*.md") if p.parent.name == p.stem}
+    for page in root.rglob("*.md"):
+        try:
+            text = page.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        declared = str(parse_frontmatter(split_frontmatter(text)[0]).get("project") or "").strip()
+        if declared and declared.lower() != "null":
+            names.add(declared)
     return names
 
 
