@@ -3386,6 +3386,27 @@ def cmd_voice(args: argparse.Namespace) -> int:
     return 2 if result["findings"] else 0
 
 
+def _vault_bound_module(module_name: str, label: str, vault: Path, command: str):
+    """Import a module whose `VAULT` is read from the environment at import time.
+
+    `page_writer` and `server` both do `VAULT = Path(os.environ.get("OBSIDIAN_VAULT_PATH"))`
+    at module level, and Python only runs that once per process. Set the env
+    first so a fresh process binds to the requested vault; then check, because a
+    process that already imported the module for another vault would silently
+    write there while reporting this vault's paths. That happened twice in one
+    day (`memory write`, then `memory write-many` four pages into C:\vault) —
+    the second time by the same person who had just fixed the first.
+
+    Returns the module, or an error string for the caller to print and exit 1.
+    """
+    os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
+    module = __import__(module_name, fromlist=["VAULT"])
+    if Path(module.VAULT).resolve() != Path(vault).resolve():
+        return (f"error: {command} --vault {vault} refused: {label} is already "
+                f"bound to {module.VAULT} in this process")
+    return module
+
+
 def cmd_memory(args: argparse.Namespace) -> int:
     """Maintain the vault memory surface: log, index, hot cache, profile, todos.
 
@@ -3457,17 +3478,9 @@ def cmd_memory(args: argparse.Namespace) -> int:
             # entry that can be absent — a dropped optional server leaves every
             # `memory_write` failing with Transport closed, and the capture
             # instruction still expects the findings to be saved.
-            os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
-            from obsidian_wiki import page_writer as _writer
-            # `page_writer.VAULT` is bound at first import. In a fresh CLI
-            # process that is this vault, set one line above. In a process that
-            # already imported it for another vault (a test, a long-lived host
-            # calling main() twice) the env change is too late: every write would
-            # land in the *other* vault while reporting success for this one.
-            # Refuse loudly instead of writing to the wrong place.
-            if Path(_writer.VAULT).resolve() != Path(vault).resolve():
-                print(f"error: memory write --vault {vault} refused: page_writer is already "
-                      f"bound to {_writer.VAULT} in this process", file=sys.stderr)
+            _writer = _vault_bound_module("obsidian_wiki.page_writer", "page_writer", vault, "memory write")
+            if isinstance(_writer, str):
+                print(_writer, file=sys.stderr)
                 return 1
 
             content = args.content
@@ -3506,6 +3519,54 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 lines.append("index: rebuilt (memory_sync)")
             else:
                 lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync` before searching for this page")
+            return emit(payload, lines)
+
+        if action == "write-many":
+            # The CLI door onto MCP `memory_write_many`, all-or-nothing like the
+            # tool: every page is validated, hooked and path-checked before the
+            # first byte is written, so a bad third page leaves the first two
+            # unwritten too. Looping `memory write` is not equivalent — a failure
+            # halfway there leaves the earlier pages on disk and nothing says so.
+            # Input is a JSON array on stdin, one object per page with the same
+            # field names as the tool's `pages` items.
+            raw = sys.stdin.read() if args.from_json == "-" else Path(args.from_json).read_text(encoding="utf-8")
+            try:
+                items = json.loads(raw)
+            except ValueError as exc:
+                print(f"error: --from-json is not valid JSON: {exc}", file=sys.stderr)
+                return 1
+            if not isinstance(items, list):
+                print("error: --from-json must be a JSON array of page objects", file=sys.stderr)
+                return 1
+            from fastapi import HTTPException
+            _server = _vault_bound_module("obsidian_wiki.server", "server", vault, "memory write-many")
+            if isinstance(_server, str):
+                print(_server, file=sys.stderr)
+                return 1
+            from obsidian_wiki.page_writer import PageWrite, WriteRejected
+            from obsidian_wiki.server import write_pages
+
+            try:
+                pages = [PageWrite(**item) for item in items]  # a dataclass: a missing or unknown field raises TypeError
+                result = write_pages(pages)
+            except WriteRejected as exc:
+                print(f"error: {exc.detail}", file=sys.stderr)
+                return 1
+            except HTTPException as exc:
+                print(f"error: {exc.detail}", file=sys.stderr)
+                return 1
+            except Exception as exc:  # pydantic ValidationError, TypeError on a non-object item
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            payload = {"written": [w.model_dump() for w in result.written], "count": result.count}
+            lines = [f"wrote {result.count} page(s)"]
+            for w in result.written:
+                lines.append(f"  {w.path}")
+            if not args.no_sync:
+                mem.sync_memory(vault, "WRITE_MANY", {"count": result.count}, max_words=args.max_words)
+                lines.append("index: rebuilt (memory_sync)")
+            else:
+                lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync`")
             return emit(payload, lines)
 
         if action == "forget":
@@ -5044,7 +5105,7 @@ need quoting: query="how do transformers work".""",
     )
     mm.add_argument(
         "memory_action",
-        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "forget", "supersede", "write"],
+        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "forget", "supersede", "write-many", "write"],
         help="what to do",
     )
     mm.add_argument(
@@ -5053,9 +5114,11 @@ need quoting: query="how do transformers work".""",
         metavar="ARGS",
         help="sync/log: VERB then key=value pairs. profile: list|set KEY VALUE|forget KEY. "
              "todo: list|add TEXT|done ID|drop ID|prune. timezone: [ZONE]. "
-             "supersede: OLD NEW (vault-relative paths). forget: PATH (archives the page; recoverable). "
+             "supersede: OLD NEW (vault-relative paths). forget: PATH (archives the page; recoverable). write-many: --from-json FILE|-. "
              "write takes no positional args; see the `write` group below",
     )
+    mm.add_argument("--from-json", metavar="FILE", default="-",
+                    help="write-many: JSON array of page objects, same field names as the MCP tool's `pages` (- for stdin)")
     mm.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     mm.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     mm.add_argument("--pretty", action="store_true", help="pretty-print JSON output")

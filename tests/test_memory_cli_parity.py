@@ -20,10 +20,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: MCP tool name -> the `obsidian_wiki.cli` substring that proves a door exists.
-#: `memory_write` -> `memory write`; `memory_write_many` has no door yet (see
-#: `test_memory_write_many_has_no_cli_door_yet`).
+#: `memory_write` -> `memory write`; `memory_write_many` -> `memory write-many`.
 DOOR = {
     "memory_write": 'if action == "write":',
+    "memory_write_many": 'if action == "write-many":',
     "memory_forget": 'if action == "forget":',
     "memory_supersede": 'if action == "supersede":',
     "memory_profile": 'if action == "profile":',
@@ -47,18 +47,5 @@ def test_every_mcp_write_tool_has_a_cli_door() -> None:
 
 def test_the_door_map_covers_every_write_tool_except_the_known_gap() -> None:
     """A new MCP write tool must be added to DOOR (or to the known-gap list)."""
-    known_gap = {"memory_write_many"}  # batch semantics (all-or-nothing) need a file format decision
-    unlisted = set(_write_tools()) - set(DOOR) - known_gap
+    unlisted = set(_write_tools()) - set(DOOR)
     assert not unlisted, f"new MCP write tool(s) {sorted(unlisted)}: give them a CLI door and add to DOOR"
-
-
-def test_memory_write_many_has_no_cli_door_yet() -> None:
-    """Explicit, so the gap is a decision rather than an oversight.
-
-    `memory_write_many` validates every page before writing any of them. A CLI
-    door needs an input format (a JSON array on stdin is the natural one) and
-    the same validate-all-then-write order; loop `memory write` is not
-    equivalent, because a failure halfway leaves the earlier pages written.
-    """
-    cli = (REPO_ROOT / "obsidian_wiki" / "cli.py").read_text(encoding="utf-8")
-    assert 'if action == "write-many":' not in cli  # when it lands, move it into DOOR

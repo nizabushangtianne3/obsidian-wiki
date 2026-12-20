@@ -1041,6 +1041,13 @@ def test_cli_rejects_a_malformed_field(vault: Path) -> None:
     assert "key=value" in result.stderr
 
 
+
+
+def _cli_stdin(stdin: str, *args: str):
+    return subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", "memory", *args],
+                          input=stdin, capture_output=True, text=True, encoding="utf-8")
+
+
 def test_cli_profile_and_todo_lifecycle(vault: Path) -> None:
     assert _cli("profile", "set", "stack", "Python, FastAPI", "--confidence", "0.8", "--vault", str(vault)).returncode == 0
     listed = _cli("profile", "list", "--vault", str(vault))
@@ -1128,6 +1135,65 @@ def test_cli_forget_archives_and_names_the_restore_path(vault: Path) -> None:
     assert short.returncode == 1 and "PATH" in short.stderr
 
 
+def test_cli_write_many_is_all_or_nothing(vault: Path) -> None:
+    """`memory write-many` is MCP `memory_write_many`'s door, batch semantics kept.
+
+    Everything is checked before the first byte is written, so a bad third page
+    leaves the first two unwritten too. Looping `memory write` is not
+    equivalent: a failure halfway there leaves the earlier pages on disk and
+    nothing says so. Input is a JSON array on stdin, the tool's `pages` shape.
+    """
+    import json as _json
+
+    good = _json.dumps([{"title": "Alpha", "category": "concepts", "content": "a", "summary": "sa"},
+                        {"title": "Beta", "category": "concepts", "content": "b", "summary": "sb"}])
+    done = _cli_stdin(good, "write-many", "--vault", str(vault))
+    assert done.returncode == 0, done.stderr
+    assert "wrote 2 page(s)" in done.stdout
+    assert (vault / "concepts" / "alpha.md").is_file() and (vault / "concepts" / "beta.md").is_file()
+
+    bad_third = _json.dumps([{"title": "Gamma", "category": "concepts", "content": "g"},
+                             {"title": "Delta", "category": "concepts", "content": "d"},
+                             {"title": "Eps", "category": "concepts", "content": "e", "path": "index.md"}])
+    before = sorted(p.relative_to(vault).as_posix() for p in vault.rglob("*.md"))
+    rejected = _cli_stdin(bad_third, "write-many", "--vault", str(vault))
+    assert rejected.returncode == 1, rejected.stdout
+    assert "not a wiki page: index.md" in rejected.stderr
+    assert sorted(p.relative_to(vault).as_posix() for p in vault.rglob("*.md")) == before
+    assert not (vault / "concepts" / "gamma.md").exists()
+
+    dup = _cli_stdin(_json.dumps([{"title": "X", "category": "concepts", "content": "1"},
+                                  {"title": "X", "category": "concepts", "content": "2"}]), "write-many", "--vault", str(vault))
+    assert dup.returncode == 1 and "two pages in this batch" in dup.stderr
+    assert _cli_stdin('{"title": "X"}', "write-many", "--vault", str(vault)).returncode == 1
+    assert _cli_stdin("[not json", "write-many", "--vault", str(vault)).returncode == 1
+
+
+def test_cli_write_many_refuses_when_server_is_bound_to_another_vault(vault: Path, monkeypatch, capsys) -> None:
+    """Same guard as `memory write`: `server.VAULT` is bound at first import.
+
+    A probe that skipped this wrote four pages to C:\vault on the developer's
+    machine while printing the requested vault's paths — the error is silent
+    because the paths in the output come from the request, not from the write.
+    In-process on purpose: a subprocess imports `server` fresh and the guard
+    has nothing to catch.
+    """
+    import json as _json
+
+    from obsidian_wiki import cli, server
+
+    other = vault.parent / "other-vault"
+    other.mkdir(exist_ok=True)
+    monkeypatch.setattr(server, "VAULT", other)
+    monkeypatch.setattr("sys.stdin", type("S", (), {"read": lambda self: _json.dumps([{"title": "A", "category": "concepts", "content": "a"}])})())
+
+    rc = cli.main(["memory", "write-many", "--vault", str(vault)])
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "refused" in err and "server is already bound" in err
+    assert not (vault / "concepts" / "a.md").exists()
+    assert not (other / "concepts" / "a.md").exists()
 def test_cli_forget_exits_one_when_nothing_was_removed(vault: Path) -> None:
     assert _cli("profile", "forget", "absent", "--vault", str(vault)).returncode == 1
 
