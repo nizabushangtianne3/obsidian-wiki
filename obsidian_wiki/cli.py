@@ -3422,6 +3422,51 @@ def cmd_memory(args: argparse.Namespace) -> int:
             }
             return emit(payload, [payload["date"] if args.date else payload["timestamp"]])
 
+        if action == "write":
+            # The same function the MCP `memory_write` tool calls, so a page
+            # written here is byte-for-byte what the tool would have produced:
+            # frontmatter normalisation, the write lock, omitted-field
+            # resolution against disk. Exists because the MCP server is the one
+            # entry that can be absent — a dropped optional server leaves every
+            # `memory_write` failing with Transport closed, and the capture
+            # instruction still expects the findings to be saved.
+            os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
+            os.environ.setdefault("WIKI_ALLOW_ANONYMOUS", "1")
+            from obsidian_wiki import server as _server
+
+            content = args.content
+            if content == "-":
+                content = sys.stdin.read()
+            tags = list(args.tag) if args.tag else None
+            sources = list(args.write_source) if args.write_source else None
+            try:
+                result = _server.write_page(
+                    title=args.title or "",
+                    category=args.category,
+                    content=content,
+                    tags=tags,
+                    sources=sources,
+                    summary=args.summary,
+                    upsert=not args.no_overwrite,
+                    path=args.at,
+                )
+            except Exception as exc:  # HTTPException from the tool layer, ValueError, OSError
+                print(f"error: {getattr(exc, 'detail', exc)}", file=sys.stderr)
+                return 1
+            payload = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+            lines = [f"wrote {payload['path']}  (created {payload.get('created', '?')}, updated {payload.get('updated', '?')})"]
+            for warning in payload.get("warnings", []) or []:
+                lines.append(f"  warning: {warning}")
+            if not args.no_sync:
+                from obsidian_wiki import memory as _mem_for_sync
+
+                _mem_for_sync.sync_memory(vault, "WRITE", {"page": payload["path"]},
+                                          link_format=link_format, max_words=args.max_words)
+                lines.append("index: rebuilt (memory_sync)")
+            else:
+                lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync` before searching for this page")
+            return emit(payload, lines)
+
         if action == "raw":
             # Which `_raw/` notes still need a decision. Counting the folder
             # told the agent everything was pending; most notes are already cited.
@@ -4866,6 +4911,7 @@ def build_parser() -> argparse.ArgumentParser:
   memory timezone America/Detroit --apply        convert every existing stamp to the zone
   memory sync INGEST source=x.pdf pages=3        log + index + hot, one lock
   memory sync                                    reconcile after writing pages
+  memory write --title "T" --category concepts --content -   same code path as MCP memory_write
   memory recap --project myapp                   what a new session should know
   memory profile set stack "Python, FastAPI"     a durable fact about the owner
   memory todo add "Ship the parser"              a thread for the next session
@@ -4879,7 +4925,7 @@ need quoting: query="how do transformers work".""",
     )
     mm.add_argument(
         "memory_action",
-        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw"],
+        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "write"],
         help="what to do",
     )
     mm.add_argument(
@@ -4923,6 +4969,22 @@ need quoting: query="how do transformers work".""",
 
     mm_now = mm.add_argument_group("now")
     mm_now.add_argument("--date", action="store_true", help="print the bare date (YYYY-MM-DD) instead of the timestamp")
+
+    mm_write_page = mm.add_argument_group("write")
+    mm_write_page.add_argument("--title", help="page title; becomes the H1 and the file name when --at is empty")
+    mm_write_page.add_argument("--category", default="concepts",
+                               help="folder name: concepts, skills, projects, _raw, ... (default: concepts)")
+    mm_write_page.add_argument("--content", default="",
+                               help="body only when --at is empty; a complete Markdown document when --at is set. `-` reads stdin")
+    mm_write_page.add_argument("--at", dest="at", default="",
+                               help="vault-relative path of a complete document to write at a stable location")
+    mm_write_page.add_argument("--tag", action="append", default=[], metavar="TAG",
+                               help="repeatable; omit entirely to keep an existing page's tags")
+    mm_write_page.add_argument("--from", dest="write_source", action="append", default=[], metavar="SRC",
+                               help="repeatable provenance; omit entirely to keep an existing page's sources")
+    mm_write_page.add_argument("--summary", help="one-line summary; search ranks on it")
+    mm_write_page.add_argument("--no-overwrite", action="store_true", help="refuse to overwrite an existing page")
+    mm_write_page.add_argument("--no-sync", action="store_true", help="skip the memory_sync that makes the page searchable")
 
     mm_tz = mm.add_argument_group("timezone")
     mm_tz.add_argument("--skip", action="append", metavar="GLOB", help="leave files matching this vault-relative glob alone; repeatable")

@@ -62,6 +62,31 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
    `include_historical` can still retrieve its evidence. Immutable sources use
    Correction mode instead: do not rewrite their original content.
 
+   **If `memory_write` fails with `Transport closed`** (or the `wiki-memory`
+   tools are absent from the tool list), the MCP server was dropped at startup —
+   Codex 0.147+ leaves out any optional server still starting after a shared
+   1 s grace, and this one needs ~1.1 s. Do not retry the tool and do not skip
+   the capture. Write through the CLI door onto the same function:
+
+   ```bash
+   obsidian-wiki memory write --vault "$OBSIDIAN_VAULT_PATH" \
+     --title 'TITLE' --category concepts \
+     --content - --tag 'TAG' --from 'conversation:DATE' --summary 'ONE LINE' <<'EOF'
+   BODY
+   EOF
+   ```
+
+   Replace `TITLE`, `TAG`, `DATE`, `ONE LINE` and `BODY` with the real values;
+   keep the single quotes — a title inside double quotes lets the shell expand
+   `$(...)`, backticks and `$4`, and `<`/`>` read as redirects. `--content -`
+   reads stdin, so long bodies never pass through a command-line
+   argument. `--at <path>` writes a complete document at a stable path (the
+   tool's `path` argument); `--no-overwrite` is the tool's `upsert=false`.
+   Omitting `--tag`/`--from` on an update keeps the page's existing values, same
+   as the tool. The index is rebuilt unless `--no-sync`. After a successful
+   write, tell the user the MCP server is down and that `obsidian-wiki doctor`
+   reports why under `codex-mcp-grace`.
+
 7. **Record open threads** — for things left waiting on the user (a reply owed, a decision pending, a follow-up promised), run `obsidian-wiki memory todo add '<thread>' --origin '<raw file>' --vault "$OBSIDIAN_VAULT_PATH"` so the thread lands in the same vault as the raw file (Step 5b). Do not put them only in the raw file.
 
 8. **Confirm** — list staged files and tell the user to run `/wiki-ingest` to promote them:
