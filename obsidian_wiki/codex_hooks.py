@@ -70,6 +70,11 @@ ADDITIONAL_CONTEXT_LIMIT = 900
 # threads and recent activity, read once at the start of a session.
 SESSION_CONTEXT_LIMIT = 3000
 RECAP_CHAR_LIMIT = SESSION_CONTEXT_LIMIT
+# The Stop hook's block reason is not injected context, it is a message shown
+# to the model and the user. It only has to remind the agent what is open, so it
+# gets far less room than the session recap: the instruction must stay the
+# loudest thing in it.
+CAPTURE_RECAP_LIMIT = 1000
 _RECALL_MAX_LINES = 4
 
 CAPTURE_REASON = (
@@ -650,6 +655,13 @@ def _capture(payload: dict, vault: Path) -> dict:
     from obsidian_wiki.memory import recap_max_words
 
     recap = _memory(vault).recap(max_words=recap_max_words()).strip()
+    # The block reason is shown to the model and the user, so it is not a place
+    # for an unbounded recap: a long one buries the one instruction that matters
+    # ("save the durable findings") under vault context. Trim on characters, and
+    # tighter than the session recap — this only has to remind the agent what is
+    # open, not hand it the whole vault state.
+    if len(recap) > CAPTURE_RECAP_LIMIT:
+        recap = recap[: CAPTURE_RECAP_LIMIT - 1].rstrip() + "…"
     reason = CAPTURE_REASON + (f"\n\nCurrent vault context:\n{recap}" if recap else "")
     return {"decision": "block", "reason": reason}
 

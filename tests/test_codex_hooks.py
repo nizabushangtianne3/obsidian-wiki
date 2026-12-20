@@ -229,6 +229,29 @@ def test_recap_is_trimmed_on_characters_not_only_on_words(
     assert context.endswith("…")
 
 
+def test_capture_reason_keeps_the_instruction_loudest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The block reason is a message, not context: the instruction must dominate.
+
+    It used to carry the whole vault recap. A long one buried "save the durable
+    findings" under open threads and recent activity — the one line the user's
+    "always capture at the end of a session" requirement depends on.
+    """
+    vault = _vault(tmp_path)
+    long_recap = "word " * 1200
+    monkeypatch.setattr(
+        ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: long_recap})()
+    )
+
+    _, output = _invoke("Stop", {"last_assistant_message": "Found a durable fix."}, vault, "capture")
+    reason = output["reason"]
+
+    assert output["decision"] == "block"
+    assert reason.startswith(ch.CAPTURE_REASON), "the instruction must come first"
+    assert len(reason) <= len(ch.CAPTURE_REASON) + ch.CAPTURE_RECAP_LIMIT + 40
+
+
 def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
     monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
