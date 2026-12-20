@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+  # Same reason as tests.yml: a push that lands while Actions are off on a
+  # fork leaves the translation check with no evidence unless it can be rerun.
+  workflow_dispatch:
 
 permissions:
   contents: read

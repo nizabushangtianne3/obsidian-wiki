@@ -36,14 +36,29 @@ class WorkflowTriggerTest(unittest.TestCase):
         self.assertRegex(block, r"(?m)^\s+branches:\s*$", "push must be scoped to branches")
         self.assertRegex(block, r"(?m)^\s+- main\s*$", "push must cover main")
 
-    def test_tests_workflow_can_be_dispatched_by_hand(self) -> None:
-        self._require_dispatchable((ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8"))
+    def test_every_workflow_can_be_dispatched_by_hand(self) -> None:
+        """Every workflow, enumerated — not a list of the ones that existed
+        when this test was written. `setup.yml` is the only place `setup.sh`
+        is executed and `readme-sync.yml` is the only thing watching the
+        translations; a workflow added next month has the same exposure.
 
-    def test_setup_workflow_can_be_dispatched_by_hand(self) -> None:
-        """`setup.yml` is the only place `setup.sh` is executed; without a
-        manual trigger a push that lands while Actions are off leaves the
-        script with no execution evidence at all."""
-        self._require_dispatchable((ROOT / ".github" / "workflows" / "setup.yml").read_text(encoding="utf-8"))
+        Only the manual trigger is required of every file. `publish.yml` runs
+        on tags and must not run on PRs; `pullfrog.yml` is manual-only. The
+        CI workflows — the ones that produce evidence for a commit on main —
+        are held to the full push + pull_request + dispatch shape below.
+        """
+        workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+        self.assertTrue(workflows, "no workflows found")
+        for workflow in workflows:
+            with self.subTest(workflow=workflow.name):
+                self.assertIn("workflow_dispatch:", self._trigger_block(workflow.read_text(encoding="utf-8")),
+                              f"{workflow.name} cannot be rerun by hand")
+
+    def test_evidence_workflows_run_on_push_pr_and_dispatch(self) -> None:
+        """The workflows whose green check is the evidence a commit needs."""
+        for name in ("tests.yml", "setup.yml", "readme-sync.yml"):
+            with self.subTest(workflow=name):
+                self._require_dispatchable((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
 
     def test_guard_rejects_a_workflow_without_manual_dispatch(self) -> None:
         # The guard is only worth having if it goes red on the regression it
