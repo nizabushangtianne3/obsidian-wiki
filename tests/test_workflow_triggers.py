@@ -39,6 +39,12 @@ class WorkflowTriggerTest(unittest.TestCase):
     def test_tests_workflow_can_be_dispatched_by_hand(self) -> None:
         self._require_dispatchable((ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8"))
 
+    def test_setup_workflow_can_be_dispatched_by_hand(self) -> None:
+        """`setup.yml` is the only place `setup.sh` is executed; without a
+        manual trigger a push that lands while Actions are off leaves the
+        script with no execution evidence at all."""
+        self._require_dispatchable((ROOT / ".github" / "workflows" / "setup.yml").read_text(encoding="utf-8"))
+
     def test_guard_rejects_a_workflow_without_manual_dispatch(self) -> None:
         # The guard is only worth having if it goes red on the regression it
         # exists for: a push/pull_request-only trigger block.

@@ -6,8 +6,12 @@ name: setup
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
+  # Same reason as tests.yml: a push that lands while Actions are off on a
+  # fork leaves setup.sh with no execution evidence unless this can be rerun.
+  workflow_dispatch:
 
 jobs:
   install-leaves-tree-clean:
@@ -26,4 +30,39 @@ jobs:
             exit 1
           fi
       - name: Re-run is idempotent
+        run: bash setup.sh < /dev/null && git diff --exit-code
+
+  # Git Bash on Windows is how setup.sh runs there, and it is the one
+  # environment where the interpreter is `python`, not `python3`. The Linux
+  # job above cannot see that branch: `find_python()` takes its first exit.
+  install-on-windows-git-bash:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Only the bare name is on PATH
+        # Prove the Windows shape before trusting the script with it: a
+        # runner that also exposes python3 would exercise the Linux branch.
+        run: |
+          command -v python  >/dev/null || { echo "::error::python not on PATH"; exit 1; }
+          if command -v python3 >/dev/null; then
+            echo "::warning::python3 is on PATH too; the bare-name branch is not isolated here"
+          fi
+      - name: Run setup.sh
+        shell: bash
+        run: bash setup.sh < /dev/null
+      - name: Working tree must be unchanged
+        shell: bash
+        run: |
+          if ! git diff --exit-code; then
+            echo "::error::setup.sh modified tracked files on Windows. Likely cause: a" \
+                 "skill symlink was written as a copy or with an absolute target." \
+                 "See install_skills() in setup.sh."
+            exit 1
+          fi
+      - name: Re-run is idempotent
+        shell: bash
         run: bash setup.sh < /dev/null && git diff --exit-code
