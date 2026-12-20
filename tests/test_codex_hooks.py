@@ -169,6 +169,12 @@ def test_prompt_includes_raw_and_fallback_and_never_invents_a_page(monkeypatch: 
     monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: "")
     monkeypatch.setattr("obsidian_wiki.graphrag.query", lambda *args, **kwargs: {"candidates": [{"page": "concepts/evidence.md", "score": 4, "summary": "摘要"}]})
     _, output = _invoke("UserPromptSubmit", {"prompt": "中文提问"}, vault)
+    # `recall_brief` abstained (score gate on title/tags/summary), and `query`
+    # ranks on the body where common words match everything: a 4 is noise.
+    assert "concepts/evidence" not in output["hookSpecificOutput"]["additionalContext"]
+    assert "memory_search" in output["hookSpecificOutput"]["additionalContext"]
+    monkeypatch.setattr("obsidian_wiki.graphrag.query", lambda *args, **kwargs: {"candidates": [{"page": "concepts/evidence.md", "score": 12, "summary": "摘要"}]})
+    _, output = _invoke("UserPromptSubmit", {"prompt": "中文提问"}, vault)
     assert "concepts/evidence" in output["hookSpecificOutput"]["additionalContext"]
     monkeypatch.setattr("obsidian_wiki.graphrag.query", lambda *args, **kwargs: {"candidates": []})
     _, output = _invoke("UserPromptSubmit", {"prompt": "不存在"}, vault)
@@ -193,7 +199,7 @@ def test_prompt_fallback_truncates_long_summaries_so_the_rule_survives(
     monkeypatch.setattr(
         "obsidian_wiki.graphrag.query",
         lambda *args, **kwargs: {"candidates": [
-            {"page": f"concepts/p{i}.md", "score": 4, "summary": long_summary} for i in range(4)
+            {"page": f"concepts/p{i}.md", "score": 20, "summary": long_summary} for i in range(4)
         ]},
     )
 
@@ -203,6 +209,63 @@ def test_prompt_fallback_truncates_long_summaries_so_the_rule_survives(
     assert context.endswith(ch.EVIDENCE_RULE), "the search instruction was truncated"
     assert len(context) <= 900, f"additionalContext is {len(context)} chars; the host cuts at 900"
     assert context.count("…") == 4, "each long summary should be elided once"
+
+
+def test_prompt_fallback_fits_four_medium_summaries(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The real failure: no single summary was long, the block still overflowed.
+
+    Four summaries of ~170 chars each cleared the old per-line budget of ~169
+    and summed to 1037 against the 900 limit. The host cut the tail — which is
+    where `EVIDENCE_RULE` lives. The budget has to be taken on the assembled
+    text, not estimated per line.
+    """
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: "")
+    medium = "中等长度的摘要" * 24  # ~168 chars: under the old per-line budget
+    monkeypatch.setattr(
+        "obsidian_wiki.graphrag.query",
+        lambda *args, **kwargs: {"candidates": [
+            {"page": f"concepts/p{i}.md", "score": 20, "summary": medium} for i in range(4)
+        ]},
+    )
+
+    _, output = _invoke("UserPromptSubmit", {"prompt": "中文提问"}, vault)
+    context = output["hookSpecificOutput"]["additionalContext"]
+
+    assert len(context) <= 900, f"additionalContext is {len(context)} chars"
+    assert context.endswith(ch.EVIDENCE_RULE), "the search instruction was truncated"
+
+
+def test_prompt_fallback_refuses_noise_that_recall_brief_already_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`score > 0` made the fallback a noise channel.
+
+    `recall_brief` abstains below 7 on title/tags/summary because one shared
+    word is a coincidence. The fallback then ranked the same prompt on body
+    text and returned everything above zero — so "help me write a python
+    script" pulled in pages at 6.8 and 6.4, one shared word each. Lexical
+    search cannot tell "I want to write Python" from "a Python pitfall", so a
+    genuine two-word match at 10 still goes through and the agent decides;
+    the gate only has to keep out the coincidences.
+    """
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief", lambda *args, **kwargs: "")
+    monkeypatch.setattr(
+        "obsidian_wiki.graphrag.query",
+        lambda *args, **kwargs: {"candidates": [
+            {"page": "concepts/noise.md", "score": 6.9, "summary": "一个共享词"},
+            {"page": "concepts/also-noise.md", "score": 5.0, "summary": "另一个共享词"},
+        ]},
+    )
+
+    _, output = _invoke("UserPromptSubmit", {"prompt": "help me write a python script"}, vault)
+    context = output["hookSpecificOutput"]["additionalContext"]
+
+    assert context == ch.NO_HIT_HINT
+    assert "noise" not in context
 
 
 def test_recap_is_trimmed_on_characters_not_only_on_words(

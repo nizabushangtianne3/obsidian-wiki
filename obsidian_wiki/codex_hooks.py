@@ -718,26 +718,49 @@ def _prompt(payload: dict, vault: Path) -> dict:
     lines = [line for line in brief.splitlines() if line.startswith("- [[")]
     if not lines:
         result = query(vault, prompt, top_n=4, max_should_read=2)
-        # Same output ceiling as `recall_brief`, derived rather than guessed:
-        # whatever is left after the prefix and the rule, split across the
-        # candidates, minus each line's own `- [[path]] — ` scaffolding.
-        scaffolding = len("- [[]] — ") + len("concepts/some-page-name.md")
-        line_budget = max(
-            40,
-            (ADDITIONAL_CONTEXT_LIMIT - len(PROMPT_PREFIX) - len(EVIDENCE_RULE) - _RECALL_MAX_LINES)
-            // _RECALL_MAX_LINES
-            - scaffolding,
-        )
+        # Same relevance gate as `recall_brief`: it abstained because no page
+        # cleared `min_score` on title/tags/summary alone, and the lexical
+        # `query` ranks on the body too, where common words match everything.
+        # `score > 0` let a nonsense prompt pull in four pages at 4–10 — the
+        # same lines a genuinely related prompt gets, so the clue carried no
+        # signal and the agent was told to read noise. Real hits score ~40.
         for candidate in result.get("candidates", [])[:_RECALL_MAX_LINES]:
-            if float(candidate.get("score", 0)) > 0:
+            if float(candidate.get("score", 0)) >= 7.0:
                 page = str(candidate.get("page", "")).removesuffix(".md")
                 summary = str(candidate.get("summary") or candidate.get("title", ""))
                 summary = " ".join(summary.split())
-                if len(summary) > line_budget:
-                    summary = summary[: line_budget - 1].rstrip() + "…"
                 lines.append(f"- [[{page}]] — {summary}")
-    context = PROMPT_PREFIX + "\n".join(lines) + "\n" + EVIDENCE_RULE if lines else NO_HIT_HINT
+        lines = _fit_prompt_lines(lines)
+    if not lines:
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                       "additionalContext": NO_HIT_HINT}}
+    context = PROMPT_PREFIX + "\n".join(lines) + "\n" + EVIDENCE_RULE
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
+def _fit_prompt_lines(lines: list[str]) -> list[str]:
+    """Trim fallback lines to the hook's output ceiling, sharing room per line.
+
+    Budget on the assembled text, not on a per-line estimate: four summaries
+    of ~170 chars each cleared the old per-line budget and still pushed the
+    whole block to 1037 against a 900 limit, so the host cut off the tail —
+    `EVIDENCE_RULE`, the one line that makes the agent search at all.
+    Share the room out per line rather than letting the first long summary
+    take it all: these are clues, and four leads beat one. The lines that fit
+    keep their full text; only the ones past their share are trimmed.
+    `recall_brief` already budgets itself at 720, so this is only the fallback.
+    """
+    room = ADDITIONAL_CONTEXT_LIMIT - len(PROMPT_PREFIX) - len(EVIDENCE_RULE) - len("\n") * 2
+    kept: list[str] = []
+    for index, line in enumerate(lines):
+        used = sum(len(k) + 1 for k in kept)
+        share = (room - used) // max(len(lines) - index, 1)
+        if len(line) > share:
+            line = line[: max(share - 1, 0)].rstrip() + "…"
+            if len(line) < 20:
+                break
+        kept.append(line)
+    return kept
 
 
 def _capture(payload: dict, vault: Path) -> dict:
