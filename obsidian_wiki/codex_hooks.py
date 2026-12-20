@@ -43,9 +43,14 @@ LEGACY_SCRIPTS = {
     ("Stop", CAPTURE): "codex-stop-capture.mjs",
     ("Stop", SYNC): "codex-stop-sync.mjs",
 }
+# A `SKIP` the agent writes to honour CAPTURE_REASON's "if there is nothing to
+# save, end with `SKIP: <reason>`". It must be its own line and carry a colon:
+# `SKIP_DIRS must not trigger skip` is prose, not a declaration. The reason is
+# free text — an earlier version required it to open with 本次/knowledge/沉淀/
+# capture, so `SKIP: 本轮无沉淀价值` and the template's own `SKIP: <原因>`
+# were both ignored and the hook blocked again on a turn that had nothing.
 SKIP_RE = re.compile(
-    r"(?:^|\n)\s*(?:SKIP(?:\s*[:：]\s*(?:本次|knowledge|沉淀|capture)[^\n]*)?"
-    r"|跳过\s*[:：]?\s*本次[^\n]*)\s*(?=\n|$)",
+    r"(?:^|\n)[ \t>]*(?:[-*][ \t]+)?(?:SKIP[ \t]*[:：][^\n]*|SKIP[ \t]*|跳过\s*[:：][^\n]*)[ \t]*(?=\n|$)",
     re.IGNORECASE,
 )
 PROMPT_PREFIX = (

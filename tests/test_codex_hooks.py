@@ -325,6 +325,43 @@ def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert _invoke("Stop", {"last_assistant_message": "SKIP_DIRS must not trigger skip"}, vault, "capture")[1]["decision"] == "block"
 
 
+@pytest.mark.parametrize(
+    "message,skips,label",
+    [
+        ("已沉淀：新建页 X。\n\nSKIP: 本轮无新知识", True, "the template's own shape"),
+        ("SKIP: <原因>", True, "the template verbatim"),
+        ("本轮无沉淀价值\nSKIP: 只是修了个 typo", True, "after a Chinese sentence"),
+        ("结论已保存。\n\nSKIP：全角冒号", True, "full-width colon"),
+        ("  SKIP: 缩进的声明", True, "indented"),
+        ("沉淀完成。\n- SKIP: 列表项里的声明", True, "inside a list item"),
+        ("跳过：本次无需沉淀", True, "Chinese 跳过 with a colon"),
+        ("完成。", False, "plain ending"),
+        ("我跳过了测试。", False, "跳过 in prose, no colon"),
+        ("skip the tests and ship it", False, "lowercase skip in prose"),
+        ("The SKIP button is greyed out", False, "SKIP mid-sentence"),
+        ("不要 skip 这一步", False, "skip mid-sentence"),
+        ("skipped 3 tests", False, "past tense"),
+        ("SKIP_DIRS must not trigger skip", False, "an identifier that starts with SKIP"),
+    ],
+)
+def test_capture_skip_recognises_the_template_and_refuses_prose(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, message: str, skips: bool, label: str
+) -> None:
+    """`SKIP: <reason>` is what CAPTURE_REASON tells the agent to write.
+
+    The regex used to require the reason to open with 本次/knowledge/沉淀/capture,
+    so `SKIP: 本轮无沉淀价值` — and the template's own `SKIP: <原因>` — were
+    ignored and the hook blocked again on a turn that had nothing to save.
+    Fourteen real shapes; a colon is what makes it a declaration.
+    """
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+
+    result = _invoke("Stop", {"last_assistant_message": message}, vault, "capture")[1]
+
+    assert (result == {}) is skips, f"{label}: {result}"
+
+
 def test_outcomes_expose_failures_without_recording_private_content(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
