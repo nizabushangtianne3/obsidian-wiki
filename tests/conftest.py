@@ -118,7 +118,10 @@ def _home_outside_tmp_path(tmp_path_factory, monkeypatch) -> None:
         gitconfig = Path(_real_expanduser("~")) / ".gitconfig"
         if gitconfig.is_file() and "GIT_CONFIG_GLOBAL" not in os.environ:
             monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
-        monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    # Every platform: `cli.HOME` is Path.home() at import time, and the pin
+    # below reads $HOME to redirect it. Leaving HOME alone on POSIX pinned it
+    # right back to /home/runner.
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
     xdg = tmp_path_factory.mktemp("xdg-config")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     monkeypatch.delenv("OBSIDIAN_VAULT_PATH", raising=False)

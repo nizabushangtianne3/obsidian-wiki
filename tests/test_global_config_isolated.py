@@ -67,8 +67,8 @@ def test_fixture_pulls_collection_time_constants_back_into_the_sandbox(
     assert Path(cli.GLOBAL_CONFIG_DIR).resolve() == expected_dir
     assert Path(cli.GLOBAL_CONFIG).resolve() == expected_dir / "config"
     assert Path(cli.HOME).resolve() == (tmp_path / "home").resolve()
-    for name in ("GLOBAL_CONFIG_DIR", "GLOBAL_CONFIG", "HOME"):
-        assert not Path(getattr(cli, name)).resolve().is_relative_to(real_home), name
+    for config in _real_config_candidates(real_home):
+        assert Path(cli.GLOBAL_CONFIG).resolve() != config.resolve()
 
 
 def test_write_config_lands_where_the_constant_points(tmp_path: Path) -> None:
@@ -87,16 +87,31 @@ def test_write_config_lands_where_the_constant_points(tmp_path: Path) -> None:
     assert str(tmp_path / "vault") in config.read_text(encoding="utf-8")
 
 
+def _real_config_candidates(real_home: Path) -> list[Path]:
+    """Every location the real global config could live in.
+
+    "Under the real home" is the wrong predicate on Windows: pytest's tmp root
+    is `%LOCALAPPDATA%\Temp`, which *is* under the home. What matters is that
+    the constant is not the user's config file, wherever that file lives.
+    """
+    return [
+        real_home / ".config" / "obsidian-wiki" / "config",
+        real_home / ".obsidian-wiki" / "config",
+    ]
+
+
 def test_every_test_sees_a_sandboxed_config() -> None:
-    """Inside an ordinary test the constants are already sandboxed by autouse."""
+    """Inside an ordinary test the constants point at the sandbox, not the user."""
     from obsidian_wiki import cli
 
     real_home = _real_home().resolve()
-    for name in ("GLOBAL_CONFIG_DIR", "GLOBAL_CONFIG", "HOME"):
-        assert not Path(getattr(cli, name)).resolve().is_relative_to(real_home), (
-            f"cli.{name} = {getattr(cli, name)} is under the real home {real_home}; "
-            "an in-process write_config() would rewrite the user's config"
+    for config in _real_config_candidates(real_home):
+        assert Path(cli.GLOBAL_CONFIG).resolve() != config.resolve(), (
+            f"cli.GLOBAL_CONFIG is the user's real config {config}; "
+            "an in-process write_config() would rewrite it"
         )
+    assert Path(os.environ["XDG_CONFIG_HOME"], "obsidian-wiki").resolve() == Path(cli.GLOBAL_CONFIG_DIR).resolve()
+    assert Path(cli.HOME).resolve() == Path(os.environ["HOME"]).resolve()
 
 
 def test_a_collection_time_import_cannot_leak_setup_into_the_real_home(tmp_path: Path) -> None:
