@@ -901,6 +901,46 @@ def test_mcp_handshake_says_which_code_is_running(tmp_path, monkeypatch):
     assert "verify_installed_package.py --processes" in result.instructions
 
 
+def test_a_stale_server_process_says_so_on_the_next_call(client, monkeypatch, capsys):
+    """The handshake is long past by the time anyone notices a stale process.
+
+    A long-lived MCP server never re-reads its modules, so after an upgrade it
+    keeps answering with old code while the files on disk say otherwise. The
+    tool call is the last moment to say so.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    # Pretend this process imported the package a long time ago.
+    monkeypatch.setattr(server, "_LOADED_MTIME", 1.0)
+    monkeypatch.setattr(server, "_stale_state", {"checked_at": 0.0, "stale": False})
+
+    assert server._package_changed_since_load() is True
+    server._surface_errors(lambda: "ok")()
+
+    err = capsys.readouterr().err
+    assert "older build" in err
+    assert server._CODE_FINGERPRINT in err
+    assert "verify_installed_package.py --processes" in err
+
+
+def test_the_stale_check_is_throttled(client, monkeypatch):
+    """It stats every module, so it must not run on every call."""
+    server = sys.modules["obsidian_wiki.server"]
+    monkeypatch.setattr(server, "_stale_state", {"checked_at": 0.0, "stale": False})
+    calls = {"n": 0}
+    real_glob = server.Path.glob
+
+    def counting_glob(self, pattern):
+        calls["n"] += 1
+        return real_glob(self, pattern)
+
+    monkeypatch.setattr(server.Path, "glob", counting_glob)
+    server._package_changed_since_load()
+    server._package_changed_since_load()
+    server._package_changed_since_load()
+
+    assert calls["n"] == 1, "three calls within the interval should stat once"
+
+
 def test_mcp_full_markdown_update_preserves_path_and_custom_metadata(tmp_path, monkeypatch):
     import anyio
     from mcp import ClientSession

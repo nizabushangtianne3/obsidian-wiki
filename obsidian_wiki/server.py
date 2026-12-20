@@ -978,6 +978,11 @@ def _surface_errors(fn):
     """
     @functools.wraps(fn)
     def run(*args, **kwargs):
+        if _package_changed_since_load():
+            # stderr is the MCP log channel: the host surfaces it without
+            # touching the tool's schema. Saying it here, on a real call, is
+            # the only moment the agent can still be told.
+            print(_stale_note(), file=sys.stderr, flush=True)
         try:
             return fn(*args, **kwargs)
         except HTTPException as exc:
@@ -1037,6 +1042,46 @@ def _code_fingerprint() -> str:
 
 
 _CODE_FINGERPRINT = _code_fingerprint()
+
+
+_PACKAGE_ROOT = Path(__file__).parent
+_LOADED_MTIME = max((path.stat().st_mtime for path in _PACKAGE_ROOT.glob("*.py")), default=0.0)
+_STALE_CHECK_INTERVAL = 60.0  # seconds; a stat per module, so not on every call
+_stale_state = {"checked_at": 0.0, "stale": False}
+
+
+def _package_changed_since_load() -> bool:
+    """Has the installed package changed since this process imported it?
+
+    A long-lived MCP server never re-reads its modules, so after an upgrade it
+    keeps answering with the old code while the files on disk say otherwise.
+    Telling the agent at call time is the last chance to catch it: the handshake
+    is long past by then.
+
+    Compares mtimes rather than hashes (a stat per module, ~1.5 ms) and throttles
+    to one check per interval, so the cost does not scale with call volume.
+    """
+    now = time.monotonic()
+    if now - _stale_state["checked_at"] < _STALE_CHECK_INTERVAL:
+        return _stale_state["stale"]
+    _stale_state["checked_at"] = now
+    try:
+        newest = max((path.stat().st_mtime for path in _PACKAGE_ROOT.glob("*.py")), default=0.0)
+    except OSError:
+        return _stale_state["stale"]
+    _stale_state["stale"] = newest > _LOADED_MTIME + 1e-6
+    return _stale_state["stale"]
+
+
+def _stale_note() -> str:
+    """The warning appended to a tool result when the running code is outdated."""
+    return (
+        "NOTE: this server process is running an older build of obsidian-wiki than the "
+        "package on disk (code fingerprint "
+        f"{_CODE_FINGERPRINT}). Fixes made since it started are not in effect here. "
+        "Restart the Codex session to pick them up; "
+        "`python scripts/verify_installed_package.py --processes` names the stale processes."
+    )
 
 
 def _build_mcp(read_only: bool) -> MCPServer:
