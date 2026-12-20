@@ -99,15 +99,29 @@ if os.name == "nt":
 
 @pytest.fixture(autouse=True)
 def _home_outside_tmp_path(tmp_path_factory, monkeypatch) -> None:
-    """Windows keeps the temp dir inside the user's home, so every tmp_path is
-    "under $HOME" and home-relative behaviour leaks into unrelated tests. Point
-    HOME at a sibling of tmp_path, as on POSIX where /tmp is outside it."""
+    """Keep the user's real config out of every test, on every platform.
+
+    Two leaks, one fixture:
+
+    * Windows keeps the temp dir inside the user's home, so every tmp_path is
+      "under $HOME" and home-relative behaviour leaks into unrelated tests.
+      Point HOME at a sibling of tmp_path, as on POSIX where /tmp is outside it.
+    * `_resolve_global_config_dir` is XDG-first: a set `XDG_CONFIG_HOME` wins
+      over any `HOME`, so a CI runner that exports it (GitHub's checkout step
+      overrides HOME, and other runners set XDG) made every subprocess-based
+      CLI test read the runner's real `obsidian-wiki/config` instead of the
+      one the test wrote under `HOME`. `OBSIDIAN_VAULT_PATH` is cleared for
+      the same reason: a preset vault short-circuits config lookup entirely.
+    """
     if os.name == "nt":
         # Git for Windows reads HOME too; keep the runner's identity config.
         gitconfig = Path(_real_expanduser("~")) / ".gitconfig"
         if gitconfig.is_file() and "GIT_CONFIG_GLOBAL" not in os.environ:
             monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
         monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    xdg = tmp_path_factory.mktemp("xdg-config")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.delenv("OBSIDIAN_VAULT_PATH", raising=False)
 
 
 def make_project(tmp_path: Path, files: dict[str, str], *, git: bool = True) -> Path:
