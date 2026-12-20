@@ -157,3 +157,53 @@ def test_config_without_a_skills_digest_does_not_force_a_refresh(
     assert (claude / "wiki-old" / "SKILL.md").read_text(encoding="utf-8") == "untouched\n"
     assert "refreshed" not in capsys.readouterr().err
 
+
+def _track_startup_checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace the two startup nags with recorders and stub the subcommand body."""
+    calls: list[str] = []
+
+    def record(name: str, result):
+        def stub():
+            calls.append(name)
+            return result
+        return stub
+
+    monkeypatch.setattr(cli, "_check_stale", record("stale", None))
+    monkeypatch.setattr(cli, "_update_notice", record("update", "⬆️  obsidian-wiki 2099.1.1 is available"))
+    monkeypatch.setattr(cli, "cmd_mcp", lambda args: calls.append("mcp-ran") or 0)
+    monkeypatch.setattr(cli, "cmd_query", lambda args: calls.append("query-ran") or 0)
+    return calls
+
+
+def test_mcp_startup_skips_stale_and_update_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """`mcp` is a stdio server: nothing may run before the handshake or touch stderr.
+
+    The update check hits PyPI with a 2s timeout whenever the day-old cache has
+    expired, and prints an upgrade banner on stderr — the channel Codex records
+    as "MCP server stderr" for every launch. Both happened on every `mcp` start
+    because the exemption list in `main()` named every other hook-facing
+    command but this one.
+    """
+    calls = _track_startup_checks(monkeypatch)
+    assert cli.main(["mcp", "--vault", str(tmp_path)]) == 0
+
+    assert calls == ["mcp-ran"]
+    assert capsys.readouterr().err == ""
+
+
+def test_ordinary_commands_still_run_the_startup_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """The exemption is for `mcp` only; a plain command must keep nagging.
+
+    Without this the test above would pass even if the exemption logic were
+    deleted, because nothing else asserts the checks ever run.
+    """
+    calls = _track_startup_checks(monkeypatch)
+    assert cli.main(["query", "anything", "--vault", str(tmp_path)]) == 0
+
+    assert calls == ["stale", "update", "query-ran"]
+    assert "2099.1.1" in capsys.readouterr().err
+

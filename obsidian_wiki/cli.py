@@ -5094,7 +5094,10 @@ def main(argv: list[str] | None = None) -> int:
     # and `info` (which calls _check_stale itself with richer output).
     # `memory` runs from the SessionStart hook and from every write skill, and
     # `hooks` is what fixes the thing the nag is about; nagging there is noise.
-    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "update-check", None):
+    # `mcp` is a long-lived stdio server: the check would run before the
+    # handshake, hit PyPI with a 2s timeout once a day, and push an upgrade
+    # banner into the stderr log channel Codex records for every launch.
+    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "mcp", "update-check", None):
         _check_stale()
         line = _update_notice()
         if line:
