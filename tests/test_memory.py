@@ -1079,6 +1079,32 @@ def test_cli_todo_scope_keeps_ids_per_file(vault: Path) -> None:
     assert "scope must be" in rejected.stderr
 
 
+def test_cli_supersede_is_the_mcp_tools_door(vault: Path) -> None:
+    """`memory supersede OLD NEW` writes the same two fields as `memory_supersede`.
+
+    Retrieval hides a page whose `superseded_by` names a live page, but until
+    this command the field could only be written over MCP or by hand — and a
+    hand edit skips the self/cycle checks. The server being down is exactly
+    when the CLI is the fallback, so it has to carry the same checks.
+    """
+    _page(vault, "concepts/old.md", title="Old", summary="old claim")
+    _page(vault, "concepts/new.md", title="New", summary="new claim")
+
+    done = _cli("supersede", "concepts/old.md", "concepts/new.md", "--vault", str(vault))
+    assert done.returncode == 0, done.stderr
+    assert "concepts/old.md -> concepts/new.md" in done.stdout
+    text = (vault / "concepts" / "old.md").read_text(encoding="utf-8")
+    assert 'superseded_by: "[[new]]"' in text
+    assert "lifecycle: superseded" in text
+    assert any("SUPERSEDE" in line for line in (vault / "log.md").read_text(encoding="utf-8").splitlines())
+
+    assert _cli("supersede", "concepts/old.md", "concepts/absent.md", "--vault", str(vault)).returncode == 1
+    assert _cli("supersede", "concepts/new.md", "concepts/new.md", "--vault", str(vault)).returncode == 1
+    assert _cli("supersede", "concepts/new.md", "concepts/old.md", "--vault", str(vault)).returncode == 1  # cycle
+    short = _cli("supersede", "concepts/old.md", "--vault", str(vault))
+    assert short.returncode == 1 and "OLD NEW" in short.stderr
+
+
 def test_cli_forget_exits_one_when_nothing_was_removed(vault: Path) -> None:
     assert _cli("profile", "forget", "absent", "--vault", str(vault)).returncode == 1
 

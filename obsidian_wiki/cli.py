@@ -3508,6 +3508,39 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync` before searching for this page")
             return emit(payload, lines)
 
+        if action == "supersede":
+            # The CLI door onto MCP `memory_supersede`. Without it, the only way
+            # to mark a page historical while the server is down — which is
+            # exactly when the CLI is the fallback — was to hand-edit the
+            # frontmatter, and a hand edit skips the self/cycle checks and the
+            # vault log. Same function and same checks as the tool; `sync_memory`
+            # writes the log entry and rebuilds the index like `write` does.
+            if len(rest) < 2:
+                print("error: memory supersede OLD NEW   (vault-relative paths)", file=sys.stderr)
+                return 1
+            from obsidian_wiki.page_writer import _VAULT_WRITE_LOCK
+            from obsidian_wiki.sources import supersede_page
+            from obsidian_wiki.staging import StagingError
+
+            with _VAULT_WRITE_LOCK:
+                try:
+                    done = supersede_page(vault, rest[0], rest[1])
+                except StagingError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+                except FileNotFoundError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+            lines = [f"{done['superseded']} -> {done['by']}"]
+            if done.get("previous_target"):
+                lines.append(f"  replaced previous pointer: {done['previous_target']}")
+            if not args.no_sync:
+                mem.sync_memory(vault, "SUPERSEDE", done, max_words=args.max_words)
+                lines.append("index: rebuilt (memory_sync)")
+            else:
+                lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync`")
+            return emit(done, lines)
+
         if action == "raw":
             # Which `_raw/` notes still need a decision. Counting the folder
             # told the agent everything was pending; most notes are already cited.
@@ -4979,7 +5012,7 @@ need quoting: query="how do transformers work".""",
     )
     mm.add_argument(
         "memory_action",
-        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "write"],
+        choices=["status", "now", "log", "index", "hot", "recap", "sync", "migrate", "timezone", "profile", "todo", "raw", "supersede", "write"],
         help="what to do",
     )
     mm.add_argument(
@@ -4988,6 +5021,7 @@ need quoting: query="how do transformers work".""",
         metavar="ARGS",
         help="sync/log: VERB then key=value pairs. profile: list|set KEY VALUE|forget KEY. "
              "todo: list|add TEXT|done ID|drop ID|prune. timezone: [ZONE]. "
+             "supersede: OLD NEW (vault-relative paths). "
              "write takes no positional args; see the `write` group below",
     )
     mm.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")

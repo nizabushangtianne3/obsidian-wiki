@@ -62,6 +62,13 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
    `include_historical` can still retrieve its evidence. Immutable sources use
    Correction mode instead: do not rewrite their original content.
 
+   Write that pointer with `memory_supersede` (MCP) or
+   `obsidian-wiki memory supersede <old> <new> --vault "$OBSIDIAN_VAULT_PATH"`
+   (CLI), not by hand: both refuse a missing, self-referential or cyclic
+   replacement and log the change. A summary-only note such as "【已过期】"
+   does not retire the page — it keeps ranking as current evidence on every
+   query, which is how an obsolete workaround stayed the top hit for a day.
+
    **If `memory_write` fails with `Transport closed`** (or the `wiki-memory`
    tools are absent from the tool list), the MCP server was dropped at startup —
    Codex 0.147+ leaves out any optional server still starting after a shared
