@@ -89,6 +89,8 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
 
 7. **Record open threads** — for things left waiting on the user (a reply owed, a decision pending, a follow-up promised), run `obsidian-wiki memory todo add '<thread>' --origin '<raw file>' --vault "$OBSIDIAN_VAULT_PATH"` so the thread lands in the same vault as the raw file (Step 5b). Do not put them only in the raw file.
 
+   **Todo ids are per file, and `--scope` selects the file.** The MCP `memory_todo` tool's `user_id` and the CLI's `--scope` name the same per-person list (`_meta/todos.<scope>.md`); no scope means the owner's `_meta/todos.md`. The same id (`t6`) is a different thread in each file — closing `t6` without `--scope` after reading it from a scoped list closed the wrong, still-open thread (2026-12-20; restored at once). Take the id and the scope from the same list: a scoped list needs `done t6 --scope <owner>`, and a recap's "Open threads" block is the owner's file unless it says otherwise.
+
 8. **Confirm** — list staged files and tell the user to run `/wiki-ingest` to promote them:
    ```
    Staged to _raw/:

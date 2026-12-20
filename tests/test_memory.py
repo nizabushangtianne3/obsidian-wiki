@@ -1053,6 +1053,32 @@ def test_cli_profile_and_todo_lifecycle(vault: Path) -> None:
     assert "done" in _cli("todo", "list", "--all", "--vault", str(vault)).stdout
 
 
+def test_cli_todo_scope_keeps_ids_per_file(vault: Path) -> None:
+    """`--scope` is the CLI door onto the MCP tool's `user_id`.
+
+    Ids are allocated per file, so `t1` in `_meta/todos.md` and `t1` in
+    `_meta/todos.<scope>.md` are different threads. Before this flag the CLI
+    could only touch the owner's file, and the documented workaround was a
+    hand-written Python snippet against `memory.set_todo_status` — which is
+    exactly the kind of detour that closes the wrong thread.
+    """
+    assert _cli("todo", "add", "owner thread", "--vault", str(vault)).returncode == 0
+    assert _cli("todo", "add", "scoped thread", "--scope", "alice", "--vault", str(vault)).returncode == 0
+    assert (vault / "_meta" / "todos.md").is_file()
+    assert (vault / "_meta" / "todos.alice.md").is_file()
+
+    assert _cli("todo", "done", "t1", "--scope", "alice", "--vault", str(vault)).returncode == 0
+    owner = _cli("todo", "list", "--vault", str(vault)).stdout
+    scoped = _cli("todo", "list", "--scope", "alice", "--vault", str(vault)).stdout
+    assert "owner thread" in owner and "open" in owner.splitlines()[0]
+    assert "scoped thread" not in scoped
+    assert "scoped thread" in _cli("todo", "list", "--all", "--scope", "alice", "--vault", str(vault)).stdout
+
+    rejected = _cli("todo", "list", "--scope", "../escape", "--vault", str(vault))
+    assert rejected.returncode == 1
+    assert "scope must be" in rejected.stderr
+
+
 def test_cli_forget_exits_one_when_nothing_was_removed(vault: Path) -> None:
     assert _cli("profile", "forget", "absent", "--vault", str(vault)).returncode == 1
 

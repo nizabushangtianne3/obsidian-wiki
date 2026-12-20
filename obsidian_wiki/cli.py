@@ -3699,7 +3699,7 @@ def cmd_memory(args: argparse.Namespace) -> int:
         if action == "todo":
             sub_action = rest[0] if rest else "list"
             if sub_action == "list":
-                todos = mem.load_todos(vault)
+                todos = mem.load_todos(vault, args.scope)
                 shown = todos if args.all else [t for t in todos if t.status == "open"]
                 return emit(
                     {"todos": [dict(t.__dict__, stale=t.is_stale(days=args.stale_days)) for t in shown]},
@@ -3714,17 +3714,17 @@ def cmd_memory(args: argparse.Namespace) -> int:
                 if len(rest) < 2:
                     print("error: memory todo add TEXT", file=sys.stderr)
                     return 1
-                todo = mem.add_todo(vault, " ".join(rest[1:]), origin=args.origin or "")
+                todo = mem.add_todo(vault, " ".join(rest[1:]), origin=args.origin or "", scope=args.scope)
                 return emit({"todo": todo.__dict__}, [f"{todo.id}: {todo.text}"])
             if sub_action in ("done", "drop"):
                 if len(rest) < 2:
                     print(f"error: memory todo {sub_action} ID", file=sys.stderr)
                     return 1
                 status = "done" if sub_action == "done" else "dropped"
-                todo = mem.set_todo_status(vault, rest[1], status)
+                todo = mem.set_todo_status(vault, rest[1], status, scope=args.scope)
                 return emit({"todo": todo.__dict__}, [f"{todo.id} -> {todo.status}"])
             if sub_action == "prune":
-                removed = mem.prune_todos(vault)
+                removed = mem.prune_todos(vault, scope=args.scope)
                 return emit({"pruned": removed}, [f"pruned {removed} closed item(s)"])
             print(f"error: memory todo takes list|add|done|drop|prune, got {sub_action!r}", file=sys.stderr)
             return 1
@@ -4997,6 +4997,7 @@ need quoting: query="how do transformers work".""",
     mm_todo.add_argument("--origin", help="originating page for `todo add`")
     mm_todo.add_argument("--stale-days", type=int, default=30, help="staleness threshold (default: 30)")
     mm_todo.add_argument("--all", action="store_true", help="include closed items in `todo list`")
+    mm_todo.add_argument("--scope", default="", help="todo scope: the `user_id` the MCP tool takes. Default is the owner's unscoped `_meta/todos.md`; ids are per file, so a `t6` from a scoped list must be closed with the same --scope.")
 
     mm_now = mm.add_argument_group("now")
     mm_now.add_argument("--date", action="store_true", help="print the bare date (YYYY-MM-DD) instead of the timestamp")
