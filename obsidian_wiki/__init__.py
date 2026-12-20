@@ -15,16 +15,31 @@ Three faces onto the same vault:
       memory.recap()
 """
 
-from importlib.metadata import PackageNotFoundError, version
+def _version() -> str:
+    """Resolve the installed version on first access, not on import.
 
-try:
-    __version__ = version("obsidian-wiki")
-except PackageNotFoundError:  # running from a source tree without an install
-    __version__ = "0.0.0+dev"
+    `importlib.metadata` costs ~87 ms cold (it drags in `email.message` and
+    `zipfile`), and `import obsidian_wiki` sits on the path of every core
+    module — `page_writer`, `memory`, `clock` — none of which ever prints a
+    version. Paying it there made the core-only `memory write` fallback, the
+    door that exists for when the MCP server is gone, slower for no reason.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("obsidian-wiki")
+    except PackageNotFoundError:  # running from a source tree without an install
+        return "0.0.0+dev"
+
 
 def __getattr__(name: str):
-    # Imported lazily so `obsidian_wiki.__version__` stays cheap and the CLI
-    # does not pay for the client on every invocation.
+    # Resolved lazily so importing `obsidian_wiki` stays cheap: the client is
+    # only needed by CLI/UI entry points, and the version only by code that
+    # prints it or compares against the setup record.
+    if name == "__version__":
+        value = _version()
+        globals()["__version__"] = value  # cache: the second access is free
+        return value
     if name in ("Memory", "MemoryError_", "resolve_vault"):
         from obsidian_wiki import client
 
