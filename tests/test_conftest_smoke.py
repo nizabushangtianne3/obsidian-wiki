@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from conftest import (
@@ -30,6 +31,34 @@ def test_make_project_without_git(tmp_path: Path) -> None:
 
     assert (project / "src" / "a.py").read_text(encoding="utf-8") == "x = 1\n"
     assert not (project / ".git").exists()
+
+
+def test_text_mode_subprocesses_decode_as_utf8() -> None:
+    """The CLI writes UTF-8 on a pipe; the parent must read it as UTF-8 too.
+
+    Without this, a parent whose locale is not UTF-8 raises inside
+    `Popen._readerthread`, the buffer stays empty, and `communicate` returns
+    `stdout=None` — a `TypeError` far from the cause. Pinned centrally in
+    conftest so every call site is covered, not just the ones that were fixed
+    by hand.
+    """
+    from conftest import _utf8_text_kwargs
+
+    assert _utf8_text_kwargs({"text": True}) == {"text": True, "encoding": "utf-8"}
+    assert _utf8_text_kwargs({"universal_newlines": True})["encoding"] == "utf-8"
+    # An explicit encoding is the caller's decision and must survive.
+    assert _utf8_text_kwargs({"text": True, "encoding": "gbk"}) == {"text": True, "encoding": "gbk"}
+    # Binary mode is left alone.
+    assert "encoding" not in _utf8_text_kwargs({})
+
+    # End to end: a child that prints non-ASCII through a pipe must decode.
+    proc = subprocess.run(
+        [sys.executable, "-c", "import sys; sys.stdout.write('中文 ✓'); sys.stderr.write('错误')"],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.stdout == "中文 ✓"
+    assert proc.stderr == "错误"
 
 
 def test_fake_codegraph_bin_is_executable_and_answers_impact(tmp_path: Path) -> None:

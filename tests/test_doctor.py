@@ -179,26 +179,41 @@ def test_optional_extra_roots_match_top_level_imports() -> None:
     import ast
     import importlib.util
     import sys
+    import sysconfig
+    import sysconfig
 
     from obsidian_wiki import cli
     import obsidian_wiki
 
-    # sys.stdlib_module_names only exists on 3.10+; the suite still runs on 3.9.
-    # Fall back to "does it import from the stdlib directory or as a builtin",
-    # which needs no hand-maintained list.
-    stdlib_names = getattr(sys, "stdlib_module_names", None)
-    stdlib_dir = os.path.normcase(os.path.dirname(os.__file__))
+    # "Is this the stdlib?" by location rather than by name: `sys.stdlib_module_names`
+    # only exists on 3.10+ and the suite still runs on 3.9. The stdlib lives under
+    # sysconfig's `stdlib` (with DLLs/ beside it in venvs); frozen and built-in
+    # modules have no file at all.
+    # A module that is not importable at all is third-party, not stdlib — that is
+    # the case for the optional extras on a core-only install.
+    stdlib_dir = os.path.normcase(sysconfig.get_paths()["stdlib"])
+    # C-extension modules of the stdlib sit in DLLs/ (Windows) or lib-dynload/,
+    # which is a sibling of the pure-Python stdlib directory, not inside it.
+    stdlib_roots = {
+        stdlib_dir,
+        os.path.normcase(os.path.join(os.path.dirname(stdlib_dir), "DLLs")),
+        os.path.normcase(os.path.join(stdlib_dir, "lib-dynload")),
+    }
 
     def is_stdlib(root: str) -> bool:
-        if stdlib_names is not None:
-            return root in stdlib_names
         if root in sys.builtin_module_names:
             return True
         spec = importlib.util.find_spec(root)
         origin = getattr(spec, "origin", None) if spec is not None else None
-        if not origin or origin == "built-in":
-            return spec is None  # not importable here is not a third-party dependency
-        return os.path.normcase(os.path.dirname(origin)) == stdlib_dir
+        if origin in ("built-in", "frozen"):
+            return True
+        if not origin:
+            return False
+        directory = os.path.normcase(os.path.dirname(origin))
+        return any(
+            directory == candidate or directory.startswith(candidate + os.sep)
+            for candidate in stdlib_roots
+        )
 
     top_level_third_party: set[str] = set()
     for source_path in Path(obsidian_wiki.__file__).parent.glob("*.py"):

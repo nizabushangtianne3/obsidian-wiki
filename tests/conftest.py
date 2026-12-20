@@ -39,6 +39,38 @@ def _pin_subprocess_imports_to_this_checkout() -> None:
         [str(REPO_ROOT), *([p] if (p := os.environ.get("PYTHONPATH")) else [])]
     )
 
+def _utf8_text_kwargs(kwargs: dict) -> dict:
+    """Pin UTF-8 on both ends of a text-mode pipe.
+
+    `cli._configure_console_output` writes UTF-8 whenever stdout/stderr is not a
+    tty, so the CLI's bytes are UTF-8 in every test that captures its output.
+    `subprocess.run(text=True)` decodes with the *locale* unless told otherwise,
+    and on a CI runner whose locale is cp1252 that decode raises inside
+    `Popen._readerthread`. The thread dies, the buffer stays empty, and
+    `communicate` then returns `stdout=None`/`stderr=None` — which surfaces as
+    `TypeError: argument of type 'NoneType' is not iterable` in the test, far
+    from the cause. (Local runs pass because UTF-8 mode is on, so the parent
+    happens to decode with the same encoding the child wrote.)
+
+    Setting it here covers every call site at once, including future ones,
+    instead of annotating each `subprocess.run(text=True)` by hand.
+    """
+    if not kwargs.get("text") and not kwargs.get("universal_newlines"):
+        return kwargs
+    if kwargs.get("encoding"):
+        return kwargs
+    return {**kwargs, "encoding": "utf-8"}
+
+
+_real_popen_init = subprocess.Popen.__init__
+
+
+def _utf8_popen_init(self, *args, **kwargs):
+    _real_popen_init(self, *args, **_utf8_text_kwargs(kwargs))
+
+
+subprocess.Popen.__init__ = _utf8_popen_init
+
 
 if os.name == "nt":
     # Tests fake the home directory through $HOME, the POSIX convention. Windows
@@ -46,7 +78,7 @@ if os.name == "nt":
     # through expanduser (which Path.home() uses), and in child processes by
     # mirroring it into their USERPROFILE.
     _real_expanduser = ntpath.expanduser
-    _real_popen_init = subprocess.Popen.__init__
+    _utf8_popen_init = subprocess.Popen.__init__  # the wrapper installed above
 
     def _home_aware_expanduser(path):
         home = os.environ.get("HOME")
@@ -59,7 +91,7 @@ if os.name == "nt":
         base = os.environ if env is None else env
         if base.get("HOME"):
             env = {**base, "USERPROFILE": base["HOME"]}
-        _real_popen_init(self, *args, env=env, **kwargs)
+        _utf8_popen_init(self, *args, env=env, **kwargs)
 
     ntpath.expanduser = _home_aware_expanduser
     subprocess.Popen.__init__ = _home_aware_popen_init
