@@ -149,8 +149,9 @@ def _pin_global_config_constants(monkeypatch) -> None:
     config_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "obsidian-wiki"
     monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", config_dir)
     monkeypatch.setattr(cli, "GLOBAL_CONFIG", config_dir / "config")
-    if os.name == "nt":
-        monkeypatch.setattr(cli, "HOME", Path(os.environ["HOME"]))
+    # Unconditional: `cli.HOME` is `Path.home()` at import time on every
+    # platform, and `_home_outside_tmp_path` repoints `HOME` on every platform.
+    monkeypatch.setattr(cli, "HOME", Path(os.environ["HOME"]))
 
 
 @pytest.fixture(autouse=True)
