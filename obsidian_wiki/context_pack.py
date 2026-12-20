@@ -795,16 +795,6 @@ def _query_terms(text: str) -> set[str]:
     return terms
 
 
-def _cjk_page_terms(title: str, aliases: Iterable[str], tags: Iterable[str], summary: str) -> set[str]:
-    """A page's CJK bigrams: title, aliases, tags and summary, indexed the way the prompt is."""
-    return (
-        _query_terms(title)
-        | _query_terms(" ".join(aliases))
-        | _query_terms(" ".join(tags))
-        | _query_terms(summary)
-    )
-
-
 def _words(text: str) -> set[str]:
     return {word.casefold() for word in _WORD_RE.findall(text)}
 
@@ -845,7 +835,9 @@ def recall_brief(
     for page in pages:
         title = _query_terms(page.title) | _query_terms(" ".join(page.aliases))
         tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)
-        page_cjk = _cjk_page_terms(page.title, page.aliases, page.tags, page.summary)
+        # The same four term sets, unioned: `_cjk_page_terms` would recompute
+        # each of them from the raw strings a second time per page.
+        page_cjk = title | tags | summary
         hits = [
             (5.0 if term in title else 0.0) + (3.0 if term in tags else 0.0) + (2.0 if term in summary else 0.0)
             + (2.0 if _is_cjk(term[0]) and term in page_cjk else 0.0)

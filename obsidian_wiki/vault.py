@@ -11,7 +11,7 @@ import fnmatch
 import os
 import re
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Callable
 
 #: Staging, archive, and tool-owned directories that never hold knowledge pages.
 #: Dot-prefixed paths (`.venv`, `.git`, `.obsidian`) are skipped wholesale by
@@ -112,7 +112,7 @@ def skipped_dir(rel: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> bool:
     return any(part in skip_dirs or part.startswith(".") for part in rel.parts)
 
 
-def _walk_md(vault: Path) -> Iterable[Path]:
+def _walk_md(vault: Path, prune: Callable[[str], bool] | None = None) -> Iterable[Path]:
     """Every `.md` under `vault`, descending into symlinked directories.
 
     Obsidian follows a symlinked folder as part of the vault, but `Path.rglob`
@@ -120,6 +120,13 @@ def _walk_md(vault: Path) -> Iterable[Path]:
     project folders by symlink looked empty and `memory index` dropped their
     entries. A directory whose real path was already visited is pruned, which
     breaks symlink loops.
+
+    `prune(name)` is asked about every directory *before* the walk enters it.
+    A skipped subtree is never listed, so a vault with 240 notes under `_raw/`
+    does not pay for 240 `relative_to` calls every time `iter_md` runs — the
+    per-file filters in `iter_md` still see only the files that survived.
+    Nothing that depends on entering a directory (symlink loop detection,
+    `.okignore` on nested paths) is affected: pruning is by name only.
     """
     seen: set[str] = set()
     for root, dirs, files in os.walk(vault, followlinks=True):
@@ -128,6 +135,9 @@ def _walk_md(vault: Path) -> Iterable[Path]:
             dirs[:] = []
             continue
         seen.add(real)
+        if prune is not None:
+            # In place: os.walk reads `dirs` to decide where to descend next.
+            dirs[:] = [name for name in dirs if not prune(name)]
         for name in files:
             if name.endswith(".md"):
                 yield Path(root) / name
@@ -156,14 +166,24 @@ def iter_md_under(vault: Path, root: Path) -> list[Path]:
 
 def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
     """Every `.md` page under `vault`, sorted, minus hidden/skipped dirs,
-    agent-instruction files, and `.okignore`."""
+    agent-instruction files, and `.okignore`.
+
+    Directories named in `skip_dirs` (and hidden ones) are pruned before the
+    walk enters them, so `relative_to` runs once per surviving file rather
+    than three times per file in the vault.
+    """
+    skip = frozenset(skip_dirs)
     patterns = okignore_patterns(vault)
-    return sorted(
-        path for path in _walk_md(vault)
-        if not skipped_dir(path.relative_to(vault), skip_dirs)
-        and not is_instruction_file(path.relative_to(vault))
-        and not okignored(path.relative_to(vault), patterns)
-    )
+
+    def prune(name: str) -> bool:
+        return name in skip or name.startswith(".")
+
+    kept = []
+    for path in _walk_md(vault, prune):
+        rel = path.relative_to(vault)
+        if not is_instruction_file(rel) and not okignored(rel, patterns):
+            kept.append(path)
+    return sorted(kept)
 
 
 #: Frontmatter key that marks a merged-away page as a pointer to its canonical
