@@ -4937,7 +4937,8 @@ need quoting: query="how do transformers work".""",
         nargs="*",
         metavar="ARGS",
         help="sync/log: VERB then key=value pairs. profile: list|set KEY VALUE|forget KEY. "
-             "todo: list|add TEXT|done ID|drop ID|prune. timezone: [ZONE]",
+             "todo: list|add TEXT|done ID|drop ID|prune. timezone: [ZONE]. "
+             "write takes no positional args; see the `write` group below",
     )
     mm.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     mm.add_argument("--json", action="store_true", help="emit machine-readable JSON")

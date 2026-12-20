@@ -304,6 +304,19 @@ url = "https://wiki.example.com/mcp/"
 bearer_token_env_var = "WIKI_API_KEY"
 ```
 
+For a **stdio** server, Codex 0.147+ gives every optional (non-`required`) MCP server one *shared* 1 s grace while it builds a turn's tool catalog and silently leaves out any server still starting — the only record is a TRACE line, `omitting pending optional MCP server`, and every later call to it fails with `Transport closed`. This server takes ~1.1 s to answer `initialize`, so at the default it loses that race. `startup_timeout_sec` does not help: the shared deadline cuts the wait off first. Set the grace off at the top level, above the first `[table]`, and Codex waits for each server's own `startup_timeout_sec` instead:
+
+```toml
+mcp_optional_startup_grace_ms = 0
+
+[mcp_servers.wiki-memory]
+command = "python"
+args = ["-m", "obsidian_wiki", "mcp", "--vault", "/path/to/vault"]
+startup_timeout_sec = 30
+```
+
+The value must be a plain integer (`-1`, `"0"` and `0.0` make Codex refuse to load the file). `obsidian-wiki doctor` reports whether the grace will drop this server under `codex-mcp-grace`. If the server is absent anyway, `obsidian-wiki memory write` is the CLI door onto the same function.
+
 **Cursor** (`~/.cursor/mcp.json`)
 
 ```json

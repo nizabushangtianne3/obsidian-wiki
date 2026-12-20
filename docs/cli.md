@@ -20,7 +20,7 @@ Running `obsidian-wiki` with no subcommand defaults to `setup`.
 | `info` | Show install paths, version, and resolved config |
 | `update-check` | Print one line if a newer release is on PyPI (cached; checks at most once a day) |
 | `list` | List the bundled skills |
-| `doctor` | Health-check config, vault shape, bootstrap assets, and installed skills; with `--project`, also reports the code-understanding capability section. The `session-context` line estimates how many tokens the SessionStart hook injects |
+| `doctor` | Health-check config, vault shape, bootstrap assets, and installed skills; with `--project`, also reports the code-understanding capability section. The `session-context` line estimates how many tokens the SessionStart hook injects. `codex-mcp-grace` warns when Codex's 1 s optional-MCP startup grace will leave this server out of the first turn (every later `memory_write` then fails with `Transport closed`) and names the top-level `mcp_optional_startup_grace_ms = 0` that fixes it |
 | `serve` | Self-host the vault: REST API, MCP over streamable HTTP at `/mcp/`, and the viewer at `/ui`; loopback unless `--host`, optional two-way git sync with `--sync-interval`. Needs the `[server]` extra and `WIKI_API_KEY` (see [Deployment](deployment.md)) |
 | `mcp` | Serve the vault's memory tools over stdio for an agent to launch; needs the `[server]` extra (see [Deployment](deployment.md#connect-an-agent-mcp)) |
 | `ui` | Open a local web viewer for the vault (pages, graph, insights, activity, memory, health, an inbox that feeds `_raw/`, AI answers over the vault, one-click skill runs, a vault switcher, and copy-paste MCP configs to connect any agent) on `127.0.0.1:3114`; needs the `[server]` extra (see [Deployment](deployment.md#web-viewer)) |
@@ -573,6 +573,7 @@ For what the surface *is* — the generated-vs-yours split, the session hooks, t
 | `memory profile list\|set\|forget` | Durable facts about the vault owner |
 | `memory todo list\|add\|done\|drop\|prune` | Open threads carried between sessions |
 | `memory migrate` | Adopt a vault whose memory files predate this writer |
+| `memory write` | Write one page through the same function the MCP `memory_write` tool calls — the CLI door for when the MCP server is absent. `--content -` reads the body from stdin; `--at PATH` writes a complete document at a stable path (the tool's `path`); `--tag`/`--from` repeat; omit them on an update to keep what is on disk; `--no-overwrite` is the tool's `upsert=false`. Rebuilds the index unless `--no-sync`. Works on a core-only install: it needs neither the `[server]` extra nor the MCP server it is a fallback for |
 
 ```bash
 # After an ingest: one lock held across all three writes.
@@ -585,6 +586,22 @@ obsidian-wiki memory hot --takeaways "Retrieval is lexical; precision is the wea
 
 obsidian-wiki memory status --json
 ```
+
+```bash
+# When the MCP server is not in the session (Codex drops an optional server
+# still starting after its grace; every memory_write then reports Transport
+# closed), write through the CLI door onto the same function instead:
+obsidian-wiki memory write --vault "$OBSIDIAN_VAULT_PATH" \
+  --title 'Shared startup grace drops optional servers' --category concepts \
+  --content - --tag mcp --from 'conversation:2026-12-20' \
+  --summary 'One shared 1 s deadline; startup_timeout_sec does not extend it' <<'EOF'
+## Finding
+
+The grace is shared across optional servers, not per server.
+EOF
+```
+
+Single-quote the free text: inside double quotes the shell expands `$(...)`, backticks and `$4`, and `<`/`>` read as redirects. `obsidian-wiki doctor` reports whether the grace will drop this server under `codex-mcp-grace`.
 
 ### Timestamps
 
