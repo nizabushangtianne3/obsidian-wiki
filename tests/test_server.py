@@ -208,6 +208,41 @@ def test_a_concurrent_metadata_update_is_not_rolled_back(client, tmp_path, monke
     assert "Second body." in (tmp_path / rel).read_text(encoding="utf-8")
 
 
+def test_a_bulk_write_does_not_roll_back_a_concurrent_update(client, tmp_path, monkeypatch):
+    """`memory_write_many` has the same out-of-lock window as `memory_write`, and
+    a batch of up to 50 pages makes it much longer.
+
+    The hooks run before the lock and resolve each page's omitted fields against
+    disk. A concurrent write that lands while they run must not be overwritten by
+    the stale copy the batch read first.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    written = client.post("/v1/pages", json={
+        "title": "Bulk race", "category": "concepts", "content": "First body.",
+        "tags": ["before"], "summary": "Before.",
+    })
+    assert written.status_code == 200, written.text
+    rel = written.json()["path"]
+
+    real_hook = server._write_hook
+
+    def racing_hook(rel_, title, category, content, tags, sources, summary):
+        target = tmp_path / rel_
+        text = target.read_text(encoding="utf-8")
+        target.write_text(text.replace("tags: [before]", "tags: [after]"), encoding="utf-8")
+        return real_hook(rel_, title, category, content, tags, sources, summary)
+
+    monkeypatch.setattr(server, "_write_hook", racing_hook)
+    response = client.post("/v1/pages/bulk", json=[{
+        "title": "Bulk race", "category": "concepts", "content": "Second body.",
+        # tags omitted: keep what is on disk at write time.
+    }])
+    assert response.status_code == 200, response.text
+
+    front = (tmp_path / rel).read_text(encoding="utf-8").split("---")[1]
+    assert "tags: [after]" in front, "the concurrent update was rolled back by the batch"
+
+
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
     """An agent that sends a whole document without `path` keeps its body as-is
     (the body-only contract) but the generated block must not come out empty:

@@ -397,39 +397,42 @@ def write_page(
     page = PageWrite(title=title, category=category, content=content,
                      tags=tags, sources=sources, summary=summary,
                      upsert=upsert, path=path)
-    # What the caller actually asked for. `_write_hook_for_page` resolves an
-    # omitted field against what is on disk *now*, but it runs outside the lock
-    # (the hook may take seconds), so by the time we hold the lock another write
-    # may have changed the page. Resolving again under the lock, from the
-    # caller's own None/"value" distinction, is what keeps a concurrent update
-    # from being silently rolled back to what we read a moment ago.
-    #
-    # A body-only write whose body carries its own frontmatter is different:
-    # those tags/sources/summary describe the document the caller sent, so they
-    # are part of the request and must survive the re-resolution.
-    supplied = None
-    if not path and FRONTMATTER_RE.match(content):
-        supplied = parse_frontmatter(split_frontmatter(content)[0])
-
-    def _requested(field: str, value):
-        """The caller's intent for one field, or None to resolve it under the lock."""
-        if value is not None or supplied is None:
-            return value
-        if field == "summary":
-            summary_value = supplied.get("summary")
-            return str(summary_value) if summary_value is not None else None
-        return _listed(supplied, field)
-
+    requested = _requested_metadata(page)
     page = _write_hook_for_page(page)
     with _VAULT_WRITE_LOCK:
         # Again under the lock: the path depends on what is on disk, and the hook may take seconds.
         rel = _write_target(page.title, page.category, page.path)
         written = _write_page_locked(rel, _resolve(rel), page.title, page.category, page.content,
-                                     tags=_requested("tags", tags),
-                                     sources=_requested("sources", sources),
-                                     summary=_requested("summary", summary),
+                                     tags=requested.tags, sources=requested.sources, summary=requested.summary,
                                      upsert=page.upsert, path=page.path)
     return WriteResult(**written)
+
+
+def _requested_metadata(page: "PageWrite") -> "PageWrite":
+    """What the caller asked for, with omitted fields left as `None`.
+
+    `_write_hook_for_page` resolves an omitted field against what is on disk
+    *now*, but it runs outside the write lock (the hook may take seconds), so by
+    the time the lock is held another write may have changed the page. Handing
+    the resolved values to the locked write rolls that concurrent update back to
+    what was read a moment ago. Handing the caller's own intent instead lets
+    `_carry_over_metadata` resolve it again under the lock.
+
+    A body-only write whose body carries its own frontmatter is a third source:
+    those tags/sources/summary describe the document the caller sent, so they are
+    part of the request and must survive the re-resolution.
+    """
+    supplied = None
+    if not page.path and FRONTMATTER_RE.match(page.content):
+        supplied = parse_frontmatter(split_frontmatter(page.content)[0])
+    if supplied is None:
+        return page
+    return page.model_copy(update={
+        "tags": page.tags if page.tags is not None else _listed(supplied, "tags"),
+        "sources": page.sources if page.sources is not None else _listed(supplied, "sources"),
+        "summary": page.summary if page.summary is not None else (
+            str(supplied["summary"]) if supplied.get("summary") is not None else None),
+    })
 
 
 def _write_page_locked(rel, target, title, category, content, *, tags, sources, summary, upsert,
@@ -688,6 +691,10 @@ def write_pages(
     """
     if not pages or len(pages) > MAX_BULK_PAGES:
         raise HTTPException(400, f"send 1 to {MAX_BULK_PAGES} pages per call")
+    # The caller's intent per page, captured before the hooks run. Same reason as
+    # in `write_page`: the hooks resolve omitted fields against disk outside the
+    # lock, and a batch of 50 makes that window much longer than a single write.
+    requested = [_requested_metadata(page) for page in pages]
     # Hooks run first and outside the lock (each may take seconds); one rejection or failure
     # rejects the whole batch before anything is written, like every other check here.
     hooked = []
@@ -708,11 +715,13 @@ def write_pages(
             if target.exists() and not page.upsert:
                 raise HTTPException(409, f"page already exists: {rel}")
             plan.append((rel, target, page))
+        if len(plan) != len(requested):
+            raise HTTPException(500, "internal: batch plan and request order diverged")
         written = [
             _write_page_locked(rel, target, page.title, page.category, page.content,
-                               tags=page.tags, sources=page.sources, summary=page.summary,
+                               tags=want.tags, sources=want.sources, summary=want.summary,
                                upsert=page.upsert, path=page.path)
-            for rel, target, page in plan
+            for (rel, target, page), want in zip(plan, requested)
         ]
     return BulkWriteResult(written=written, count=len(written))
 
