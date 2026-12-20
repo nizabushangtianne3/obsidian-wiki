@@ -205,6 +205,30 @@ def test_prompt_fallback_truncates_long_summaries_so_the_rule_survives(
     assert context.count("…") == 4, "each long summary should be elided once"
 
 
+def test_recap_is_trimmed_on_characters_not_only_on_words(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The recap's word budget is not a character budget.
+
+    `word_count` counts each CJK character as one word, so 500 words of Chinese
+    is ~500 characters while 500 words of English is ~2500 — close to the
+    3000-character ceiling, and past it for a recap that is mostly identifiers
+    and paths. The host silently truncates at that ceiling, and the tail is the
+    open-threads and recent-activity part an agent needs most.
+    """
+    vault = _vault(tmp_path)
+    long_recap = "word " * 1200  # past the character ceiling many times over
+    monkeypatch.setattr(
+        ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: long_recap})()
+    )
+
+    _, output = _invoke("SessionStart", {}, vault)
+    context = output["hookSpecificOutput"]["additionalContext"]
+
+    assert len(context) <= ch.RECAP_CHAR_LIMIT
+    assert context.endswith("…")
+
+
 def test_capture_skip_reentry_and_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     vault = _vault(tmp_path)
     monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())

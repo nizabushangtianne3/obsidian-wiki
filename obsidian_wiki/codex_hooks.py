@@ -66,6 +66,10 @@ EVIDENCE_RULE = (
 # rule — the instruction that makes the agent search at all — past the limit,
 # where the host silently truncates it.
 ADDITIONAL_CONTEXT_LIMIT = 900
+# The session recap gets a larger allowance: it is the owner's profile, open
+# threads and recent activity, read once at the start of a session.
+SESSION_CONTEXT_LIMIT = 3000
+RECAP_CHAR_LIMIT = SESSION_CONTEXT_LIMIT
 _RECALL_MAX_LINES = 4
 
 CAPTURE_REASON = (
@@ -304,7 +308,7 @@ def _event_names(event: str, only: str = "") -> list[str]:
 
 def _desired(event: str, name: str = "", vault: str = "") -> dict:
     timeout = 5 if name == SYNC else 10
-    limit = 3000 if event == "SessionStart" else 900
+    limit = SESSION_CONTEXT_LIMIT if event == "SessionStart" else ADDITIONAL_CONTEXT_LIMIT
     entry = {
         "type": "command",
         "command": _command(event, name, vault),
@@ -590,6 +594,14 @@ def _recap(payload: dict, vault: Path) -> dict:
     from obsidian_wiki.memory import recap_max_words
 
     text = _memory(vault).recap(max_words=recap_max_words()).strip()
+    # The word budget is not a character budget: `word_count` counts each CJK
+    # character as one word, so 500 words of Chinese is ~500 characters while
+    # 500 words of English is ~2500 — close to the 3000-character ceiling the
+    # host enforces, and over it for a recap that is mostly identifiers and
+    # paths. Trim on characters too, so the tail (open threads, recent
+    # activity) cannot be silently cut off.
+    if len(text) > RECAP_CHAR_LIMIT:
+        text = text[: RECAP_CHAR_LIMIT - 1].rstrip() + "…"
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
