@@ -124,6 +124,40 @@ def _home_outside_tmp_path(tmp_path_factory, monkeypatch) -> None:
     monkeypatch.delenv("OBSIDIAN_VAULT_PATH", raising=False)
 
 
+def _pin_global_config_constants(monkeypatch) -> None:
+    """Pin the module-level config constants to the sandbox, not just the lookups.
+
+    `_home_outside_tmp_path` redirects *lookups*: `_resolve_global_config_dir`
+    reads the environment, so anything that resolves the directory after the
+    fixture runs sees the sandbox. But `cli.GLOBAL_CONFIG_DIR` and
+    `cli.GLOBAL_CONFIG` are plain module attributes. They are safe today only
+    because `obsidian_wiki.cli` happens to be first imported from inside a test
+    body — nothing enforces that. A top-level `import obsidian_wiki.cli` in any
+    test module (eight already have one) binds them at collection time to the
+    developer's real `~/.config/obsidian-wiki`, and every in-process
+    `write_config()` then rewrites the user's config. That is how
+    `OBSIDIAN_VAULT_PATH` got pointed at a throwaway test vault on 2026-12-20,
+    and `obsidian-wiki sync` started answering "vault is not a git repo".
+
+    A handful of tests patched these names by hand; the rest did not, which is
+    a hand-written list waiting to drift. This pin is the single place that
+    holds them. `HOME` is included because sibling helpers expand `~` through
+    it. `tests/test_global_config_isolated.py` is the tripwire.
+    """
+    from obsidian_wiki import cli
+
+    config_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "obsidian-wiki"
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", config_dir)
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG", config_dir / "config")
+    if os.name == "nt":
+        monkeypatch.setattr(cli, "HOME", Path(os.environ["HOME"]))
+
+
+@pytest.fixture(autouse=True)
+def _global_config_module_constants_in_tmp(_home_outside_tmp_path, monkeypatch) -> None:
+    _pin_global_config_constants(monkeypatch)
+
+
 def make_project(tmp_path: Path, files: dict[str, str], *, git: bool = True) -> Path:
     """Write a mini source tree from files (relpath -> content) and, if git,
     commit it as an initial commit (needed for --since tests)."""
