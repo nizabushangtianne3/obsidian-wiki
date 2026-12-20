@@ -397,12 +397,37 @@ def write_page(
     page = PageWrite(title=title, category=category, content=content,
                      tags=tags, sources=sources, summary=summary,
                      upsert=upsert, path=path)
+    # What the caller actually asked for. `_write_hook_for_page` resolves an
+    # omitted field against what is on disk *now*, but it runs outside the lock
+    # (the hook may take seconds), so by the time we hold the lock another write
+    # may have changed the page. Resolving again under the lock, from the
+    # caller's own None/"value" distinction, is what keeps a concurrent update
+    # from being silently rolled back to what we read a moment ago.
+    #
+    # A body-only write whose body carries its own frontmatter is different:
+    # those tags/sources/summary describe the document the caller sent, so they
+    # are part of the request and must survive the re-resolution.
+    supplied = None
+    if not path and FRONTMATTER_RE.match(content):
+        supplied = parse_frontmatter(split_frontmatter(content)[0])
+
+    def _requested(field: str, value):
+        """The caller's intent for one field, or None to resolve it under the lock."""
+        if value is not None or supplied is None:
+            return value
+        if field == "summary":
+            summary_value = supplied.get("summary")
+            return str(summary_value) if summary_value is not None else None
+        return _listed(supplied, field)
+
     page = _write_hook_for_page(page)
     with _VAULT_WRITE_LOCK:
         # Again under the lock: the path depends on what is on disk, and the hook may take seconds.
         rel = _write_target(page.title, page.category, page.path)
         written = _write_page_locked(rel, _resolve(rel), page.title, page.category, page.content,
-                                     tags=page.tags, sources=page.sources, summary=page.summary,
+                                     tags=_requested("tags", tags),
+                                     sources=_requested("sources", sources),
+                                     summary=_requested("summary", summary),
                                      upsert=page.upsert, path=page.path)
     return WriteResult(**written)
 

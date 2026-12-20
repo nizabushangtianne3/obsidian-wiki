@@ -166,6 +166,48 @@ def test_destructive_tools_say_how_to_undo_them(client):
     assert "include_closed=true" in todo
 
 
+def test_a_concurrent_metadata_update_is_not_rolled_back(client, tmp_path, monkeypatch):
+    """Omitted fields are resolved against disk, and that read must happen under
+    the write lock.
+
+    `_write_hook_for_page` runs outside the lock because the hook may take
+    seconds. It used to resolve "omitted" against what was on disk *then* and
+    hand the result to the locked write, so a concurrent update that landed in
+    between was silently rolled back: the second writer's new tags were
+    overwritten by the first writer's stale copy.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    written = client.post("/v1/pages", json={
+        "title": "Race page", "category": "concepts", "content": "First body.",
+        "tags": ["before"], "summary": "Before.",
+    })
+    assert written.status_code == 200, written.text
+    rel = written.json()["path"]
+
+    real_hook = server._write_hook
+
+    def racing_hook(rel, title, category, content, tags, sources, summary):
+        # `_write_hook` is the part of the write that runs outside the lock,
+        # because an operator's hook may take seconds. By the time it runs, the
+        # omitted fields have already been resolved against what was on disk.
+        # A concurrent writer landing here must not be rolled back.
+        target = tmp_path / rel
+        text = target.read_text(encoding="utf-8")
+        target.write_text(text.replace("tags: [before]", "tags: [after]"), encoding="utf-8")
+        return real_hook(rel, title, category, content, tags, sources, summary)
+
+    monkeypatch.setattr(server, "_write_hook", racing_hook)
+    second = client.post("/v1/pages", json={
+        "title": "Race page", "category": "concepts", "content": "Second body.",
+        # tags omitted: keep whatever is on disk *at write time*.
+    })
+    assert second.status_code == 200, second.text
+
+    front = (tmp_path / rel).read_text(encoding="utf-8").split("---")[1]
+    assert "tags: [after]" in front, "the concurrent update was rolled back"
+    assert "Second body." in (tmp_path / rel).read_text(encoding="utf-8")
+
+
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
     """An agent that sends a whole document without `path` keeps its body as-is
     (the body-only contract) but the generated block must not come out empty:
