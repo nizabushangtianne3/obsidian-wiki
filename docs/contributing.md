@@ -27,7 +27,7 @@ python tools/check_readme_sync.py
 
 For each translation, it lists the commits that changed `README.md` without a later update to that translation, plus the pending English diff. Translate and backfill those changes. Reviewers assess translation quality.
 
-The `docs/` pages are English-only for now.
+The `docs/` pages are English-first. A translation is a sibling named `<page>.zh-CN.md` / `<page>.zh-TW.md` that opens by linking its English page and is listed in `docs/README.md` — two tests enforce both, because a translation nobody can find does not exist. Translate the prose only, as for the READMEs.
 
 ## Adding a README translation
 

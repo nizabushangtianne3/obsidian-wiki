@@ -156,7 +156,23 @@ class MemoryDocsTest(unittest.TestCase):
                         offenders.append(f"{path.parent.name}: {line.strip()}")
                     in_command = False
         self.assertEqual(offenders, [], f"wrapped CLI examples missing a `\\`: {offenders}")
+class DocsTranslationTest(unittest.TestCase):
+    """A translation nobody can find is a translation that does not exist."""
 
+    def test_every_docs_translation_is_linked_from_the_docs_index(self) -> None:
+        index = (DOCS / "README.md").read_text(encoding="utf-8")
+        for page in sorted(DOCS.glob("*.zh-*.md")):
+            with self.subTest(page=page.name):
+                self.assertIn(page.name, index, f"{page.name} exists but docs/README.md never links it")
+
+    def test_every_docs_translation_points_back_at_its_english_page(self) -> None:
+        """Readers must be able to tell what a translation is a translation of,
+        and get back to the source when it has drifted."""
+        for page in sorted(DOCS.glob("*.zh-*.md")):
+            english = page.name.split(".zh-")[0] + ".md"
+            with self.subTest(page=page.name):
+                self.assertTrue((DOCS / english).is_file(), f"{page.name} has no English page {english}")
+                self.assertIn(english, page.read_text(encoding="utf-8"), f"{page.name} does not link {english}")
 
 
 class HooksDocsTest(unittest.TestCase):

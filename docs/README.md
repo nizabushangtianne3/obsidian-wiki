@@ -4,7 +4,7 @@ Everything beyond the [README](../README.md) landing page ([繁體中文](../REA
 
 | Page | What's in it |
 |---|---|
-| [Installation](installation.md) | pip, git clone, agent-driven setup, Skills CLI, multiple vaults |
+| [Installation](installation.md) | pip, git clone, agent-driven setup, Skills CLI, multiple vaults ([简体中文](installation.zh-CN.md)) |
 | [Agent Compatibility](agents.md) | The full agent matrix and per-agent manual setup |
 | [Skills Reference](skills.md) | All 39 skills, what each does, and its slash command |
 | [CLI Reference](cli.md) | Every `obsidian-wiki` subcommand ([繁體中文: context packs](cli.zh-TW.md)) |
