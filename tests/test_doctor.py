@@ -777,3 +777,57 @@ def test_doctor_counts_session_context_with_the_recap_own_rules(tmp_path: Path) 
     expected_tokens = cjk + (len(recap) - cjk) // 4
     reported_tokens = int(check["detail"].split("~")[1].split(" ")[0])
     assert reported_tokens == expected_tokens
+
+
+def test_doctor_warns_when_codex_will_drop_the_mcp_server(tmp_path: Path) -> None:
+    """`codex-hooks status` says every hook is trusted and the server answers
+    `initialize` in 1.1 s, yet every tool call in the session fails with
+    Transport closed. Only a TRACE line explains it: Codex's shared 1 s grace
+    for optional servers leaves this one out of the first turn. Doctor is the
+    command a person runs when things look right and do not work, so the
+    diagnosis has to be there."""
+    home = tmp_path / "home"
+    codex_home = tmp_path / "codex"
+    vault = tmp_path / "vault"
+    _make_vault(vault)
+    _write_config(home, vault)
+    _install_all_skills(home)
+    codex_home.mkdir()
+    (codex_home / "config.toml").write_text(
+        '[mcp_servers.wiki-memory]\ncommand = "python"\nargs = ["-m", "obsidian_wiki.cli", "mcp"]\n'
+        "startup_timeout_sec = 30\n",
+        encoding="utf-8",
+    )
+
+    proc = _run_env(home, {"CODEX_HOME": str(codex_home)}, "doctor", "--json", "--strict")
+
+    assert proc.returncode == 1, proc.stdout  # the warning is what --strict is for
+    check = next(c for c in json.loads(proc.stdout)["checks"] if c["name"] == "codex-mcp-grace")
+    assert check["status"] == "warn"
+    assert "Transport closed" in check["detail"]
+    assert "mcp_optional_startup_grace_ms = 0" in check["hint"]
+
+    # One line fixes it, and doctor has to say so rather than keep warning.
+    (codex_home / "config.toml").write_text(
+        "mcp_optional_startup_grace_ms = 0\n" + (codex_home / "config.toml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    proc = _run_env(home, {"CODEX_HOME": str(codex_home)}, "doctor", "--json", "--strict")
+    check = next(c for c in json.loads(proc.stdout)["checks"] if c["name"] == "codex-mcp-grace")
+    assert check["status"] == "pass"
+
+
+def test_doctor_does_not_nag_about_mcp_grace_without_a_codex_config(tmp_path: Path) -> None:
+    """A clean install has no Codex config. The check must be `info`, or every
+    `doctor --strict` on such a machine would fail for a server it never set up."""
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _make_vault(vault)
+    _write_config(home, vault)
+    _install_all_skills(home)
+
+    proc = _run_env(home, {"CODEX_HOME": str(tmp_path / "no-codex")}, "doctor", "--json", "--strict")
+
+    assert proc.returncode == 0, proc.stdout
+    check = next(c for c in json.loads(proc.stdout)["checks"] if c["name"] == "codex-mcp-grace")
+    assert check["status"] == "info"

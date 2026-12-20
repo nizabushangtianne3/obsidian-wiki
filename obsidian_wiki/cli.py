@@ -1296,6 +1296,23 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
                     detail=f"could not inspect hooks: {exc}", hint="run: obsidian-wiki hooks status",
                 )
 
+            # The MCP server is the other half of the Codex integration, and it
+            # has a failure the hooks do not: Codex 0.147+ silently drops an
+            # optional server that is still starting after a shared 1 s grace.
+            # This server takes ~1.1 s, so at the default it never joins the
+            # session and every tool call reports Transport closed. Only the
+            # trace log says why; doctor is where a human will actually look.
+            try:
+                from obsidian_wiki import codex_hooks as _ch
+
+                _doctor_add(checks, **_ch.mcp_grace_check())
+            except Exception as exc:
+                _doctor_add(
+                    checks, name="codex-mcp-grace", status="warn",
+                    detail=f"could not inspect Codex's MCP config: {exc}",
+                    hint="run: obsidian-wiki codex-hooks status",
+                )
+
             # What the SessionStart hook costs every session, so a growing
             # profile or thread list shows up before it crowds the context.
             try:
@@ -3985,12 +4002,23 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 if entry.runtime_error and entry.trust_status in {"unverified", "unregistered"}:
                     detail += f" (runtime not checked: {entry.runtime_error})"
                 lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
+            # The hooks can all be trusted while the MCP server never joins the
+            # session — Codex drops an optional server that is still starting
+            # after its shared 1 s grace, and the only symptom is Transport
+            # closed on every tool call. Say so here, where a person looks first.
+            grace = hooks.mcp_grace_check()
+            if grace["status"] in {"warn", "pass"}:
+                mark = "ok " if grace["status"] == "pass" else "-- "
+                lines.append(f"{mark}{'MCP':16} {'grace':10} {grace['detail']}")
+                if grace["hint"]:
+                    lines.append(f"     fix: {grace['hint']}")
             lines.append("Trust covers declarations; last=failed/stale requires debugging. Unknown/running is not proof of success.")
             payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)}
-                                for entry in entries]}
+                                for entry in entries],
+                       "mcp_grace": grace}
             rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted"
                           and hooks._outcome_display(entry) in {"ok", "skipped", "synced"}
-                          for entry in entries) else 1
+                          for entry in entries) and grace["status"] != "warn" else 1
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

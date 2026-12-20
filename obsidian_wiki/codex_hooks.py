@@ -193,6 +193,101 @@ def config_path(home: Optional[Path] = None) -> Path:
     return codex_home(home) / "config.toml"
 
 
+# Codex 0.147+ gives every optional (non-`required`) MCP server one *shared*
+# 1 s grace while it builds a turn's tool catalog, and silently leaves out any
+# server still starting when the deadline passes — the only record is a TRACE
+# line, "omitting pending optional MCP server". This package's MCP cold start
+# is ~1.1 s (the `mcp` SDK alone is ~0.85 s), so at the default it loses that
+# race on every launch and the session then sees `Transport closed` for the
+# rest of its life. `mcp_optional_startup_grace_ms = 0` at the top level turns
+# the shared grace off and waits for each server's own `startup_timeout_sec`
+# instead. (0.151+; on 0.147–0.150 the grace is hardcoded.)
+MCP_GRACE_KEY = "mcp_optional_startup_grace_ms"
+MCP_GRACE_HINT = (
+    f'add "{MCP_GRACE_KEY} = 0" at the top of config.toml (above the first '
+    "[table]) so Codex waits for this server's startup_timeout_sec instead "
+    "of the shared 1 s grace"
+)
+_MCP_SERVER_TABLE = re.compile(r"^\s*\[\s*mcp_servers\.(?P<name>[^\]\s]+)\s*\]\s*(#.*)?$")
+_TOP_LEVEL_KEY = re.compile(r"^(?P<key>[A-Za-z0-9_-]+)\s*=\s*(?P<value>[^#]+?)\s*(#.*)?$")
+_MCP_COMMAND = re.compile(r"obsidian[_-]wiki", re.IGNORECASE)
+
+
+def mcp_grace_check(home: Optional[Path] = None) -> dict[str, str]:
+    """Report whether Codex's optional-MCP startup grace will drop this server.
+
+    Returns a doctor-shaped dict (`name`, `status`, `detail`, `hint`). Reads
+    the config line by line on purpose: 3.9/3.10 have no `tomllib`, and the two
+    facts needed — a top-level `mcp_optional_startup_grace_ms`, and an
+    `[mcp_servers.<name>]` table whose command names this package — do not
+    need a full parse. `info` when nothing is configured, so a clean install
+    still passes `doctor --strict`.
+    """
+    path = config_path(home)
+    if not path.is_file():
+        return {"name": "codex-mcp-grace", "status": "info",
+                "detail": f"no Codex config at {path}", "hint": ""}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        return {"name": "codex-mcp-grace", "status": "warn",
+                "detail": f"could not read {path}: {exc}", "hint": ""}
+
+    grace: Optional[str] = None
+    table = ""
+    wiki_servers: list[str] = []
+    table_mentions_package = False
+
+    def close_table() -> None:
+        nonlocal table_mentions_package
+        if table and table_mentions_package:
+            wiki_servers.append(table)
+        table_mentions_package = False
+
+    for raw in lines:
+        match = _MCP_SERVER_TABLE.match(raw)
+        if match:
+            close_table()
+            table = match.group("name")
+            continue
+        if raw.lstrip().startswith("["):
+            close_table()
+            table = ""
+            continue
+        key = _TOP_LEVEL_KEY.match(raw)
+        if not key:
+            continue
+        if not table and key.group("key") == MCP_GRACE_KEY:
+            grace = key.group("value").strip().strip('"').strip("'")
+        elif table and _MCP_COMMAND.search(key.group("value")):
+            table_mentions_package = True
+    close_table()
+
+    if not wiki_servers:
+        return {"name": "codex-mcp-grace", "status": "info",
+                "detail": "no obsidian-wiki MCP server in Codex config", "hint": ""}
+    if grace == "0":
+        return {"name": "codex-mcp-grace", "status": "pass",
+                "detail": f"{MCP_GRACE_KEY} = 0; Codex waits for each server's own startup timeout",
+                "hint": ""}
+    # A positive grace is a ceiling in milliseconds; the default is 1000 and
+    # this server needs ~1100, so anything under ~2000 still loses the race.
+    try:
+        grace_ms = int(grace) if grace is not None else 1000
+    except ValueError:
+        grace_ms = 1000
+    listed = ", ".join(wiki_servers)
+    if grace_ms < 2000:
+        return {"name": "codex-mcp-grace", "status": "warn",
+                "detail": f"Codex's optional-MCP startup grace is {grace_ms} ms; this server "
+                          f"takes ~1100 ms to answer `initialize`, so [{listed}] is left out of the "
+                          "first turn and every later call fails with Transport closed",
+                "hint": MCP_GRACE_HINT}
+    return {"name": "codex-mcp-grace", "status": "pass",
+            "detail": f"optional-MCP startup grace is {grace_ms} ms, above this server's ~1100 ms startup",
+            "hint": ""}
+
+
 def _load(path: Path) -> dict:
     if not path.is_file():
         return {}

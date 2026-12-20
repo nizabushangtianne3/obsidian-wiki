@@ -455,6 +455,127 @@ def test_cli_install_status_and_uninstall(home: Path, monkeypatch: pytest.Monkey
     assert len(json.loads(result.stdout)["removed"]) == 4
 
 
+_WIKI_MCP_TABLE = """
+[mcp_servers.wiki-memory]
+command = "D:/tools/venv/Scripts/python.exe"
+args = ["-m", "obsidian_wiki.cli", "mcp", "--vault", "C:/vault"]
+startup_timeout_sec = 30
+"""
+
+
+def _codex_config(home: Path, text: str) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.toml").write_text(text, encoding="utf-8")
+
+
+def test_mcp_grace_check_is_info_without_a_codex_config(home: Path) -> None:
+    """A machine that never configured Codex must still pass `doctor --strict`."""
+    assert ch.mcp_grace_check(home) == {
+        "name": "codex-mcp-grace", "status": "info",
+        "detail": f"no Codex config at {ch.config_path(home)}", "hint": "",
+    }
+
+
+def test_mcp_grace_check_ignores_other_peoples_mcp_servers(home: Path) -> None:
+    _codex_config(home, '[mcp_servers.other]\ncommand = "npx"\nargs = ["-y", "some-other-server"]\n')
+    result = ch.mcp_grace_check(home)
+    assert result["status"] == "info"
+    assert "no obsidian-wiki MCP server" in result["detail"]
+
+
+def test_mcp_grace_check_warns_when_the_default_grace_will_drop_this_server(home: Path) -> None:
+    """The exact shape of this machine's failure: `startup_timeout_sec` is
+    raised to 30 s and the server is still dropped, because the shared 1 s
+    optional grace cuts the wait off first. Nothing but a TRACE line says so."""
+    _codex_config(home, _WIKI_MCP_TABLE)
+    result = ch.mcp_grace_check(home)
+    assert result["status"] == "warn"
+    assert "1000 ms" in result["detail"]
+    assert "wiki-memory" in result["detail"]
+    assert "Transport closed" in result["detail"]
+    assert "mcp_optional_startup_grace_ms = 0" in result["hint"]
+    assert "above the first" in result["hint"]  # a key under a [table] is not read as the setting
+
+
+def test_mcp_grace_check_passes_when_the_grace_is_disabled_at_the_top_level(home: Path) -> None:
+    _codex_config(home, "mcp_optional_startup_grace_ms = 0\n" + _WIKI_MCP_TABLE)
+    result = ch.mcp_grace_check(home)
+    assert result["status"] == "pass"
+    assert "= 0" in result["detail"]
+
+
+def test_mcp_grace_check_does_not_treat_a_nested_key_as_the_setting(home: Path) -> None:
+    """Codex reads the key only above the first [table]. A copy pasted under
+    `[mcp_servers.wiki-memory]` is silently ignored there, so it must not
+    satisfy the check either."""
+    _codex_config(home, _WIKI_MCP_TABLE + "mcp_optional_startup_grace_ms = 0\n")
+    assert ch.mcp_grace_check(home)["status"] == "warn"
+
+
+def test_mcp_grace_check_passes_when_the_grace_is_large_enough(home: Path) -> None:
+    _codex_config(home, "mcp_optional_startup_grace_ms = 5000\n" + _WIKI_MCP_TABLE)
+    result = ch.mcp_grace_check(home)
+    assert result["status"] == "pass"
+    assert "5000 ms" in result["detail"]
+
+
+def test_mcp_grace_check_reads_quotes_comments_and_multiple_servers(home: Path) -> None:
+    _codex_config(home, (
+        "model = \"x\"\n"
+        "# mcp_optional_startup_grace_ms = 0   <- commented out, must not count\n"
+        "[mcp_servers.first]\n"
+        "command = 'python'\n"
+        "args = [\"-m\", \"obsidian_wiki.cli\", \"mcp\"]\n"
+        "[desktop]\n"
+        "theme = \"dark\"\n"
+        "[mcp_servers.second]\n"
+        "command = \"obsidian-wiki\"\n"
+    ))
+    result = ch.mcp_grace_check(home)
+    assert result["status"] == "warn"
+    assert "first, second" in result["detail"]  # the [desktop] table in between did not swallow `second`
+
+
+def test_status_surfaces_the_mcp_grace_and_fails_on_warn(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    """Every hook can read `trusted, last=ok` while the MCP server was dropped
+    at startup — the status line is where that contradiction has to show."""
+    from argparse import Namespace
+
+    from obsidian_wiki.cli import cmd_codex_hooks
+
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    entries = ch.status(home, runtime={"available": False})
+    monkeypatch.setattr(ch, "runtime_status", lambda *args, **kwargs: {
+        "available": True, "entries": [
+            {"key": entry.key, "sourcePath": str(ch.settings_path(home).resolve()),
+             "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}
+            for entry in entries
+        ],
+    })
+    for entry in entries:
+        ch._record_outcome(entry.event, "" if entry.event != "Stop" else entry.name, vault, "ok")
+    _codex_config(home, _WIKI_MCP_TABLE)
+    args = Namespace(hooks_action="status", json=False, pretty=False, vault="")
+
+    assert cmd_codex_hooks(args) == 1  # hooks are all fine; the MCP grace is not
+    out = capsys.readouterr().out
+    assert out.count("-- ") == 1  # exactly the MCP line is unhealthy
+    assert "MCP" in out and "Transport closed" in out
+    assert "mcp_optional_startup_grace_ms = 0" in out
+    json_args = Namespace(hooks_action="status", json=True, pretty=False, vault="")
+    assert cmd_codex_hooks(json_args) == 1
+    assert json.loads(capsys.readouterr().out)["mcp_grace"]["status"] == "warn"
+
+    _codex_config(home, "mcp_optional_startup_grace_ms = 0\n" + _WIKI_MCP_TABLE)
+    assert cmd_codex_hooks(args) == 0
+    out = capsys.readouterr().out
+    assert "ok MCP" in out and "-- " not in out
+
+
 def test_cli_status_separates_trusted_declarations_from_failed_execution(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
         capsys: pytest.CaptureFixture) -> None:
