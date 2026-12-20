@@ -1046,7 +1046,11 @@ _CODE_FINGERPRINT = _code_fingerprint()
 
 _PACKAGE_ROOT = Path(__file__).parent
 _LOADED_MTIME = max((path.stat().st_mtime for path in _PACKAGE_ROOT.glob("*.py")), default=0.0)
-_STALE_CHECK_INTERVAL = 60.0  # seconds; a stat per module, so not on every call
+# A stat per module costs ~2 ms — 3x a median `memory_read` — so this check
+# must not run often. Five minutes still reports a stale process well inside a
+# session, and makes the worst case (the one call that pays for the scan)
+# negligible against the thousands that do not.
+_STALE_CHECK_INTERVAL = 300.0
 _stale_state = {"checked_at": 0.0, "stale": False}
 
 
@@ -1066,7 +1070,14 @@ def _package_changed_since_load() -> bool:
         return _stale_state["stale"]
     _stale_state["checked_at"] = now
     try:
-        newest = max((path.stat().st_mtime for path in _PACKAGE_ROOT.glob("*.py")), default=0.0)
+        # scandir returns the stat with the directory entry on Windows and Linux,
+        # so this is one system call per directory instead of two per module.
+        with os.scandir(_PACKAGE_ROOT) as entries:
+            newest = max(
+                (entry.stat().st_mtime for entry in entries
+                 if entry.name.endswith(".py") and entry.is_file()),
+                default=0.0,
+            )
     except OSError:
         return _stale_state["stale"]
     _stale_state["stale"] = newest > _LOADED_MTIME + 1e-6

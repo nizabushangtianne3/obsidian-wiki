@@ -927,13 +927,13 @@ def test_the_stale_check_is_throttled(client, monkeypatch):
     server = sys.modules["obsidian_wiki.server"]
     monkeypatch.setattr(server, "_stale_state", {"checked_at": 0.0, "stale": False})
     calls = {"n": 0}
-    real_glob = server.Path.glob
+    real_scandir = server.os.scandir
 
-    def counting_glob(self, pattern):
+    def counting_scandir(path):
         calls["n"] += 1
-        return real_glob(self, pattern)
+        return real_scandir(path)
 
-    monkeypatch.setattr(server.Path, "glob", counting_glob)
+    monkeypatch.setattr(server.os, "scandir", counting_scandir)
     server._package_changed_since_load()
     server._package_changed_since_load()
     server._package_changed_since_load()
