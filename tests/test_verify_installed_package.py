@@ -90,6 +90,41 @@ class TestVerifyInstalledPackage:
         module = _load()
         assert module.main(["--data-root", str(tmp_path / "absent")]) == 2
 
+    def test_reports_processes_that_started_before_the_package_changed(self, tmp_path: Path) -> None:
+        """A synced file is not a loaded file.
+
+        `obsidian_wiki.cli mcp` imports its modules once at startup. A process
+        started before the package changed keeps answering with the old code,
+        and the hash check above it still says OK — so the check has to compare
+        process start time against the newest module's mtime.
+        """
+        module = _load()
+        installed = tmp_path / "installed"
+        (installed / "obsidian_wiki").mkdir(parents=True)
+        (installed / "obsidian_wiki" / "server.py").write_text("x = 1\n", encoding="utf-8")
+        (installed / "obsidian_wiki" / "_data").mkdir()
+
+        def fake_run(*args, **kwargs):
+            from datetime import datetime, timedelta, timezone
+
+            class Result:
+                stdout = ""
+
+            old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+            new = datetime.now(timezone.utc).isoformat()
+            if "Get-CimInstance" in args[0][3]:
+                Result.stdout = f"111\t{old}\n222\t{new}\n"
+            return Result()
+
+        original_run = __import__("subprocess").run
+        __import__("subprocess").run = fake_run
+        try:
+            # `_report_processes` takes the `_data` directory and walks up to the
+            # package root, exactly as `main` passes it.
+            assert module._report_processes(installed / "obsidian_wiki" / "_data") == 1
+        finally:
+            __import__("subprocess").run = original_run
+
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))

@@ -91,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="installed obsidian_wiki/_data (default: the importable package's)",
     )
+    parser.add_argument(
+        "--processes",
+        action="store_true",
+        help="also report whether running MCP processes loaded this package before it changed",
+    )
     args = parser.parse_args(argv)
 
     data_root = args.data_root or _installed_data_root()
@@ -121,7 +126,76 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {problem}")
         return 1
     print(f"OK: {checked} force-included file(s) match {data_root}")
+    if args.processes:
+        return _report_processes(data_root)
     return 0
+
+
+def _report_processes(data_root: Path) -> int:
+    """Say whether the long-lived MCP processes are running this package's code.
+
+    A synced file is not a loaded file: `obsidian_wiki.cli mcp` imports its
+    modules once at startup and never re-reads them, so a process started before
+    the package changed keeps answering with the old behaviour no matter what
+    the hash check above said. CLI subcommands and hooks are unaffected — both
+    start a fresh process per call.
+    """
+    import subprocess
+    import sys
+
+    package_root = data_root.parent
+    newest = max(
+        (path.stat().st_mtime for path in package_root.glob("*.py")),
+        default=0.0,
+    )
+    if not newest:
+        print("no package modules found; nothing to compare")
+        return 0
+
+    try:
+        listing = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+             "Where-Object { $_.CommandLine -match 'obsidian_wiki.cli mcp' } | "
+             "ForEach-Object { \"$($_.ProcessId)`t$($_.CreationDate.ToUniversalTime().ToString('o'))\" }"],
+            capture_output=True, text=True, timeout=60,
+            creationflags=_no_window(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"could not list MCP processes: {exc}")
+        return 0
+
+    rows = [line.split("\t") for line in listing.stdout.splitlines() if "\t" in line]
+    if not rows:
+        print("no running MCP processes found (they start a fresh process, so nothing is stale)")
+        return 0
+
+    from datetime import datetime, timezone
+
+    stale = 0
+    for pid, started_raw in rows:
+        try:
+            started = datetime.fromisoformat(started_raw)
+        except ValueError:
+            continue
+        age_min = (datetime.now(timezone.utc) - started).total_seconds() / 60
+        is_stale = started.timestamp() < newest
+        stale += is_stale
+        print(f"  PID {pid:<7} started {started.astimezone():%m-%d %H:%M}  age {age_min:6.0f} min  "
+              f"{'STALE CODE' if is_stale else 'current'}")
+    if stale:
+        print(f"{stale} MCP process(es) started before the package changed and are still "
+              "running the old code; restart the Codex session to pick up the fix")
+        return 1
+    print("all running MCP processes started after the package changed")
+    return 0
+
+
+def _no_window() -> int:
+    """CREATE_NO_WINDOW on Windows, so listing processes never flashes a console."""
+    if sys.platform != "win32":
+        return 0
+    return 0x08000000
 
 
 if __name__ == "__main__":
