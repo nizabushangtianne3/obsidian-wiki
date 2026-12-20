@@ -873,6 +873,34 @@ def test_mcp_subcommand_serves_the_vault_over_stdio(tmp_path, monkeypatch):
     assert "The moon pulls the sea." in page.content[0].text
 
 
+def test_mcp_handshake_says_which_code_is_running(tmp_path, monkeypatch):
+    """`serverInfo.version` was empty and nothing else identified the build.
+
+    A long-lived MCP process imports its modules once, so it keeps answering
+    with old code after the package on disk changes — and the client had no way
+    to tell. The handshake now carries the package version and a digest of the
+    modules that are *running*, plus the command that reports stale processes.
+    """
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    monkeypatch.setenv("WIKI_ALLOW_ANONYMOUS", "1")
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "obsidian_wiki", "mcp", "--vault", str(tmp_path)],
+    )
+
+    async def run():
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            return await session.initialize()
+
+    result = anyio.run(run)
+
+    assert result.server_info.version, "serverInfo.version must not be empty"
+    assert "fingerprint" in result.instructions
+    assert "verify_installed_package.py --processes" in result.instructions
+
+
 def test_mcp_full_markdown_update_preserves_path_and_custom_metadata(tmp_path, monkeypatch):
     import anyio
     from mcp import ClientSession

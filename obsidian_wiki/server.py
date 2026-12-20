@@ -37,6 +37,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from obsidian_wiki import clock
+from obsidian_wiki import __version__
 from obsidian_wiki.cache import _iter_entries
 from obsidian_wiki.context_pack import ContextError, build_context_pack
 from obsidian_wiki.graphrag import build_index as graph_index, query as graph_query
@@ -1013,8 +1014,46 @@ _INSTRUCTIONS_WRITE = (
 )
 
 
+def _code_fingerprint() -> str:
+    """A short digest of this package's modules, fixed for the life of the process.
+
+    `obsidian_wiki.cli mcp` imports its modules once at startup and never
+    re-reads them, so a process that outlives a package upgrade keeps answering
+    with the old code while the files on disk say otherwise. Hashing them here,
+    at import, gives the client something to compare: the digest in the
+    handshake is the code that is *running*, not the code that is *installed*.
+    """
+    import hashlib
+
+    import obsidian_wiki
+
+    root = Path(obsidian_wiki.__file__).parent
+    digest = hashlib.sha256()
+    for path in sorted(root.glob("*.py")):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:12]
+
+
+_CODE_FINGERPRINT = _code_fingerprint()
+
+
 def _build_mcp(read_only: bool) -> MCPServer:
-    server = MCPServer("obsidian-wiki", instructions=_INSTRUCTIONS_READ if read_only else _INSTRUCTIONS_WRITE)
+    instructions = _INSTRUCTIONS_READ if read_only else _INSTRUCTIONS_WRITE
+    instructions += (
+        f"\n\nThis server process is running code fingerprint {_CODE_FINGERPRINT}"
+        f" (package {__version__}). A long-lived MCP process loads its modules once at"
+        " startup, so it can keep answering with old code after the package on disk"
+        " changes. If a fix you are relying on is not visible, compare this"
+        " fingerprint with `python scripts/verify_installed_package.py --processes`"
+        " and restart the session when it reports STALE CODE."
+    )
+    server = MCPServer(
+        "obsidian-wiki",
+        version=__version__,
+        instructions=instructions,
+    )
     for name, fn, description, annotations, reads in _TOOLS:
         if reads or not read_only:
             server.tool(name=name, description=description, annotations=annotations)(_surface_errors(fn))
