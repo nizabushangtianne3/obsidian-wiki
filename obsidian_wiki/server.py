@@ -249,7 +249,7 @@ def read_page_with_backlinks(
 
 class ForgetResult(BaseModel):
     forgotten: str = Field(description="The page you archived, vault-relative.")
-    archived_to: str = Field(description="Where it went: `_archives/forgotten/<date>/<same path>`. Move it back to undo; git still has it.")
+    archived_to: str = Field(description="Where it went: `_archives/forgotten/<date>/<same path>`. Move it back to undo; git still has it. The index still lists this page and every link to it is now broken: run memory_sync, then fix the links it reports.")
 
 
 class SupersedeResult(BaseModel):
@@ -257,7 +257,7 @@ class SupersedeResult(BaseModel):
     by: str = Field(description="The replacement page, vault-relative. Search and context packs now answer from it instead of the old page.")
     previous_target: str = Field(description="The page name `superseded_by` pointed at before this call; empty when the old page had no replacement yet.")
     lifecycle: str = Field(description="Always `superseded`: the old page's lifecycle, as context packs report it.")
-    updated: str = Field(description="The old page's new `updated` date, YYYY-MM-DD in the vault's timezone.")
+    updated: str = Field(description="The old page's new `updated` date, YYYY-MM-DD in the vault's timezone. Search drops it only after the index is rebuilt: run memory_sync for the change to take effect.")
 
 
 def supersede_page_tool(

@@ -258,6 +258,22 @@ def test_write_results_tell_the_agent_the_index_is_stale(client):
     assert "memory_sync" in bulk
 
 
+def test_archive_and_supersede_results_name_the_follow_up(client):
+    """Neither `archive_page` nor `supersede_page` touches the index.
+
+    `forget_page`'s docstring already said "run memory_sync afterward and fix
+    them", but a docstring is invisible to the agent — the result is what it
+    reads. Archiving also breaks every link to the page, which only shows up
+    after a sync.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    forget = server.ForgetResult.model_json_schema()["properties"]["archived_to"]["description"]
+    supersede = server.SupersedeResult.model_json_schema()["properties"]["updated"]["description"]
+    assert "memory_sync" in forget
+    assert "broken" in forget
+    assert "memory_sync" in supersede
+
+
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
     """An agent that sends a whole document without `path` keeps its body as-is
     (the body-only contract) but the generated block must not come out empty:
