@@ -43,11 +43,19 @@ def _citations(text: str, prose: str, rel: str, stem: str) -> bool:
     text (a page names its evidence as `` `_raw/x.md` ``, and `strip_code` would
     delete exactly that); a bare stem is looked up only in prose, so a variable
     in a code block cannot count as a citation.
+
+    The stem's boundaries are ASCII-only on purpose. With Python's default
+    Unicode word-character class, every CJK character counts as a word
+    character, so a Chinese stem inside running text has word characters on
+    both sides and never matches:
+    「提到弹窗排查两次」 would not cite `_raw/弹窗排查.md`. Chinese does not
+    separate words with spaces, so a space-or-punctuation boundary is the only
+    one that can work for it.
     """
     if rel in text or f"[[{rel}" in text or f"[[{stem}]]" in text or f"[[{stem}|" in text:
         return True
     if len(stem) >= MIN_STEM_LENGTH:
-        return re.search(rf"(?<![\w-]){re.escape(stem)}(?![\w-])", prose) is not None
+        return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(stem)}(?![A-Za-z0-9_-])", prose) is not None
     return False
 
 

@@ -94,6 +94,37 @@ def test_raw_status_stem_match_requires_a_word_boundary(tmp_path: Path) -> None:
     assert report["counts"]["covered"] == 0
 
 
+def test_a_cjk_stem_in_running_prose_counts_as_a_citation(tmp_path: Path) -> None:
+    """Chinese has no spaces between words, so the stem's boundaries must be ASCII.
+
+    With Python's default Unicode word-character class, every CJK character is a
+    word character: in 「提到弹窗排查两次」 the stem has word characters on both
+    sides and never matches, so `_raw/弹窗排查.md` could never be cited from
+    prose at all. This vault is mostly Chinese, so that is not a corner case.
+    """
+    vault = tmp_path / "vault"
+    _raw(vault, "弹窗排查.md")
+    _page(vault, "concepts/x.md", "正文提到弹窗排查两次，结论一致。")
+
+    report = raw_status(vault)
+
+    assert _paths(report["covered"]) == ["_raw/弹窗排查.md"]
+    assert report["orphan"] == []
+
+
+def test_ascii_boundaries_still_hold_for_latin_stems(tmp_path: Path) -> None:
+    """Positive control for the CJK fix: loosening the boundary to ASCII must not
+    let a Latin stem match inside a longer Latin word."""
+    vault = tmp_path / "vault"
+    _raw(vault, "gateway.md")
+    _page(vault, "concepts/x.md", "Several gateways sit behind the balancer.")
+
+    report = raw_status(vault)
+
+    assert _paths(report["orphan"]) == ["_raw/gateway.md"]
+    assert report["counts"]["covered"] == 0
+
+
 def test_raw_status_a_stem_inside_code_is_not_a_citation(tmp_path: Path) -> None:
     """A fenced block that happens to contain the stem is not a page citing its evidence."""
     vault = tmp_path / "vault"
