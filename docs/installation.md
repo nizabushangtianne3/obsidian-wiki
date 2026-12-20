@@ -147,7 +147,7 @@ cd obsidian-wiki
 bash setup.sh
 ```
 
-`setup.sh` asks for your vault path, writes the config to `~/.config/obsidian-wiki/config`, symlinks skills into all your agents, and installs `wiki-update`, `wiki-query`, and `wiki-context-pack` globally so you can use them from any project.
+`setup.sh` asks for your vault path, writes the config to `~/.config/obsidian-wiki/config`, symlinks skills into all your agents, and installs `wiki-update`, `wiki-query`, and `wiki-context-pack` globally so you can use them from any project. It needs `bash`: on Windows run it from Git Bash, and it finds `python` as well as `python3`. Skill symlinks on Windows need a Git with `core.symlinks=true` (or Developer Mode); otherwise use pip and `obsidian-wiki setup --copy`.
 
 Open the project in your agent and say **"set up my wiki"**.
 

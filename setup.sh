@@ -234,13 +234,25 @@ install_skills "$HOME/.agents/skills"             "~/.agents/skills/ (OpenCode, 
 SYNC_CONFIGURED=false
 VAULT_REMOTE=""
 
+# Windows (and some Linux distros) ship the interpreter as `python`, not
+# `python3`; Git Bash on Windows is the common way this script runs there.
+# Probe both, preferring python3 so a Linux box that has both picks the one
+# the rest of the script's comments promise. Prints nothing and returns 1 when
+# neither is on PATH, so callers can fall back to the installed binary.
+find_python() {
+  if command -v python3 &>/dev/null; then echo python3; return 0; fi
+  if command -v python  &>/dev/null; then echo python;  return 0; fi
+  return 1
+}
+
 run_owiki() {
-  if command -v python3 &>/dev/null; then
-    PYTHONPATH="$SCRIPT_DIR" python3 -m obsidian_wiki.cli "$@"
+  local py
+  if py="$(find_python)"; then
+    PYTHONPATH="$SCRIPT_DIR" "$py" -m obsidian_wiki.cli "$@"
   elif command -v obsidian-wiki &>/dev/null; then
     obsidian-wiki "$@"
   else
-    echo "⚠️  Skipping GitHub sync setup — neither 'python3' nor 'obsidian-wiki' found on PATH." >&2
+    echo "⚠️  Skipping GitHub sync setup — none of 'python3', 'python' or 'obsidian-wiki' found on PATH." >&2
     return 1
   fi
 }
@@ -278,7 +290,12 @@ if [[ "$SETUP_SYNC" =~ ^[Yy]$ ]]; then
         # Same preference as run_owiki: PYTHONPATH into this checkout over a
         # possibly-older installed binary. If this checkout is later moved or
         # deleted, re-run setup.sh (or edit the crontab) to point it elsewhere.
-        SYNC_CMD="$(command -v python3 &>/dev/null && echo "env PYTHONPATH=$SCRIPT_DIR python3 -m obsidian_wiki.cli sync" || echo "obsidian-wiki sync")"
+        SYNC_PY="$(find_python || true)"
+        if [ -n "$SYNC_PY" ]; then
+          SYNC_CMD="env PYTHONPATH=$SCRIPT_DIR $SYNC_PY -m obsidian_wiki.cli sync"
+        else
+          SYNC_CMD="obsidian-wiki sync"
+        fi
         CRON_LINE="0 * * * * $SYNC_CMD --vault $VAULT_PATH >> $GLOBAL_CONFIG_DIR/sync.log 2>&1"
         ( crontab -l 2>/dev/null; echo "$CRON_LINE" ) | sort -u | crontab -
         echo "✅  Hourly cron installed  (logs: $GLOBAL_CONFIG_DIR/sync.log)"

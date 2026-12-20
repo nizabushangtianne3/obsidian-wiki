@@ -131,7 +131,7 @@ cd obsidian-wiki
 bash setup.sh
 ```
 
-`setup.sh` 问你的 vault 路径，把配置写到 `~/.config/obsidian-wiki/config`，把 skill 软链进你所有的 agent，并全局安装 `wiki-update`、`wiki-query` 和 `wiki-context-pack`，这样你在任何项目里都能用。
+`setup.sh` 问你的 vault 路径，把配置写到 `~/.config/obsidian-wiki/config`，把 skill 软链进你所有的 agent，并全局安装 `wiki-update`、`wiki-query` 和 `wiki-context-pack`，这样你在任何项目里都能用。它需要 `bash`：Windows 上从 Git Bash 运行，`python` 和 `python3` 它都认。Windows 上的 skill 软链需要 `core.symlinks=true` 的 Git（或开发者模式）；否则改用 pip 和 `obsidian-wiki setup --copy`。
 
 在你的 agent 里打开项目，说 **"set up my wiki"**。
 

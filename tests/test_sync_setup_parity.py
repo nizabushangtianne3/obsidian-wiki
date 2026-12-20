@@ -42,6 +42,16 @@ class SetupShDelegatesToCliTest(unittest.TestCase):
         # own git add/commit/push logic — that's now `obsidian-wiki sync`.
         self.assertNotIn("Wrote ~/.obsidian-wiki/sync.sh", self.setup_sh)
 
+    def test_finds_python_when_only_the_bare_name_is_on_path(self) -> None:
+        """Windows ships the interpreter as `python`; Git Bash is how setup.sh
+        runs there. Probing only `python3` sent every such user to the
+        "neither found" branch, or silently to an older installed binary."""
+        self.assertIn("find_python()", self.setup_sh)
+        self.assertIn("command -v python ", self.setup_sh)
+        # Both call sites go through the probe; neither hard-codes python3.
+        self.assertNotIn('command -v python3 &>/dev/null && echo', self.setup_sh)
+        self.assertEqual(self.setup_sh.count("find_python"), 3, "definition + two call sites")
+
 
 class EnvExampleDoesNotOverclaimTest(unittest.TestCase):
     def test_no_dangling_vault_github_remote_var(self) -> None:
