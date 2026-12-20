@@ -53,7 +53,15 @@ def test_text_mode_subprocesses_decode_as_utf8() -> None:
 
     # End to end: a child that prints non-ASCII through a pipe must decode.
     proc = subprocess.run(
-        [sys.executable, "-c", "import sys; sys.stdout.write('中文 ✓'); sys.stderr.write('错误')"],
+        # Write bytes, not `sys.stdout.write`: the child's own text encoding is
+        # the locale, so a text write would be encoded (or fail) before the
+        # parent ever gets to decode it. The contract is the parent's decoding.
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write('中文 ✓'.encode('utf-8')); "
+            "sys.stderr.buffer.write('错误'.encode('utf-8'))",
+        ],
         capture_output=True,
         text=True,
     )
