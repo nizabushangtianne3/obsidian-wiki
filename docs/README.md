@@ -1,6 +1,6 @@
 # Documentation
 
-Everything beyond the [README](../README.md) landing page.
+Everything beyond the [README](../README.md) landing page ([繁體中文](../README_TW.md) · [简体中文](../README_CN.md)).
 
 | Page | What's in it |
 |---|---|

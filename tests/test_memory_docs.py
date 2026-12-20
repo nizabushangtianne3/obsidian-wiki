@@ -13,6 +13,9 @@ import re
 import unittest
 from pathlib import Path
 
+# Every README translation is one documentation surface; a new one must satisfy the same checks.
+READMES = ("README.md", *[p.name for p in sorted(Path(__file__).resolve().parent.parent.glob("README_*.md"))])
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 IMAGES = DOCS / "images"
@@ -23,7 +26,7 @@ class MemoryDocsTest(unittest.TestCase):
     def test_the_concept_page_exists_and_is_linked(self) -> None:
         page = DOCS / "memory.md"
         self.assertTrue(page.is_file(), "docs/memory.md is missing")
-        for name in ("README.md", "README_TW.md"):
+        for name in READMES:
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("docs/memory.md", text, f"{name} does not link the memory page")
 
@@ -196,7 +199,7 @@ class ShortFormDocsTest(unittest.TestCase):
 
     def test_the_quickstart_does_not_need_a_separate_hook_step(self) -> None:
         """`setup` registers them, so the README must not add a third line."""
-        for name in ("README.md", "README_TW.md"):
+        for name in READMES:
             text = (ROOT / name).read_text(encoding="utf-8")
             quickstart = text.split("```bash", 1)[1].split("```", 1)[0]
             self.assertNotIn("hooks install", quickstart, f"{name} quickstart has an extra step")
@@ -205,7 +208,7 @@ class ShortFormDocsTest(unittest.TestCase):
 class PythonApiDocsTest(unittest.TestCase):
     def test_the_page_exists_and_is_linked_from_both_readmes(self) -> None:
         self.assertTrue((DOCS / "python-api.md").is_file())
-        for name in ("README.md", "README_TW.md"):
+        for name in READMES:
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("docs/python-api.md", text, f"{name} does not link the Python API")
 

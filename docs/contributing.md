@@ -17,7 +17,7 @@ When you add a skill, also add it to the [skills reference](skills.md) and the r
 
 ## Keeping the READMEs in sync
 
-`README.md` (English) and every `README_<LANG>.md` translation — today `README_TW.md` (Traditional Chinese) — are **one documentation surface**. Keep headings, examples, links, and user-facing behavior structurally and semantically aligned.
+`README.md` (English) and every `README_<LANG>.md` translation — today `README_TW.md` (Traditional Chinese) and `README_CN.md` (Simplified Chinese) — are **one documentation surface**. Keep headings, examples, links, and user-facing behavior structurally and semantically aligned.
 
 Syncing is advisory, not a merge gate — the `readme-translation-drift` CI job only reports when the translation falls behind. To catch up:
 
@@ -33,7 +33,7 @@ The `docs/` pages are English-only for now.
 
 New languages are one of the easiest ways to contribute, and no code changes are needed. The drift checker finds every tracked `README_<LANG>.md` on its own.
 
-1. **Copy** `README.md` to `README_<LANG>.md` at the repo root, with an upper-case code: `README_JA.md`, `README_KO.md`, `README_ES.md`, `README_CN.md` (Simplified Chinese; `README_TW.md` is Traditional).
+1. **Copy** `README.md` to `README_<LANG>.md` at the repo root, with an upper-case code: `README_JA.md`, `README_KO.md`, `README_ES.md`, `README_JA.md` (today: `README_TW.md` is Traditional, `README_CN.md` is Simplified).
 2. **Translate the prose only.** Leave commands, code blocks, slash commands (`/wiki-ingest`), skill and file names, and URLs exactly as they are. User-facing phrases agents match on, like **"set up my wiki"**, stay in English, with a translation alongside if it helps (see how `README_TW.md` does it).
 3. **Keep the structure identical:** the same headings in the same order, the same tables, the same images and links. A reader switching languages should land in the same place.
 4. **Add the language to the switcher** near the top of `README.md` and of every existing translation, e.g. `English | <a href="…/README_TW.md">繁體中文</a> | <a href="…/README_JA.md">日本語</a>`. A test checks that every translation is linked from `README.md`.

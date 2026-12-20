@@ -18,8 +18,9 @@ def test_registry_ownership_markers_match_the_server_name():
     # The registry checks the PyPI README and the image label against server.json.
     assert f"<!-- mcp-name: {NAME} -->" in (ROOT / "README.md").read_text(encoding="utf-8")
     assert f'io.modelcontextprotocol.server.name="{NAME}"' in (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    # README_TW is a translation of README and keeps the same marker.
-    assert f"<!-- mcp-name: {NAME} -->" in (ROOT / "README_TW.md").read_text(encoding="utf-8")
+    # Every translation keeps the same marker; enumerate them so a new one is covered on day one.
+    for translation in sorted(ROOT.glob("README_*.md")):
+        assert f"<!-- mcp-name: {NAME} -->" in translation.read_text(encoding="utf-8"), translation.name
 
 
 def test_registry_packages_point_at_what_we_publish():

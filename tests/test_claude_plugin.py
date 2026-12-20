@@ -13,6 +13,9 @@ import os
 import unittest
 from pathlib import Path
 
+# Every README translation is one documentation surface; a new one must satisfy the same checks.
+READMES = ("README.md", *[p.name for p in sorted(Path(__file__).resolve().parent.parent.glob("README_*.md"))])
+
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = ROOT / ".claude-plugin"
 
@@ -38,7 +41,7 @@ class ClaudePluginTest(unittest.TestCase):
     def test_install_id_matches_the_docs(self) -> None:
         install_id = f"{self.plugin['name']}@{self.marketplace['name']}"
         self.assertEqual(install_id, "obsidian-wiki@obsidian-wiki")
-        for doc in ("README.md", "README_TW.md", "docs/installation.md"):
+        for doc in (*READMES, "docs/installation.md"):
             with self.subTest(doc=doc):
                 self.assertIn(f"/plugin install {install_id}", (ROOT / doc).read_text(encoding="utf-8"))
 
