@@ -46,6 +46,10 @@ jobs:
       - name: Only the bare name is on PATH
         # Prove the Windows shape before trusting the script with it: a
         # runner that also exposes python3 would exercise the Linux branch.
+        # `shell: bash` on every step: the Windows runner defaults to
+        # PowerShell, where `command -v` is a Get-Command alias and `-v` is a
+        # parse error.
+        shell: bash
         run: |
           command -v python  >/dev/null || { echo "::error::python not on PATH"; exit 1; }
           if command -v python3 >/dev/null; then
