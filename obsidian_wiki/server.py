@@ -370,7 +370,7 @@ def _write_hook(rel: str, title: str, category: str, content: str,
 
 
 class WriteResult(BaseModel):
-    path: str = Field(description="Vault-relative path of the page just written. Pass it to memory_read or memory_forget.")
+    path: str = Field(description="Vault-relative path of the page just written. Pass it to memory_read or memory_forget. The index and hot cache do not include this page yet: run memory_sync once after the last write of a session, or memory_search will not find it.")
     created: str = Field(description="Creation date stamped into the frontmatter.")
     updated: str = Field(description="Last-edit date stamped into the frontmatter.")
     warnings: list[str] = Field(
@@ -678,7 +678,7 @@ MAX_BULK_PAGES = 50
 
 class BulkWriteResult(BaseModel):
     written: list[WriteResult] = Field(description="One entry per page, in the order sent. Each carries the authoritative `path`.")
-    count: int = Field(description="How many pages were written. Equals len(written) on success; a rejected batch raises instead of returning a partial list.")
+    count: int = Field(description="How many pages were written. Equals len(written) on success; a rejected batch raises instead of returning a partial list. None of them are in the index or hot cache yet: run memory_sync once now.")
 
 
 def write_pages(

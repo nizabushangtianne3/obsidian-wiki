@@ -243,6 +243,21 @@ def test_a_bulk_write_does_not_roll_back_a_concurrent_update(client, tmp_path, m
     assert "tags: [after]" in front, "the concurrent update was rolled back by the batch"
 
 
+def test_write_results_tell_the_agent_the_index_is_stale(client):
+    """The tool description says to run `memory_sync`; the result must say it too.
+
+    An agent reads the result, not the tool description, after the call returns.
+    Without this a written page is on disk but absent from index.md and hot.md,
+    so `memory_search` cannot find it — the failure is silent, and the agent
+    reports success.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    single = server.WriteResult.model_json_schema()["properties"]["path"]["description"]
+    bulk = server.BulkWriteResult.model_json_schema()["properties"]["count"]["description"]
+    assert "memory_sync" in single
+    assert "memory_sync" in bulk
+
+
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
     """An agent that sends a whole document without `path` keeps its body as-is
     (the body-only contract) but the generated block must not come out empty:
