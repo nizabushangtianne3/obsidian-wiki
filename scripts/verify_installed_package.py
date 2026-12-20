@@ -157,7 +157,7 @@ def _report_processes(data_root: Path) -> int:
             ["powershell", "-NoProfile", "-Command",
              "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
              "Where-Object { $_.CommandLine -match 'obsidian_wiki.cli mcp' } | "
-             "ForEach-Object { \"$($_.ProcessId)`t$($_.CreationDate.ToUniversalTime().ToString('o'))\" }"],
+             "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CreationDate.ToUniversalTime().ToString('o'))\" }"],
             capture_output=True, text=True, timeout=60,
             creationflags=_no_window(),
         )
@@ -172,8 +172,16 @@ def _report_processes(data_root: Path) -> int:
 
     from datetime import datetime, timezone
 
+    # One server is two rows: the venv's launcher python.exe spawns the real
+    # interpreter as a child. Count the pair once — the parent is the launcher,
+    # the child is the process that actually imported the modules, and they
+    # start within a second of each other. Without this a single stale server
+    # reads as two.
+    parents = {row[1] for row in rows}
     stale = 0
-    for pid, started_raw in rows:
+    for pid, parent, started_raw in rows:
+        if pid in parents:
+            continue  # launcher; the child it spawned is the one that imported the modules
         try:
             started = datetime.fromisoformat(started_raw)
         except ValueError:

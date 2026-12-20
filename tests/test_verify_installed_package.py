@@ -9,9 +9,11 @@ hand-written list, so that is what these tests pin.
 from __future__ import annotations
 
 import importlib.util
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -25,6 +27,35 @@ def _load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _installed_package(tmp_path: Path) -> Path:
+    """A one-module installed package plus its `_data` directory."""
+    installed = tmp_path / "installed"
+    (installed / "obsidian_wiki").mkdir(parents=True)
+    (installed / "obsidian_wiki" / "server.py").write_text("x = 1\n", encoding="utf-8")
+    (installed / "obsidian_wiki" / "_data").mkdir()
+    return installed / "obsidian_wiki" / "_data"
+
+
+def _with_mcp_listing(monkeypatch: pytest.MonkeyPatch, stdout: str) -> None:
+    """Make the script's process listing return `stdout`.
+
+    `_report_processes` reads the start time of every `obsidian_wiki.cli mcp`
+    process through PowerShell. These tests feed it the three columns that
+    command prints — pid, parent pid, start time — instead of depending on what
+    happens to be running on the test machine.
+    """
+    class Result:
+        pass
+
+    Result.stdout = stdout
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: Result())
+
+
+def _reported_pids(output: str) -> list[str]:
+    """The PIDs the script printed one line for, in order."""
+    return [line.split()[1] for line in output.splitlines() if line.lstrip().startswith("PID ")]
 
 
 class TestVerifyInstalledPackage:
@@ -90,7 +121,9 @@ class TestVerifyInstalledPackage:
         module = _load()
         assert module.main(["--data-root", str(tmp_path / "absent")]) == 2
 
-    def test_reports_processes_that_started_before_the_package_changed(self, tmp_path: Path) -> None:
+    def test_reports_processes_that_started_before_the_package_changed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A synced file is not a loaded file.
 
         `obsidian_wiki.cli mcp` imports its modules once at startup. A process
@@ -99,31 +132,41 @@ class TestVerifyInstalledPackage:
         process start time against the newest module's mtime.
         """
         module = _load()
-        installed = tmp_path / "installed"
-        (installed / "obsidian_wiki").mkdir(parents=True)
-        (installed / "obsidian_wiki" / "server.py").write_text("x = 1\n", encoding="utf-8")
-        (installed / "obsidian_wiki" / "_data").mkdir()
+        data_root = _installed_package(tmp_path)
+        old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        # A second into the future: `st_mtime` is rounded up to the filesystem's
+        # 100 ns tick on Windows, and a process started "now" can land one tick
+        # before the module it imported.
+        new = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+        # pid, parent, started — two independent servers, no launcher pair.
+        _with_mcp_listing(monkeypatch, f"111\t1\t{old}\n222\t1\t{new}\n")
+        assert module._report_processes(data_root) == 1
+        # The exit code is boolean, so the count lives in the printed lines —
+        # that is the number the user reads.
+        output = capsys.readouterr().out
+        assert _reported_pids(output) == ["111", "222"]
+        assert "STALE CODE" in output.split("PID 222")[0]
+        assert "current" in output.split("PID 222")[1]
+        assert "1 MCP process(es) started before the package changed" in output
 
-        def fake_run(*args, **kwargs):
-            from datetime import datetime, timedelta, timezone
+    def test_counts_a_launcher_and_its_child_as_one_server(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A venv `python.exe` is a launcher that spawns the real interpreter.
 
-            class Result:
-                stdout = ""
-
-            old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-            new = datetime.now(timezone.utc).isoformat()
-            if "Get-CimInstance" in args[0][3]:
-                Result.stdout = f"111\t{old}\n222\t{new}\n"
-            return Result()
-
-        original_run = __import__("subprocess").run
-        __import__("subprocess").run = fake_run
-        try:
-            # `_report_processes` takes the `_data` directory and walks up to the
-            # package root, exactly as `main` passes it.
-            assert module._report_processes(installed / "obsidian_wiki" / "_data") == 1
-        finally:
-            __import__("subprocess").run = original_run
+        Both match `obsidian_wiki.cli mcp` on the command line, so a single
+        stale server used to read as two — and the exit code said "2 processes"
+        when the user had exactly one session to restart."""
+        module = _load()
+        data_root = _installed_package(tmp_path)
+        old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        # launcher 900 → child 901; one server, two rows, both stale.
+        _with_mcp_listing(monkeypatch, f"900\t1\t{old}\n901\t900\t{old}\n")
+        assert module._report_processes(data_root) == 1
+        output = capsys.readouterr().out
+        # The launcher (900) is skipped; only the child is reported.
+        assert _reported_pids(output) == ["901"]
+        assert "1 MCP process(es) started before the package changed" in output
 
 
 if __name__ == "__main__":
