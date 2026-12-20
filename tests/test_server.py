@@ -1937,6 +1937,35 @@ def test_memory_read_lists_the_pages_that_link_here(client, tmp_path):
     assert server.read_page_with_backlinks("_raw/draft.md").backlinks == []
 
 
+def test_a_raw_note_lists_the_distilled_pages_that_cite_it(client, tmp_path):
+    """Reading a `_raw/` note must say whether it is already in use.
+
+    Without this every rough note reads as uncited, and the agent re-distils
+    evidence that a concept page already carries — the very duplication
+    `memory raw` exists to prevent, undone at the reading end.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "_raw/evidence.md", "---\ntitle: e\n---\nRough evidence.\n")
+    _page(tmp_path, "concepts/distilled.md", "---\ntitle: d\n---\nBuilt on [[_raw/evidence]].\n")
+
+    assert server.read_page_with_backlinks("_raw/evidence.md").backlinks == ["concepts/distilled.md"]
+
+
+def test_a_distilled_page_does_not_list_raw_notes_as_backlinks(client, tmp_path):
+    """The other direction stays as it was: a draft linking here is not a source.
+
+    Listing `_raw/` notes among a distilled page's backlinks buried the useful
+    ones behind rough drafts, so an agent widening a search landed in material
+    a concept page had already superseded.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: t\n---\nThe claim.\n")
+    _page(tmp_path, "concepts/source.md", "---\ntitle: s\n---\nSee [[target]].\n")
+    _page(tmp_path, "_raw/draft.md", "---\ntitle: d\n---\n[[target]]\n")
+
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
+
+
 def test_memory_read_uses_the_same_link_index_as_search(client, tmp_path, monkeypatch):
     server = sys.modules["obsidian_wiki.server"]
     _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")

@@ -230,20 +230,33 @@ MAX_BACKLINKS = 50
 class ReadResult(BaseModel):
     path: str = Field(description="The path you asked for, echoed back.")
     markdown: str = Field(description="The whole page, frontmatter included.")
-    backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer; `_raw/`, `_meta/` and `index.md` have none.")
+    backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer. Empty for `_meta/` and `index.md`. For a `_raw/` note they are the distilled pages that cite it — how you tell a note already in use from one still waiting to be promoted. A distilled page never lists `_raw/` notes here: a draft that links to it is not a place to widen a search from.")
 
 
 def read_page_with_backlinks(
     path: Annotated[str, Field(description="Vault-relative path of a `.md` page, e.g. `concepts/alpha.md`.")],
 ) -> ReadResult:
-    """Read one wiki page, plus `backlinks`: the pages that link to it."""
+    """Read one wiki page, plus `backlinks`: the pages that link to it.
+
+    `_raw/` notes are in the graph for this call, in one direction only:
+    reading a `_raw/` note returns the distilled pages that cite it, which is
+    what tells an agent the note is already used — without it every rough note
+    reads as uncited and the agent re-distils evidence that is already in a
+    concept page. Reading a distilled page does not list `_raw/` notes among
+    its backlinks: a rough draft that happens to link here is not a place to
+    widen a search from, and listing it buried the useful sources.
+    """
     page = read_page(path)
     rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
-    index = graph_index(VAULT, include_raw=False)
+    index = graph_index(VAULT, include_raw=True)
     entry = next((entry for entry in index.values() if entry["path"] == rel), None)
-    if entry is None:  # `_meta/`, `_raw/`, `index.md`: readable, but not in the graph
+    if entry is None:  # `_meta/` and `index.md`: readable, but not in the graph
         return ReadResult(**page, backlinks=[])
-    backlinks = list(dict.fromkeys(index[source]["path"] for source in entry["in_links"]))
+    reading_raw = rel.startswith("_raw/")
+    backlinks = list(dict.fromkeys(
+        index[source]["path"] for source in entry["in_links"]
+        if reading_raw or not index[source]["path"].startswith("_raw/")
+    ))
     return ReadResult(**page, backlinks=backlinks[:MAX_BACKLINKS])
 
 
