@@ -59,3 +59,27 @@ def test_version_is_resolved_on_access_and_cached() -> None:
                           capture_output=True, text=True, cwd=REPO_ROOT)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "ok"
+
+
+def test_importing_the_cli_does_not_load_importlib_metadata() -> None:
+    """`cli` is the entry for `query`, which runs on every user prompt.
+
+    `from obsidian_wiki import __version__` at module level defeated the lazy
+    `__version__` in `__init__`: an import is an access, so it resolved the
+    version — and paid for `importlib.metadata` — before `main()` ran.
+    """
+    assert _heavy_modules_loaded_by("import obsidian_wiki.cli") == []
+
+
+def test_building_the_parser_does_not_load_importlib_metadata() -> None:
+    """`action="version"` formats its string when the parser is built, and the
+    parser is built first thing in `main()` — so `-V` used to be paid for by
+    every command. The custom `_PrintVersion` action defers it."""
+    assert _heavy_modules_loaded_by("import obsidian_wiki.cli as c; c.build_parser()") == []
+
+
+def test_version_flag_still_prints_the_version() -> None:
+    proc = subprocess.run([sys.executable, "-m", "obsidian_wiki.cli", "-V"],
+                          capture_output=True, text=True, cwd=REPO_ROOT)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith("obsidian-wiki ") and len(proc.stdout.strip()) > len("obsidian-wiki 0")

@@ -23,7 +23,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
-from obsidian_wiki import __version__
+def _version() -> str:
+    """The installed version, resolved on first use.
+
+    `from obsidian_wiki import __version__` at module level cost ~54 ms on
+    every CLI invocation: it pulls `importlib.metadata`, `email.message` and
+    `zipfile` in, and `obsidian_wiki.__init__` only resolves the version on
+    access — which an import forces. `query` runs on every user prompt and
+    never prints a version, so it was paying for `-V` and `doctor`.
+    """
+    from obsidian_wiki import __version__
+
+    return __version__
 from obsidian_wiki.vault import SKIP_DIRS
 
 HOME = Path.home()
@@ -471,7 +482,7 @@ def write_config(vault_path: str, *, quiet: bool = False) -> None:
     managed = {
         "OBSIDIAN_VAULT_PATH": vault_path,
         "OBSIDIAN_WIKI_REPO": str(repo_root),
-        "OBSIDIAN_WIKI_VERSION": __version__,
+        "OBSIDIAN_WIKI_VERSION": _version(),
         "OBSIDIAN_WIKI_SKILLS_SHA": bundled_skills_digest(),
     }
 
@@ -725,7 +736,7 @@ UPDATE_CHECK_CACHE = GLOBAL_CONFIG_DIR / "update-check.json"
 def _update_notice() -> str:
     from obsidian_wiki import update_check
 
-    return update_check.notice(__version__, UPDATE_CHECK_CACHE)
+    return update_check.notice(_version(), UPDATE_CHECK_CACHE)
 
 
 def cmd_update_check(args: argparse.Namespace) -> int:
@@ -764,7 +775,7 @@ def _check_stale() -> None:
     """Warn if the installed version doesn't match when setup last ran, or if skills are missing."""
     if not GLOBAL_CONFIG.is_file():
         print(
-            f"⚠️  obsidian-wiki {__version__} is installed but setup has never been run.\n"
+            f"⚠️  obsidian-wiki {_version()} is installed but setup has never been run.\n"
             f"   Run: obsidian-wiki setup --vault /path/to/your/vault",
             file=sys.stderr,
         )
@@ -773,7 +784,7 @@ def _check_stale() -> None:
     setup_version = _read_config_value("OBSIDIAN_WIKI_VERSION")
     recorded_digest = _read_config_value("OBSIDIAN_WIKI_SKILLS_SHA")
     current_digest = bundled_skills_digest()
-    version_changed = bool(setup_version) and setup_version != __version__
+    version_changed = bool(setup_version) and setup_version != _version()
     # An editable install keeps one version while its bundled skills change, so
     # the content fingerprint is what actually says the copies are stale.
     skills_changed = bool(recorded_digest) and recorded_digest != current_digest
@@ -786,14 +797,14 @@ def _check_stale() -> None:
                 write_config(_read_config_value("OBSIDIAN_VAULT_PATH"), quiet=True)
         except Exception as exc:  # never fail the user's command over this
             print(
-                f"⚠️  obsidian-wiki {'upgraded ' + setup_version + ' → ' + __version__ if version_changed else 'skills changed'} but the skills "
+                f"⚠️  obsidian-wiki {'upgraded ' + setup_version + ' → ' + _version() if version_changed else 'skills changed'} but the skills "
                 f"could not be refreshed ({exc}).\n   Run: obsidian-wiki setup",
                 file=sys.stderr,
             )
             return
         if refreshed:
             print(
-                f"✅  obsidian-wiki {'upgraded ' + setup_version + ' → ' + __version__ if version_changed else 'bundled skills changed'}: "
+                f"✅  obsidian-wiki {'upgraded ' + setup_version + ' → ' + _version() if version_changed else 'bundled skills changed'}: "
                 f"refreshed skills in {refreshed} agent dir(s).",
                 file=sys.stderr,
             )
@@ -1174,12 +1185,12 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
         )
 
     setup_version = config.get("OBSIDIAN_WIKI_VERSION", "") if config_present else ""
-    if setup_version and setup_version != __version__:
+    if setup_version and setup_version != _version():
         _doctor_add(
             checks,
             name="setup-version",
             status="warn",
-            detail=f"setup ran with {setup_version}; installed package is {__version__}",
+            detail=f"setup ran with {setup_version}; installed package is {_version()}",
             hint="run: obsidian-wiki setup",
         )
     elif config_present:
@@ -1187,7 +1198,7 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
             checks,
             name="setup-version",
             status="pass",
-            detail=f"setup version matches installed package ({__version__})" if setup_version else "setup version not recorded",
+            detail=f"setup version matches installed package ({_version()})" if setup_version else "setup version not recorded",
             hint="" if setup_version else "re-run setup to record install metadata",
         )
 
@@ -1445,7 +1456,7 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
         "status": _doctor_status(checks),
         "checks": checks,
         "meta": {
-            "package_version": __version__,
+            "package_version": _version(),
             "setup_version": setup_version or None,
         },
     }
@@ -4173,7 +4184,7 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def cmd_info(args: argparse.Namespace) -> int:
     bundled = list_skills()
-    print(f"obsidian-wiki {__version__}")
+    print(f"obsidian-wiki {_version()}")
     print(f"skills:    {skills_dir()}")
     boot = bootstrap_dir()
     print(f"bootstrap: {boot if boot else '(not found)'}")
@@ -4211,12 +4222,25 @@ def cmd_info(args: argparse.Namespace) -> int:
 
 
 # ── Argument parsing ─────────────────────────────────────────────────────────
+class _PrintVersion(argparse.Action):
+    """`-V` without paying for the version string on every other command.
+
+    `action="version"` formats its string when the parser is built, and the
+    parser is built first thing in `main()`, so a plain f-string made every
+    command — `query` included, on every user prompt — resolve the version.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(f"obsidian-wiki {_version()}")
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="obsidian-wiki",
         description="Install the LLM-Wiki agent skills into your AI coding agents.",
     )
-    p.add_argument("-V", "--version", action="version", version=f"obsidian-wiki {__version__}")
+    p.add_argument("-V", "--version", action=_PrintVersion, nargs=0)
     sub = p.add_subparsers(dest="command")
 
     hi = sub.add_parser("install-hermes", help="install skills using the profile-scoped Hermes Skills Hub")

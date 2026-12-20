@@ -78,7 +78,7 @@ def test_upgrade_refreshes_only_agents_setup_installed(tmp_path: Path, monkeypat
     monkeypatch.setattr(cli, "HOME", home)
     monkeypatch.setattr(cli, "GLOBAL_CONFIG", config)
     monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(cli, "__version__", "2026.11.3")
+    monkeypatch.setattr(cli, "_version", lambda: "2026.11.3")
     monkeypatch.setattr(cli, "_SYMLINK_FALLBACK", False)
 
     cli._check_stale()
@@ -113,7 +113,7 @@ def test_unchanged_version_refreshes_when_bundled_skills_change(
 
     config = tmp_path / "config"
     config.write_text(
-        f'OBSIDIAN_VAULT_PATH="/v"\nOBSIDIAN_WIKI_VERSION="{cli.__version__}"\n'
+        f'OBSIDIAN_VAULT_PATH="/v"\nOBSIDIAN_WIKI_VERSION="{cli._version()}"\n'
         f'OBSIDIAN_WIKI_SKILLS_SHA="{"f" * 32}"\n',
         encoding="utf-8",
     )
@@ -145,7 +145,7 @@ def test_config_without_a_skills_digest_does_not_force_a_refresh(
     (claude / "wiki-old" / "SKILL.md").write_text("untouched\n", encoding="utf-8")
     config = tmp_path / "config"
     config.write_text(
-        f'OBSIDIAN_VAULT_PATH="/v"\nOBSIDIAN_WIKI_VERSION="{cli.__version__}"\n', encoding="utf-8"
+        f'OBSIDIAN_VAULT_PATH="/v"\nOBSIDIAN_WIKI_VERSION="{cli._version()}"\n', encoding="utf-8"
     )
     monkeypatch.setattr(cli, "skills_dir", lambda: src)
     monkeypatch.setattr(cli, "HOME", home)
