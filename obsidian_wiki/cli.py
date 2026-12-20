@@ -3448,6 +3448,16 @@ def cmd_memory(args: argparse.Namespace) -> int:
             # instruction still expects the findings to be saved.
             os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
             from obsidian_wiki import page_writer as _writer
+            # `page_writer.VAULT` is bound at first import. In a fresh CLI
+            # process that is this vault, set one line above. In a process that
+            # already imported it for another vault (a test, a long-lived host
+            # calling main() twice) the env change is too late: every write would
+            # land in the *other* vault while reporting success for this one.
+            # Refuse loudly instead of writing to the wrong place.
+            if Path(_writer.VAULT).resolve() != Path(vault).resolve():
+                print(f"error: memory write --vault {vault} refused: page_writer is already "
+                      f"bound to {_writer.VAULT} in this process", file=sys.stderr)
+                return 1
 
             content = args.content
             if content == "-":

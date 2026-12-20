@@ -143,3 +143,32 @@ def test_write_json_emits_the_tool_result_shape(tmp_path: Path) -> None:
     payload = json.loads(proc.stdout)
     assert payload["path"] == "concepts/json-shape.md"
     assert {"created", "updated", "warnings"} <= set(payload)
+
+
+def test_write_refuses_when_page_writer_is_bound_to_another_vault(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """In-process: `page_writer.VAULT` is bound at first import.
+
+    Every other test here runs the CLI in a subprocess, so the module is
+    imported fresh each time and `--vault` always wins. A long-lived host that
+    calls `cli.main()` twice for two vaults — or any test that imports
+    `page_writer` first — would have every write land in the *first* vault
+    while reporting success for the second. The CLI must refuse, not misplace.
+    """
+    from obsidian_wiki import cli, page_writer
+
+    bound = tmp_path / "bound"
+    second = tmp_path / "second"
+    for vault in (bound, second):
+        (vault / "concepts").mkdir(parents=True)
+    monkeypatch.setattr(page_writer, "VAULT", bound)
+
+    rc = cli.main(["memory", "write", "--vault", str(second),
+                   "--title", "Misplaced", "--category", "concepts", "--content", "x"])
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "refused" in err and str(bound) in err
+    assert not (bound / "concepts" / "misplaced.md").exists()
+    assert not (second / "concepts" / "misplaced.md").exists()
