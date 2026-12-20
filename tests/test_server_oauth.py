@@ -37,6 +37,9 @@ def _load(monkeypatch, vault, **env):
     for var, value in env.items():
         monkeypatch.setenv(var, value)
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     return importlib.import_module("obsidian_wiki.server")
 
 

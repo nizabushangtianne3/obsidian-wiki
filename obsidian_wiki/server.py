@@ -48,11 +48,20 @@ from obsidian_wiki import sync as vault_sync
 from obsidian_wiki.sync import _git
 from obsidian_wiki.memory import DEFAULT_RECAP_MAX_WORDS, atomic_write, parse_frontmatter
 from obsidian_wiki import tool_names
+from obsidian_wiki.page_writer import (
+    VAULT, WRITE_HOOK_TIMEOUT, WriteRejected, _VAULT_WRITE_LOCK,
+    _carry_over_metadata, _category_slug, _folded, _generated_page, _listed,
+    _page_rel, _project_warnings, _refuse_escaped_document, _requested_metadata,
+    _resolve, _store_page, _write_hook, _write_hook_for_page, _write_page_locked,
+    _write_target, _ascii_slug,
+)
+from obsidian_wiki.page_writer import PageWrite as PageWriteData
+from obsidian_wiki.page_writer import WriteResult as WriteResultData
+from obsidian_wiki.page_writer import write_page as _write_page_core
 from obsidian_wiki.vault import (
     FRONTMATTER_RE, iter_md, iter_md_under, okignore_patterns, okignored, split_frontmatter,
 )
 
-VAULT = Path(os.environ.get("OBSIDIAN_VAULT_PATH", "/vault")).expanduser()
 API_KEY = os.environ.get("WIKI_API_KEY", "")
 # Optional second key that can search and read but never write. Set it alone for
 # a read-only deployment; hand it to agents that should consult the vault, not edit it.
@@ -81,81 +90,24 @@ if OAUTH and ANONYMOUS:
 GIT_REMOTE = os.environ.get("WIKI_GIT_REMOTE", "").strip()
 GIT_SYNC_INTERVAL = int(os.environ.get("WIKI_GIT_SYNC_INTERVAL", "0") or 0)
 
-# Held by every page write and by the working-tree half of a git sync, so a
-# rebase never lands on top of a half-written page. Memory files have their own
-# file lock (memory.memory_lock); sync takes that one too.
-_VAULT_WRITE_LOCK = threading.Lock()
 
 
 # --- vault operations -------------------------------------------------------
 # Every route and every MCP tool goes through these four functions, so the
 # path check below is the single trust boundary for the whole service.
 
-def _resolve(rel: str) -> Path:
-    """Resolve a caller-supplied path inside the vault, or refuse."""
-    try:
-        return resolve_in_vault(VAULT, rel)
-    except StagingError as exc:
-        raise HTTPException(400, str(exc)) from exc
 
 
-def _ascii_slug(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "untitled"
 
 
-def _category_slug(category: str) -> str:
-    """Slugify a category, preserving a reserved leading underscore."""
-    slug = page_stem(category, _ascii_slug(category))
-    return f"_{slug}" if category.lower().startswith("_") else slug
 
 
-def _page_rel(title: str, category: str) -> str:
-    return page_path(VAULT, _category_slug(category), title, _ascii_slug(title))
 
 
-def _write_target(title: str, category: str, path: str = "") -> str:
-    if not path.strip():
-        return _page_rel(title, category)
-    rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
-    parts = Path(rel).parts
-    reserved = rel in {"index.md", "log.md", "hot.md", "_insights.md"}
-    protected = any(part in {"_archives", "_index", "_staging"} for part in parts)
-    if (not rel.lower().endswith(".md") or any(part.startswith(".") for part in parts)
-            or reserved or protected):
-        raise HTTPException(400, f"not a wiki page: {path}")
-    return rel
 
 
-def _write_hook_for_page(page: "PageWrite") -> "PageWrite":
-    rel = _write_target(page.title, page.category, page.path)
-    target = _resolve(rel)
-    if not (page.path and FRONTMATTER_RE.match(page.content)):
-        supplied = None
-        if not page.path and FRONTMATTER_RE.match(page.content):
-            # A body-only write whose body starts with its own frontmatter. The
-            # body stays byte-for-byte (that is the body-only contract), but an
-            # agent that sent a whole document clearly meant its tags, sources
-            # and summary to describe the page: reuse them for the generated
-            # block instead of writing an empty one that hides the page from search.
-            supplied = parse_frontmatter(split_frontmatter(page.content)[0])
-        tags = page.tags if page.tags is not None else _listed(supplied, "tags")
-        sources = page.sources if page.sources is not None else _listed(supplied, "sources")
-        summary = page.summary if page.summary is not None else (
-            str(supplied.get("summary") or "") if supplied is not None else None)
-        page = page.model_copy(update={
-            **dict(zip(("tags", "sources", "summary"),
-                       _carry_over_metadata(target, tags, sources, summary))),
-        })
-    content = _write_hook(rel, page.title, page.category, page.content,
-                          page.tags or [], page.sources or [], page.summary or "")
-    return page.model_copy(update={"content": content})
 
 
-def _listed(frontmatter: dict | None, key: str) -> list[str] | None:
-    if frontmatter is None:
-        return None
-    value = frontmatter.get(key)
-    return [str(item) for item in (value or [])] if isinstance(value, list) else ([] if not value else [str(value)])
 
 
 class SearchScope(BaseModel):
@@ -328,237 +280,28 @@ def forget_page(
     return ForgetResult(forgotten=done["page"], archived_to=done["archived_to"])
 
 
-def _folded(key: str, value: str) -> str:
-    """Emit a free-text scalar as a YAML folded block (`key: >-`).
-
-    A bare scalar containing ": ", "#", or a quote breaks YAML parsing, and
-    Obsidian then reports "Invalid properties". A folded block needs no
-    escaping, so it stays readable on disk for any value — including
-    non-ASCII — and the vault's own frontmatter readers already understand it.
-    """
-    return f"{key}: >-\n  " + " ".join(str(value).split())
 
 
-WRITE_HOOK_TIMEOUT = 10
 
 
-def _write_hook(rel: str, title: str, category: str, content: str,
-                tags: list[str] | None, sources: list[str] | None, summary: str | None) -> str:
-    """Run the operator's `WIKI_WRITE_HOOK` on a page about to be written.
-
-    The command (no shell) gets the page as JSON on stdin. Exit 0 accepts it; a
-    stdout JSON object with a `content` key replaces the body (redaction, cleanup).
-    Any other exit — or a crash, timeout or missing command — rejects the write,
-    so a broken hook fails closed. Returns the content to write.
-    """
-    command = os.environ.get("WIKI_WRITE_HOOK", "").strip()
-    if not command:
-        return content
-    payload = json.dumps({"op": "write", "path": rel, "title": title, "category": category,
-                          "content": content, "tags": tags, "sources": sources, "summary": summary})
-    try:
-        # POSIX shlex would eat the backslashes in `C:\tools\hook.exe`; Windows parses the string itself.
-        argv = command if os.name == "nt" else shlex.split(command)
-        # Bytes in and out: `text=True` would use the locale codec (cp1252 on Windows), which garbles
-        # a UTF-8 hook's output or, on bytes it can't map, leaves stdout None.
-        from obsidian_wiki._proc import no_window_flags
-
-        proc = subprocess.run(argv, input=payload.encode("utf-8"), capture_output=True,
-                              timeout=WRITE_HOOK_TIMEOUT, cwd=VAULT, creationflags=no_window_flags())
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        raise HTTPException(502, f"write hook failed ({type(exc).__name__}); nothing written") from exc
-    if proc.returncode != 0:
-        reason = (proc.stderr or proc.stdout).decode("utf-8", errors="replace")
-        raise HTTPException(422, f"write hook rejected {rel}: {reason.strip()[:300]}")
-    if proc.stdout.strip():
-        try:
-            replaced = json.loads(proc.stdout.decode("utf-8"))["content"]
-        except (ValueError, TypeError, KeyError):
-            replaced = None
-        # Anything printed must be {"content": "<string>"}: a typo'd key or a null
-        # would otherwise silently write the unredacted page.
-        if not isinstance(replaced, str):
-            raise HTTPException(502, 'write hook output must be {"content": "<text>"}, or nothing; nothing written')
-        return replaced
-    return content
 
 
-class WriteResult(BaseModel):
-    path: str = Field(description="Vault-relative path of the page just written. Pass it to memory_read or memory_forget. The index and hot cache do not include this page yet: run memory_sync once after the last write of a session, or memory_search will not find it.")
-    created: str = Field(description="Creation date stamped into the frontmatter.")
-    updated: str = Field(description="Last-edit date stamped into the frontmatter.")
-    warnings: list[str] = Field(
-        description=(
-            "Non-fatal notes about the page as written; empty on a clean write. The page is on "
-            "disk regardless. Today one kind: the page's `project:` names no page under "
-            "`projects/`, with the nearest registered name — fix the field or create the "
-            "project page, then `memory raw` stops listing it."
-        )
-    )
 
 
-def write_page(
-    title: Annotated[str, Field(description="Page title; becomes the H1 and the file name when `path` is empty.")],
-    category: Annotated[str, Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")],
-    content: Annotated[str, Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set.")],
-    *,
-    tags: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
-    sources: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
-    summary: Annotated[str | None, Field(description="Omit on an update to keep the existing value; search ranks on it, so a body-only update must not wipe it.")] = None,
-    upsert: Annotated[bool, Field(description="False refuses to overwrite an existing page.")] = True,
-    path: Annotated[str, Field(description="Vault-relative path of a complete Markdown document to write at a stable location.")] = "",
-) -> WriteResult:
-    page = PageWrite(title=title, category=category, content=content,
-                     tags=tags, sources=sources, summary=summary,
-                     upsert=upsert, path=path)
-    requested = _requested_metadata(page)
-    page = _write_hook_for_page(page)
-    with _VAULT_WRITE_LOCK:
-        # Again under the lock: the path depends on what is on disk, and the hook may take seconds.
-        rel = _write_target(page.title, page.category, page.path)
-        written = _write_page_locked(rel, _resolve(rel), page.title, page.category, page.content,
-                                     tags=requested.tags, sources=requested.sources, summary=requested.summary,
-                                     upsert=page.upsert, path=page.path)
-    return WriteResult(**written)
 
 
-def _requested_metadata(page: "PageWrite") -> "PageWrite":
-    """What the caller asked for, with omitted fields left as `None`.
-
-    `_write_hook_for_page` resolves an omitted field against what is on disk
-    *now*, but it runs outside the write lock (the hook may take seconds), so by
-    the time the lock is held another write may have changed the page. Handing
-    the resolved values to the locked write rolls that concurrent update back to
-    what was read a moment ago. Handing the caller's own intent instead lets
-    `_carry_over_metadata` resolve it again under the lock.
-
-    A body-only write whose body carries its own frontmatter is a third source:
-    those tags/sources/summary describe the document the caller sent, so they are
-    part of the request and must survive the re-resolution.
-    """
-    supplied = None
-    if not page.path and FRONTMATTER_RE.match(page.content):
-        supplied = parse_frontmatter(split_frontmatter(page.content)[0])
-    if supplied is None:
-        return page
-    return page.model_copy(update={
-        "tags": page.tags if page.tags is not None else _listed(supplied, "tags"),
-        "sources": page.sources if page.sources is not None else _listed(supplied, "sources"),
-        "summary": page.summary if page.summary is not None else (
-            str(supplied["summary"]) if supplied.get("summary") is not None else None),
-    })
 
 
-def _write_page_locked(rel, target, title, category, content, *, tags, sources, summary, upsert,
-                       path: str = ""):
-    if target.exists() and not upsert:
-        raise HTTPException(409, f"page already exists: {rel}")
-    if path:
-        _refuse_escaped_document(content, path)
-    if path and FRONTMATTER_RE.match(content):
-        metadata = parse_frontmatter(split_frontmatter(content)[0])
-        return _store_page(rel, target, title, content,
-                           created=str(metadata.get("created") or ""),
-                           updated=str(metadata.get("updated") or ""))
-    tags, sources, summary = _carry_over_metadata(target, tags, sources, summary)
-    document, created, updated = _generated_page(title, category, content, tags, sources, summary, target)
-    return _store_page(rel, target, title, document, created=created, updated=updated)
 
 
-def _refuse_escaped_document(content: str, path: str) -> None:
-    """Refuse a `path` write whose content is a serialized page, not a page.
-
-    An agent that pastes a tool call's arguments, or a JSON-decoded string that
-    still carries its escapes, sends `---\\ntitle: ...` (a backslash and an `n`,
-    four characters) where a document has a newline. `FRONTMATTER_RE` does not
-    match it, so the write used to fall through to `_generated_page`, which
-    treats it as body text under a fresh header — the page on disk then has an
-    empty shell frontmatter and the real one buried in the body as literal
-    text, invisible to search, context packs and lint. Catch the shapes that
-    can only mean "this is a serialization, not a page" and refuse with a
-    message that says what to send instead.
-    """
-    head = content.lstrip()
-    if head.startswith('{"content"') or "</arg_key>" in content or "<arg_value>" in content:
-        raise HTTPException(
-            422,
-            f"content for {path} looks like a serialized tool call, not a Markdown document; "
-            "send the page itself (starting with `---` and a real newline) in `content`",
-        )
-    if "---\\n" in content[:200] or content[:200].startswith("---\\"):
-        raise HTTPException(
-            422,
-            f"content for {path} carries escaped newlines (literal `\\\\n`) where a document "
-            "needs real ones; decode the string before sending, or send the body with `path` empty",
-        )
 
 
-def _carry_over_metadata(target: Path, tags, sources, summary) -> tuple[list[str], list[str], str]:
-    """Keep an existing page's frontmatter the caller did not mention.
-
-    `None` means the field was omitted from the request; `""` or `[]` means the
-    caller asked for it to be emptied. Resolving that distinction here, at the
-    write, is what stops a body-only update from wiping the tags, sources and
-    summary that retrieval ranks on — a page silently drops out of search.
-    """
-    if target.exists():
-        front = split_frontmatter(target.read_text(encoding="utf-8"))[0]
-        existing = parse_frontmatter(front)
-        if tags is None:
-            tags = [str(tag) for tag in existing.get("tags") or [] if str(tag)]
-        if sources is None:
-            sources = [str(source) for source in existing.get("sources") or [] if str(source)]
-        if summary is None:
-            summary = str(existing.get("summary") or "")
-    return list(tags or []), list(sources or []), summary or ""
 
 
-def _generated_page(title, category, content, tags, sources, summary, target) -> tuple[str, str, str]:
-    today = clock.today(clock.wiki_timezone(VAULT))
-    created = today
-    if target.exists():
-        match = re.search(r"^created:\s*(\S+)", target.read_text(encoding="utf-8"), re.MULTILINE)
-        created = match.group(1) if match else today
-    front = "\n".join([
-        "---", _folded("title", title), f"category: {_category_slug(category)}",
-        "tags: [" + ", ".join(tags or []) + "]",
-        "sources: [" + ", ".join(sources or []) + "]",
-        _folded("summary", summary) if summary else "summary:",
-        f"created: {created}", f"updated: {today}", "---", "", "",
-    ])
-    return front + content.rstrip() + "\n", created, today
 
 
-def _store_page(rel: str, target: Path, title: str, document: str,
-                *, created: str = "", updated: str = "") -> dict[str, Any]:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(target, document)
-    from obsidian_wiki import memory as mem
-
-    mem.append_log(VAULT, "API_WRITE", {"page": rel, "title": title})
-    return {"path": rel, "created": created, "updated": updated, "warnings": _project_warnings(document)}
 
 
-def _project_warnings(document: str) -> list[str]:
-    """Warn when the page's `project:` names no page under `projects/`.
-
-    Checked on the document as written, not on a parameter: `project:` travels
-    inside a complete-document `content`, and `_generated_page` never emits it.
-    A warning rather than a refusal — the first page of a new project arrives
-    before its project page, and refusing it would make the normal order
-    impossible. `memory raw` reports the same fact for pages already on disk.
-    """
-    from obsidian_wiki.raw_status import _nearest, registered_projects
-
-    project = str(parse_frontmatter(split_frontmatter(document)[0]).get("project") or "").strip()
-    if not project or project.lower() == "null":
-        return []
-    registered = registered_projects(VAULT)
-    if project in registered or project.casefold() in {name.casefold() for name in registered}:
-        return []
-    nearest = _nearest(project, registered)
-    hint = f"; nearest registered name is '{nearest}'" if nearest else "; no project page like it"
-    return [f"project '{project}' has no page under projects/{hint}"]
 
 
 class PackScope(BaseModel):
@@ -673,7 +416,13 @@ def require_write_key(request: Request) -> None:
         raise HTTPException(403, "this key is read-only")
 
 
+
+
+MAX_BULK_PAGES = 50
+
+
 class PageWrite(BaseModel):
+    """The wire shape of one page for MCP and HTTP; the logic lives in `page_writer`."""
     title: str = Field(description="Page title; becomes the H1 and the file name when `path` is empty.")
     # No default: `memory_write` requires it, and a bulk page that quietly lands
     # in `concepts/` because the caller forgot the field is misplaced in a way
@@ -687,7 +436,45 @@ class PageWrite(BaseModel):
     path: str = Field("", description="Vault-relative path of a complete Markdown document to write at a stable location.")
 
 
-MAX_BULK_PAGES = 50
+class WriteResult(BaseModel):
+    path: str = Field(description="Vault-relative path of the page just written. Pass it to memory_read or memory_forget. The index and hot cache do not include this page yet: run memory_sync once after the last write of a session, or memory_search will not find it.")
+    created: str = Field(description="Creation date stamped into the frontmatter.")
+    updated: str = Field(description="Last-edit date stamped into the frontmatter.")
+    warnings: list[str] = Field(
+        description=(
+            "Non-fatal notes about the page as written; empty on a clean write. The page is on "
+            "disk regardless. Today one kind: the page's `project:` names no page under "
+            "`projects/`, with the nearest registered name — fix the field or create the "
+            "project page, then `memory raw` stops listing it."
+        )
+    )
+
+
+def _to_data(page: PageWrite) -> PageWriteData:
+    return PageWriteData(page.title, page.category, page.content,
+                         tags=page.tags, sources=page.sources, summary=page.summary,
+                         upsert=page.upsert, path=page.path)
+
+
+def _to_model(result: WriteResultData) -> WriteResult:
+    return WriteResult(path=result.path, created=result.created, updated=result.updated,
+                       warnings=list(result.warnings))
+
+
+def write_page(
+    title: Annotated[str, Field(description="Page title; becomes the H1 and the file name when `path` is empty.")],
+    category: Annotated[str, Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")],
+    content: Annotated[str, Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set.")],
+    *,
+    tags: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
+    sources: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
+    summary: Annotated[str | None, Field(description="Omit on an update to keep the existing value; search ranks on it, so a body-only update must not wipe it.")] = None,
+    upsert: Annotated[bool, Field(description="False refuses to overwrite an existing page.")] = True,
+    path: Annotated[str, Field(description="Vault-relative path of a complete Markdown document to write at a stable location.")] = "",
+) -> WriteResult:
+    """Write a wiki page. Thin: the schema is the contract, `page_writer` does the work."""
+    return _to_model(_write_page_core(title, category, content, tags=tags, sources=sources,
+                                      summary=summary, upsert=upsert, path=path))
 
 
 class BulkWriteResult(BaseModel):
@@ -705,6 +492,7 @@ def write_pages(
     """
     if not pages or len(pages) > MAX_BULK_PAGES:
         raise HTTPException(400, f"send 1 to {MAX_BULK_PAGES} pages per call")
+    pages = [_to_data(page) for page in pages]
     # The caller's intent per page, captured before the hooks run. Same reason as
     # in `write_page`: the hooks resolve omitted fields against disk outside the
     # lock, and a batch of 50 makes that window much longer than a single write.
@@ -737,7 +525,8 @@ def write_pages(
                                upsert=page.upsert, path=page.path)
             for (rel, target, page), want in zip(plan, requested)
         ]
-    return BulkWriteResult(written=written, count=len(written))
+    return BulkWriteResult(written=[_to_model(WriteResultData(**result)) for result in written],
+                           count=len(written))
 
 
 class PackRequest(BaseModel):
@@ -971,7 +760,7 @@ _TOOLS = (
 
 
 def _surface_errors(fn):
-    """Over MCP, show an HTTPException's message (a hook veto, a bad path) to the agent.
+    """Over MCP, show a refusal's message (a hook veto, a bad path) to the agent.
 
     The tool layer otherwise reports every exception as a bare "Error executing tool",
     so the agent could not tell a policy rejection from a crash.
@@ -985,7 +774,7 @@ def _surface_errors(fn):
             print(_stale_note(), file=sys.stderr, flush=True)
         try:
             return fn(*args, **kwargs)
-        except HTTPException as exc:
+        except (HTTPException, WriteRejected) as exc:
             raise ToolError(str(exc.detail)) from exc
     return run
 
@@ -1228,6 +1017,15 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="obsidian-wiki memory", lifespan=lifespan)
+
+
+@app.exception_handler(WriteRejected)
+async def _write_rejected_to_http(request: Request, exc: WriteRejected) -> JSONResponse:
+    """The page writer is fastapi-free; a refusal raised inside an HTTP route
+    still has to leave as the HTTP response its status code describes."""
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+
 app.mount("/mcp", _keyed(_mcp_app, _mcp_read_app))
 
 _RESOURCE_METADATA = f"{PUBLIC_URL}/.well-known/oauth-protected-resource/mcp/"

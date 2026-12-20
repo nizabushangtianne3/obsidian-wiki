@@ -3431,8 +3431,7 @@ def cmd_memory(args: argparse.Namespace) -> int:
             # `memory_write` failing with Transport closed, and the capture
             # instruction still expects the findings to be saved.
             os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
-            os.environ.setdefault("WIKI_ALLOW_ANONYMOUS", "1")
-            from obsidian_wiki import server as _server
+            from obsidian_wiki import page_writer as _writer
 
             content = args.content
             if content == "-":
@@ -3440,7 +3439,7 @@ def cmd_memory(args: argparse.Namespace) -> int:
             tags = list(args.tag) if args.tag else None
             sources = list(args.write_source) if args.write_source else None
             try:
-                result = _server.write_page(
+                result = _writer.write_page(
                     title=args.title or "",
                     category=args.category,
                     content=content,
@@ -3450,10 +3449,15 @@ def cmd_memory(args: argparse.Namespace) -> int:
                     upsert=not args.no_overwrite,
                     path=args.at,
                 )
-            except Exception as exc:  # HTTPException from the tool layer, ValueError, OSError
-                print(f"error: {getattr(exc, 'detail', exc)}", file=sys.stderr)
+            except _writer.WriteRejected as exc:
+                print(f"error: {exc.detail}", file=sys.stderr)
                 return 1
-            payload = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+            except Exception as exc:  # ValueError, OSError, pydantic ValidationError
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            from dataclasses import asdict
+
+            payload = asdict(result)
             lines = [f"wrote {payload['path']}  (created {payload.get('created', '?')}, updated {payload.get('updated', '?')})"]
             for warning in payload.get("warnings", []) or []:
                 lines.append(f"  warning: {warning}")

@@ -46,6 +46,9 @@ def _load_server(monkeypatch, vault: Path, **env: str):
     for var, value in env.items():
         monkeypatch.setenv(var, value)
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     return importlib.import_module("obsidian_wiki.server")
 
 
@@ -155,6 +158,9 @@ def _serve(monkeypatch, tmp_path, *argv: str, **env: str):
     # `from obsidian_wiki import server` reads the package attribute, not just
     # sys.modules, so drop both or an earlier test's module (and keys) leaks in.
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     monkeypatch.delattr(obsidian_wiki, "server", raising=False)
     seen: dict = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))

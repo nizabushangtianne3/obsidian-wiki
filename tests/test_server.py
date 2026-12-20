@@ -26,6 +26,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("WIKI_ALLOW_ANONYMOUS", raising=False)
     monkeypatch.delenv("WIKI_WRITE_HOOK", raising=False)
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` imports `VAULT` and the write lock from `page_writer`, which
+    # binds them at import time too. Leaving the old module in place hands the
+    # new `server` the previous test's vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     server = importlib.import_module("obsidian_wiki.server")
     with TestClient(server.app) as c:
         c.headers["authorization"] = f"Bearer {KEY}"
@@ -111,7 +115,7 @@ def test_write_hook_sees_the_metadata_that_will_land(client, tmp_path, monkeypat
         seen.append(_json.dumps({"tags": tags, "sources": sources, "summary": summary}))
         return content
 
-    monkeypatch.setattr(sys.modules["obsidian_wiki.server"], "_write_hook", fake_hook)
+    monkeypatch.setattr(sys.modules["obsidian_wiki.page_writer"], "_write_hook", fake_hook)
     assert client.post("/v1/pages", json={
         "title": "Carry over", "category": "concepts", "content": "Longer body.",
     }).status_code == 200
@@ -184,7 +188,9 @@ def test_a_concurrent_metadata_update_is_not_rolled_back(client, tmp_path, monke
     assert written.status_code == 200, written.text
     rel = written.json()["path"]
 
-    real_hook = server._write_hook
+    from obsidian_wiki import page_writer as _pw
+
+    real_hook = _pw._write_hook
 
     def racing_hook(rel, title, category, content, tags, sources, summary):
         # `_write_hook` is the part of the write that runs outside the lock,
@@ -196,7 +202,7 @@ def test_a_concurrent_metadata_update_is_not_rolled_back(client, tmp_path, monke
         target.write_text(text.replace("tags: [before]", "tags: [after]"), encoding="utf-8")
         return real_hook(rel, title, category, content, tags, sources, summary)
 
-    monkeypatch.setattr(server, "_write_hook", racing_hook)
+    monkeypatch.setattr(_pw, "_write_hook", racing_hook)
     second = client.post("/v1/pages", json={
         "title": "Race page", "category": "concepts", "content": "Second body.",
         # tags omitted: keep whatever is on disk *at write time*.
@@ -224,7 +230,9 @@ def test_a_bulk_write_does_not_roll_back_a_concurrent_update(client, tmp_path, m
     assert written.status_code == 200, written.text
     rel = written.json()["path"]
 
-    real_hook = server._write_hook
+    from obsidian_wiki import page_writer as _pw
+
+    real_hook = _pw._write_hook
 
     def racing_hook(rel_, title, category, content, tags, sources, summary):
         target = tmp_path / rel_
@@ -232,7 +240,7 @@ def test_a_bulk_write_does_not_roll_back_a_concurrent_update(client, tmp_path, m
         target.write_text(text.replace("tags: [before]", "tags: [after]"), encoding="utf-8")
         return real_hook(rel_, title, category, content, tags, sources, summary)
 
-    monkeypatch.setattr(server, "_write_hook", racing_hook)
+    monkeypatch.setattr(_pw, "_write_hook", racing_hook)
     response = client.post("/v1/pages/bulk", json=[{
         "title": "Bulk race", "category": "concepts", "content": "Second body.",
         # tags omitted: keep what is on disk at write time.
@@ -769,6 +777,12 @@ def test_ui_command_binds_loopback_and_only_drops_auth_without_a_key(tmp_path, m
     import obsidian_wiki
 
     sys.modules.pop("obsidian_wiki.server", None)
+
+    # `server` binds VAULT and the write lock from `page_writer` at import
+
+    # time; leaving that module behind hands the new server the old vault.
+
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     monkeypatch.delattr(obsidian_wiki, "server", raising=False)
     seen = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw, app=app))
@@ -805,6 +819,9 @@ def test_anonymous_server_refuses_a_rebound_host(tmp_path, monkeypatch):
     monkeypatch.delenv("WIKI_HOST", raising=False)
     monkeypatch.setenv("WIKI_ALLOW_ANONYMOUS", "1")
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     server = importlib.import_module("obsidian_wiki.server")
     with TestClient(server.app) as c:
         page = "/v1/pages/concepts/secret.md"
@@ -836,6 +853,9 @@ def test_mcp_answers_a_lan_host_when_bound_to_every_interface(tmp_path, monkeypa
     monkeypatch.setenv("WIKI_API_KEY", KEY)
     monkeypatch.setenv("WIKI_HOST", "0.0.0.0")
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     server = importlib.import_module("obsidian_wiki.server")
     with TestClient(server.app) as c:
         r = c.post("/mcp/", json=MCP_LIST, headers={
@@ -2236,6 +2256,9 @@ def test_search_includes_chinese_raw_notes_by_default(client, tmp_path):
 def test_mcp_servers_carry_instructions_and_read_only_has_no_write_advice(monkeypatch):
     monkeypatch.setenv("WIKI_ALLOW_ANONYMOUS", "1")
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     server = importlib.import_module("obsidian_wiki.server")
     assert "memory_recap" in server.mcp.instructions
     assert "memory_sync" in server.mcp.instructions
@@ -2255,6 +2278,9 @@ def test_mcp_instructions_name_every_tool_the_server_registers(monkeypatch):
     """
     monkeypatch.setenv("WIKI_ALLOW_ANONYMOUS", "1")
     sys.modules.pop("obsidian_wiki.server", None)
+    # `server` binds VAULT and the write lock from `page_writer` at import
+    # time; leaving that module behind hands the new server the old vault.
+    sys.modules.pop("obsidian_wiki.page_writer", None)
     server = importlib.import_module("obsidian_wiki.server")
 
     write_instructions = server.mcp.instructions
