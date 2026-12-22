@@ -19,6 +19,9 @@ PYPI_URL = "https://pypi.org/pypi/obsidian-wiki/json"
 CHECK_INTERVAL = 24 * 60 * 60
 TIMEOUT = 2.0
 UPGRADE_HINT = "pipx upgrade obsidian-wiki  (or: uv tool upgrade obsidian-wiki / pip install -U obsidian-wiki)"
+# `.dev4`, `.dev4+gabc1234`, `+gabc1234`: built from a source checkout at a
+# commit no release names.
+SOURCE_BUILD = re.compile(r"\.dev\d+|\+g[0-9a-f]{7,}")
 
 
 def _key(version: str) -> tuple:
@@ -74,5 +77,10 @@ def notice(current: str, cache_file: Path) -> str:
     latest = latest_version(cache_file)
     if not is_newer(latest, current):
         return ""
+    if SOURCE_BUILD.search(current):
+        # A PyPI install would replace a source build — and whatever it carries
+        # that the release does not — with the release.
+        return (f"⬆️  obsidian-wiki {latest} is on PyPI; this is a source build ({current}). "
+                "Update it from the checkout it was built from, not with pip or pipx.")
     return f"⬆️  obsidian-wiki {latest} is available (you have {current}). Upgrade: {UPGRADE_HINT}"
 

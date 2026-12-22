@@ -55,6 +55,21 @@ def test_notice_respects_opt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert update_check.notice("2026.11.3", cache) == ""
 
 
+def test_notice_never_sends_a_source_build_to_pypi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `.dev`/`+g` version was built from a checkout. `pipx upgrade` would put
+    the release over it — and over whatever the checkout carries that the
+    release does not — so the notice names the checkout, not PyPI's command."""
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(update_check, "_fetch_latest", lambda: "2099.1.1")
+    cache = tmp_path / "c.json"
+    for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833"):
+        line = update_check.notice(current, cache)
+        assert "2099.1.1" in line and "source build" in line, line
+        assert "pipx upgrade" not in line and "pip install" not in line, line
+    release = update_check.notice("2099.1.0", cache)
+    assert "Upgrade: pipx upgrade obsidian-wiki" in release
+
+
 def _skill(root: Path, name: str) -> None:
     (root / name).mkdir(parents=True)
     (root / name / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
