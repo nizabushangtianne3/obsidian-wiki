@@ -71,6 +71,7 @@ Output fields:
 - **`god_nodes_relevant`**: hub pages related to your query terms — always useful context
 - **`index_only`**: `true` means the computed graph answer is complete or candidates exist but none is strong enough to justify a body read. No candidates is reported separately as no retrieval evidence. A lexical summary never proves a direct question is answered
 - **`temporal`**: `as_of`, `retrievable`, `excluded_historical` — how many pages the event-time filter held back (see below)
+- **`explain`** (only with `--explain`): why the answer came out as it did, recorded by the same computation that made it — the terms and the words dropped from them, the scope, every matched page's points field by field, and what became of it (read at which position, a weak match, below `--top`, a duplicate body, no reading slot). `--page PATH` names the first rule that kept one page out: not indexed, no longer current, out of scope, no term in its title, tags or summary (a body is never scored), cut by `--top`, a weak match, a duplicate, the reading limit. Reach for it when a page that clearly covers the question is missing: the usual cause is that its summary lacks the query's words.
 
 ### Codex 运行手册
 

@@ -807,6 +807,7 @@ def recall_brief(
     max_chars: int = 900,
     min_score: float = 7.0,
     include_raw: bool = True,
+    explain: dict | None = None,
 ) -> str:
     """A few vault notes relevant to *prompt*, or "" when nothing clearly is.
 
@@ -816,16 +817,32 @@ def recall_brief(
     prompt words, and it must clear *min_score* on those alone. CJK text has
     no spaces to split on, so it is matched by character bigrams on both
     sides. Injecting nothing beats injecting noise on every turn.
+
+    ``explain`` (what `recall --explain` reads) is filled in as the brief is
+    built: the terms and the words dropped from them, every page that matched
+    anything with its points and the gate it failed, and what cut the pages
+    that passed.
     """
     # ponytail: scans every page per prompt; fine to a few thousand pages, index it past that.
-    terms = {
-        term
-        for term in _query_terms(prompt)
-        if len(term) >= (2 if _is_cjk(term[0]) else 3) and term not in _RECALL_STOP_WORDS
-    }
+    terms: set[str] = set()
+    dropped: list[dict[str, str]] = []
+    for term in sorted(_query_terms(prompt)):
+        if len(term) < (2 if _is_cjk(term[0]) else 3):
+            dropped.append({"term": term, "why": "too short"})
+        elif term in _RECALL_STOP_WORDS:
+            dropped.append({"term": term, "why": "a stop word"})
+        else:
+            terms.add(term)
+    if explain is not None:
+        explain["terms"] = {
+            "used": sorted(terms),
+            "dropped": dropped,
+            "note": "a page counts on whole words in its title, aliases, tags or summary, never on its body",
+        }
     if not terms:
         return ""
     scored = []
+    rows: list[dict] = []
     # Knowledge pages first, then the rough `_raw/` notes: an unpromoted note
     # is where the most detailed original evidence still lives, and the
     # same score gate applies, so nothing is listed that would not rank.
@@ -841,24 +858,75 @@ def recall_brief(
         hits = [
             (5.0 if term in title else 0.0) + (3.0 if term in tags else 0.0) + (2.0 if term in summary else 0.0)
             + (2.0 if _is_cjk(term[0]) and term in page_cjk else 0.0)
-            for term in terms
+            for term in sorted(terms)
         ]
         score = sum(hits)
         # Two distinct prompt words must agree: one shared word is a coincidence.
-        if score >= min_score and sum(1 for hit in hits if hit) >= 2:
+        terms_hit = sum(1 for hit in hits if hit)
+        reasons = []
+        if score < min_score:
+            reasons.append(f"scores {score:g}, below min_score {min_score:g}")
+        if terms_hit < 2:
+            reasons.append(f"matches {terms_hit} distinct term{'s' if terms_hit != 1 else ''}; two must agree")
+        if not reasons:
             scored.append((score, page))
+        if explain is not None and score > 0:
+            rows.append({
+                "page": page.path,
+                "score": score,
+                "terms_hit": terms_hit,
+                "hits": [
+                    {
+                        "term": term,
+                        "title": term in title,
+                        "tags": term in tags,
+                        "summary": term in summary,
+                        "cjk": _is_cjk(term[0]) and term in page_cjk,
+                        "points": hit,
+                    }
+                    for term, hit in zip(sorted(terms), hits)
+                    if hit
+                ],
+                "passes": not reasons,
+                "reasons": reasons,
+            })
     scored.sort(key=lambda item: (-item[0], TIER_ORDER.get(item[1].tier, 1), item[1].path))
 
     lines: list[str] = []
     used = 0
+    listed: list[str] = []
+    cut: list[dict[str, str]] = []
     for _, page in scored[:max_notes]:
         line = f"- [[{page.path.removesuffix('.md')}]] — {page.summary or page.title}"
         if used + len(line) > max_chars:
             line = line[: max(max_chars - used - 1, 0)].rstrip() + "…"
             if len(line) < 20:
+                cut.append({"page": page.path, "reason": f"no room left in --max-chars {max_chars}"})
                 break
         lines.append(line)
+        listed.append(page.path)
         used += len(line) + 1
         if used >= max_chars:
             break
+    if explain is not None:
+        explain["gate"] = {
+            "min_score": min_score,
+            "min_terms": 2,
+            "max_notes": max_notes,
+            "max_chars": max_chars,
+        }
+        explain["pages"] = sorted(rows, key=lambda row: (-row["score"], row["page"]))[:_EXPLAIN_PAGES]
+        explain["scored_pages"] = len(rows)
+        explain["passed"] = [page.path for _, page in scored]
+        explain["listed"] = listed
+        cut_all = [
+            {"page": page.path, "reason": f"beyond --max-notes {max_notes}"}
+            for _, page in scored[max_notes:]
+        ] + cut
+        explain["cut"] = cut_all[:_EXPLAIN_PAGES]
+        explain["cut_count"] = len(cut_all)
     return "\n".join(lines)
+
+
+# How many matched pages `recall --explain` spells out; the rest are only counted.
+_EXPLAIN_PAGES = 24

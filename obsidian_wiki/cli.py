@@ -1805,6 +1805,8 @@ def cmd_graph_query(args: argparse.Namespace) -> int:
                 as_of=args.as_of,
                 include_historical=args.include_historical,
                 path_prefix=args.path_prefix,
+                explain=args.explain or bool(args.page),
+                explain_page=args.page or "",
             )
         else:
             result = query(
@@ -1816,6 +1818,8 @@ def cmd_graph_query(args: argparse.Namespace) -> int:
                 include_historical=args.include_historical,
                 path_prefix=args.path_prefix,
                 include_raw=not args.skip_raw,
+                explain=args.explain or bool(args.page),
+                explain_page=args.page or "",
             )
     except ValueError as exc:
         print(f"error: --as-of {args.as_of!r} is not a date: {exc}", file=sys.stderr)
@@ -3146,6 +3150,8 @@ def cmd_query(args: argparse.Namespace) -> int:
             include_historical=args.include_historical,
             path_prefix=args.path_prefix,
             include_raw=not args.skip_raw,
+            explain=args.explain or bool(args.page),
+            explain_page=args.page or "",
         )
     except ValueError as exc:
         print(f"error: --as-of {args.as_of!r} is not a date: {exc}", file=sys.stderr)
@@ -3157,6 +3163,10 @@ def cmd_query(args: argparse.Namespace) -> int:
             print(json.dumps(result))
     else:
         _print_query(result)
+        if result.get("explain"):
+            from obsidian_wiki.explain import render_query_explain
+
+            print(render_query_explain(result["explain"]))
     return 0
 
 
@@ -4493,16 +4503,28 @@ def cmd_recall(args: argparse.Namespace) -> int:
     if vault is None:
         return 1
     try:
+        trace: dict = {} if args.explain else None
         brief = recall_brief(
             vault,
             prompt,
             max_notes=args.max_notes,
             max_chars=args.max_chars,
             include_raw=not args.skip_raw,
+            explain=trace,
         )
     except ContextError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if trace is not None:
+        from obsidian_wiki.explain import render_recall_explain
+
+        if args.json:
+            print(json.dumps({"brief": brief, "explain": trace}, indent=2 if args.pretty else None))
+        else:
+            if brief:
+                print(brief)
+            print(render_recall_explain(trace))
+        return 0
     if brief:
         print(brief)
     return 0
@@ -4646,6 +4668,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-historical",
         action="store_true",
         help="also rank pages whose valid_until has passed",
+    )
+    gq.add_argument(
+        "--explain",
+        action="store_true",
+        help="add an `explain` object: the terms, the scope, how each ranked page scored, and which gate kept the rest out",
+    )
+    gq.add_argument(
+        "--page",
+        metavar="PAGE",
+        default="",
+        help="account for this one page (path or stem): its place in the result, or the rule that kept it out; "
+             "implies --explain",
     )
     gq.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     _add_decision_flags(gq)
@@ -5139,6 +5173,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also rank pages whose valid_until has passed",
     )
+    qq.add_argument(
+        "--explain",
+        action="store_true",
+        help="also say why: the terms, the scope, how each ranked page scored, and which gate kept the rest out",
+    )
+    qq.add_argument(
+        "--page",
+        metavar="PAGE",
+        default="",
+        help="account for this one page (path or stem): its place in the result, or the rule that kept it out; "
+             "implies --explain",
+    )
     qq.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     qq.set_defaults(func=cmd_query)
 
@@ -5502,6 +5548,13 @@ need quoting: query="how do transformers work".""",
         dest="skip_raw",
         help="restrict the search to distilled pages, leaving the rough notes under _raw/ out",
     )
+    rc.add_argument(
+        "--explain",
+        action="store_true",
+        help="also say why: the terms, every page that matched a term with its points, the gate it met or failed",
+    )
+    rc.add_argument("--json", action="store_true", help="emit the brief and the explanation as JSON")
+    rc.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     rc.set_defaults(func=cmd_recall)
 
     return p

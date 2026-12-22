@@ -200,24 +200,34 @@ def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 
 
-def _distinct_reading_list(candidates: list[dict], limit: int) -> list[str]:
+def _distinct_reading_list(
+    candidates: list[dict], limit: int, reasons: dict[str, str] | None = None
+) -> list[str]:
     """Fill reading slots with distinct bodies, preserving score order.
 
     Ranked candidates remain unchanged: a duplicate can still be the right
     answer. Only the pages the agent is asked to open are filtered, and the
-    next different candidate takes a duplicate's slot.
+    next different candidate takes a duplicate's slot. ``reasons`` (what
+    ``query --explain`` reads) collects why a candidate that was not read
+    stayed out: a body already listed, or no slot left.
     """
-    seen: set[str] = set()
+    listed_by_body: dict[str, str] = {}
     reading: list[str] = []
     for candidate in candidates:
         fingerprint = candidate.get("body_fingerprint") or candidate["page"]
-        if fingerprint in seen:
+        if fingerprint in listed_by_body:
+            if reasons is not None:
+                reasons[candidate["page"]] = (
+                    f"same body as {listed_by_body[fingerprint]}, which is listed instead")
             continue
-        seen.add(fingerprint)
+        if len(reading) >= limit:
+            if reasons is not None:
+                reasons[candidate["page"]] = f"beyond the reading limit ({limit})"
+            continue
+        listed_by_body[fingerprint] = candidate["page"]
         reading.append(candidate["page"])
-        if len(reading) == limit:
-            break
     return reading
+
 
 _TIER_WEIGHT = {"core": 1.3, "supporting": 1.0, "peripheral": 0.7}
 
@@ -232,7 +242,7 @@ def _score(slug: str, entry: dict, terms: list[str]) -> float:
 def _matched_terms(entry: dict, terms: list[str]) -> set[str]:
     """The query terms this page actually matched (title / tags / summary).
 
-    Two pages that share a matched term are competing for the same question;
+    Two pages who share a matched term are competing for the same question;
     two pages that match disjoint terms are just both in the index.
     """
     title_lower = entry["title"].lower()
@@ -256,9 +266,16 @@ def _matched_terms(entry: dict, terms: list[str]) -> set[str]:
     return hits
 
 
-def _score_detail(slug: str, entry: dict, terms: list[str]) -> tuple[float, set[str]]:
-    score = 0.0
-    matched: set[str] = set()
+def _score_parts(slug: str, entry: dict, terms: list[str]) -> dict[str, Any]:
+    """One page's score, term by term: the one computation the answer and its explanation share.
+
+    ``hits`` names the field each matched term was found in and what that was
+    worth; ``base`` is their sum, before the degree bonus and the tier weight.
+    No body is read here. A page is found through its title, tags and summary
+    alone, which is the first thing to check when a page that clearly covers
+    the question does not show up.
+    """
+    hits: list[dict[str, Any]] = []
     title_lower = entry["title"].lower()
     summary_lower = entry["summary"].lower()
     tags_lower = [t.lower() for t in entry["tags"]]
@@ -268,14 +285,11 @@ def _score_detail(slug: str, entry: dict, terms: list[str]) -> tuple[float, set[
             # CJK runs have no word boundaries (`\b` never fires between two
             # ideographs), so a CJK term is matched anywhere it occurs.
             if t in title_lower:
-                score += 6.0
-                matched.add(t)
+                hits.append({"term": t, "field": "title", "points": 6.0})
             elif any(t in tag for tag in tags_lower):
-                score += 4.0
-                matched.add(t)
+                hits.append({"term": t, "field": "tags", "points": 4.0})
             elif t in summary_lower:
-                score += 2.0
-                matched.add(t)
+                hits.append({"term": t, "field": "summary", "points": 2.0})
             continue
         # Prefix word-boundary match: `\b{t}` rather than a bare substring, so
         # a short function word ("ich", "den") can't hit inside an unrelated
@@ -283,25 +297,37 @@ def _score_detail(slug: str, entry: dict, terms: list[str]) -> tuple[float, set[
         # kept so inflected/plural forms ("Tags" vs "tag") still match.
         pattern = re.compile(rf"\b{re.escape(t)}")
         if t == slug or t == title_lower:
-            score += 10.0
-            matched.add(t)
+            hits.append({"term": t, "field": "exact", "points": 10.0})
         elif pattern.search(title_lower):
-            score += 6.0
-            matched.add(t)
+            hits.append({"term": t, "field": "title", "points": 6.0})
         elif any(pattern.search(tag) for tag in tags_lower):
-            score += 4.0
-            matched.add(t)
+            hits.append({"term": t, "field": "tags", "points": 4.0})
         elif pattern.search(summary_lower):
-            score += 2.0
-            matched.add(t)
+            hits.append({"term": t, "field": "summary", "points": 2.0})
+    base = 0.0
+    for hit in hits:
+        base += hit["points"]
+    degree = len(entry["in_links"]) + len(entry["out_links"])
+    tier_weight = _TIER_WEIGHT.get(entry.get("tier", "supporting"), 1.0)
+    # Degree bonus only when at least one term matched: prevents degree noise
+    # from surfacing irrelevant pages.
+    bonus = min(degree * 0.1, 2.0) if base > 0 else 0.0
+    score = (base + bonus) * tier_weight if base > 0 else 0.0
+    return {
+        "hits": hits,
+        "base": base,
+        "degree": degree,
+        "degree_bonus": bonus,
+        "tier": entry.get("tier", "supporting"),
+        "tier_weight": tier_weight,
+        "score": score,
+        "matched": {hit["term"] for hit in hits},
+    }
 
-    if score > 0:
-        # Degree bonus only when at least one term matched — prevents degree
-        # noise from surfacing irrelevant pages
-        degree = len(entry["in_links"]) + len(entry["out_links"])
-        score += min(degree * 0.1, 2.0)
-        score *= _TIER_WEIGHT.get(entry.get("tier", "supporting"), 1.0)
-    return score, matched
+
+def _score_detail(slug: str, entry: dict, terms: list[str]) -> tuple[float, set[str]]:
+    parts = _score_parts(slug, entry, terms)
+    return parts["score"], parts["matched"]
 
 
 def current_pages(index: dict[str, dict], as_of: Any = None) -> dict[str, dict]:
@@ -320,6 +346,7 @@ def rank_candidates(
     index: dict[str, dict],
     terms: list[str],
     top_n: int = 8,
+    trace: dict[str, Any] | None = None,
 ) -> list[dict]:
     scored = [
         {
@@ -336,10 +363,61 @@ def rank_candidates(
     ]
     for candidate in scored:
         candidate["matched_terms"] = _matched_terms(index[candidate["slug"]], terms)
-    return [c for c in _order_candidates(scored)[:top_n] if c["score"] > 0]
+    demotions: dict[str, float] = {}
+    ordered = _order_candidates(scored, demotions)
+    if trace is not None:
+        _trace_ranking(trace, ordered, index, terms, top_n, demotions)
+    return [c for c in ordered[:top_n] if c["score"] > 0]
 
 
-def _order_candidates(scored: list[dict]) -> list[dict]:
+# How many ranked pages `--explain` spells out; the rest are only counted.
+_EXPLAIN_ROWS = 24
+
+
+def _trace_ranking(
+    trace: dict[str, Any],
+    ordered: list[dict],
+    index: dict[str, dict],
+    terms: list[str],
+    top_n: int,
+    demotions: dict[str, float],
+) -> None:
+    """Record how each scored page got its place, from the computation the answer was built from.
+
+    ``rows`` describe the first pages in their final order; ``ranked`` holds
+    the rank of every scored page, so `--page` can speak about one that was
+    cut. The score is taken apart, never rebuilt: the parts come from the same
+    function that produced it.
+    """
+    trace["scored_pages"] = len(ordered)
+    trace["top_n"] = top_n
+    trace["ranked"] = {
+        candidate["page"]: {"rank": position, "score": candidate["score"], "in_top": position <= top_n}
+        for position, candidate in enumerate(ordered, start=1)
+    }
+    rows = []
+    for candidate in ordered[:_EXPLAIN_ROWS]:
+        parts = _score_parts(candidate["slug"], index[candidate["slug"]], terms)
+        place = trace["ranked"][candidate["page"]]
+        rows.append({
+            "rank": place["rank"],
+            "page": candidate["page"],
+            "title": candidate["title"],
+            "score": place["score"],
+            "base": parts["base"],
+            "degree": parts["degree"],
+            "tier": candidate["tier"],
+            "tier_weight": parts["tier_weight"],
+            "hits": parts["hits"],
+            "matched": sorted(candidate["matched_terms"]),
+            "raw": candidate["page"].startswith("_raw/"),
+            "demoted_from": demotions.get(candidate["page"]),
+            "in_top": place["in_top"],
+        })
+    trace["rows"] = rows
+
+
+def _order_candidates(scored: list[dict], demotions: dict[str, float] | None = None) -> list[dict]:
     """Sort scored candidates, keeping distilled pages ahead of their evidence.
 
     A `_raw/` note is evidence for where a detail lives, never the distilled
@@ -353,6 +431,9 @@ def _order_candidates(scored: list[dict]) -> list[dict]:
     lives nowhere else. Measured on a 14-case real-vault gold set this lifts
     recall@1 from 0.714 to 0.786 and MRR from 0.857 to 0.893 while recall@3
     stays at 1.000; a flat raw penalty traded recall@3 away for the same gain.
+
+    ``demotions`` collects the score each raw candidate had before it was
+    tucked under a distilled page.
     """
     scored = [c for c in scored if c["score"] > 0]
     distilled = [c for c in scored if not c["page"].startswith("_raw/")]
@@ -362,9 +443,14 @@ def _order_candidates(scored: list[dict]) -> list[dict]:
     ordered = []
     for candidate in scored:
         if best_distilled > 0 and candidate["page"].startswith("_raw/"):
+            before = candidate["score"]
             candidate = demote_raw_candidate(candidate, distilled)
+            if demotions is not None and candidate["score"] != before:
+                demotions[candidate["page"]] = before
         ordered.append(candidate)
     return _sort_candidates(ordered)
+
+
 def _sort_candidates(scored: list[dict]) -> list[dict]:
     return sorted(scored, key=lambda x: (-x["score"], -x["in_degree"]))
 
@@ -537,14 +623,18 @@ def _cjk_bigrams(word: str) -> list[str]:
     return grams
 
 
-def classify_query(question: str) -> tuple[str, list[str]]:
+def classify_query(
+    question: str, report: dict[str, Any] | None = None
+) -> tuple[str, list[str]]:
     """Return (answer_type, extracted_terms).
 
     answer_type: "path" | "impact" | "bridges" | "hubs" | "clusters"
                  | "surprising" | "gap" | "list" | "direct"
 
      CJK text has no spaces to split on, so CJK runs are extracted as
-     character bigrams.
+     character bigrams. ``report`` (for direct questions) lists every word
+     of the question and what became of it: the terms it yielded, or why it
+     was dropped.
     """
     m = _PATH_PATTERNS.search(question)
     if m:
@@ -571,15 +661,25 @@ def classify_query(question: str) -> tuple[str, list[str]]:
 
     # Default: extract meaningful terms (drop stop words); CJK runs yield bigrams,
     # since an unsegmented Chinese sentence is one "word" to str.split().
+    # `report` (what `--explain` reads) says what became of every word.
     terms = []
     for raw in question.split():
         word = raw.strip(_TERM_PUNCT)
         if not word:
             continue
-        if _cjk_bigrams(word):
-            terms.extend(_cjk_bigrams(word))
-        elif word.lower() not in _STOP_WORDS and len(word) > 2:
+        grams = _cjk_bigrams(word)
+        if grams:
+            terms.extend(grams)
+            seen: dict[str, Any] = {"word": word, "terms": list(grams)}
+        elif word.lower() in _STOP_WORDS:
+            seen = {"word": word, "dropped": "a stop word"}
+        elif len(word) <= 2:
+            seen = {"word": word, "dropped": "shorter than 3 letters"}
+        else:
             terms.append(word)
+            seen = {"word": word, "terms": [word]}
+        if report is not None:
+            report.setdefault("words", []).append(seen)
     return "direct", terms
 
 
@@ -754,11 +854,13 @@ def query(
     include_historical: bool = False,
     path_prefix: str = "",
     include_raw: bool = True,
+    explain: bool = False,
+    explain_page: str = "",
 ) -> dict[str, Any]:
     index = build_index(vault, include_raw=include_raw)
     prefix = path_prefix.strip().strip("/")
     if not index:
-        return {
+        result: dict[str, Any] = {
             "scope": {"path_prefix": prefix or None, "searched": 0, "indexed": 0},
             "answer_type": "direct",
             "candidates": [],
@@ -774,8 +876,20 @@ def query(
             },
             "note": "Vault appears empty.",
         }
+        if explain:
+            result["explain"] = _explain_result(
+                question=question, answer_type="direct", report={}, terms=[], vault=vault,
+                index={}, current={}, retrievable={}, prefix=prefix, include_raw=include_raw,
+                trace={"rows": [], "ranked": {}, "scored_pages": 0, "top_n": top_n},
+                required_matches=0, strong_pages=set(), candidates=[], reading_limit=0,
+                should_read=[], reading_skipped={}, graph_answer=None, index_only=True,
+                page=explain_page,
+                why_index_only="the vault has no page to search",
+            )
+        return result
 
-    answer_type, terms = classify_query(question)
+    report: dict[str, Any] = {}
+    answer_type, terms = classify_query(question, report)
     terms = list(dict.fromkeys(terms))
     # Hubs, bridges, impact and path questions walk the whole graph, so with a folder
     # scope they would hand back pages from outside it. Scoped queries are ranked search only.
@@ -844,7 +958,9 @@ def query(
         if graph_answer is None:
             answer_type = "direct"   # couldn't resolve the subject — fall back
 
-    candidates = rank_candidates(retrievable, terms, top_n=top_n)
+    # `trace` is what `--explain` reads: the ranking records itself while it runs.
+    trace: dict[str, Any] | None = {} if explain else None
+    candidates = rank_candidates(retrievable, terms, top_n=top_n, trace=trace)
 
     # Structural answers are computed from the graph. A lexical summary is
     # retrieval metadata, not proof that a multi-term question is answered:
@@ -858,6 +974,8 @@ def query(
         if len(c.get("matched_terms") or ()) >= required_matches
     }
     should_read: list[str] = []
+    reading_skipped: dict[str, str] = {}
+    limit = 0
     if not index_only:
         reading_candidates = [c for c in candidates if c["page"] in strong_pages]
         if path_result:
@@ -868,10 +986,10 @@ def query(
                 by_page[page] for page in path_result if page in by_page
             )
         limit = max_should_read + (2 if path_result else 0)
-        should_read = _distinct_reading_list(reading_candidates, limit)
+        should_read = _distinct_reading_list(reading_candidates, limit, reading_skipped if explain else None)
     index_only = graph_answer is not None or (bool(candidates) and not should_read)
 
-    return {
+    result = {
         # What this answer searched, so an agent can tell "nothing there" from "looked in the wrong place".
         "scope": {"path_prefix": prefix or None, "searched": len(retrievable), "indexed": len(index)},
         "answer_type": answer_type,
@@ -901,3 +1019,209 @@ def query(
             "query_terms": terms,
         },
     }
+    if explain:
+        why_index_only = None
+        if graph_answer is not None:
+            why_index_only = f"a structural answer ({answer_type}): read from the graph, no page is opened"
+        elif candidates and not should_read:
+            why_index_only = (
+                f"no candidate matched as many distinct terms as should_read requires ({required_matches})"
+            )
+        result["explain"] = _explain_result(
+            question=question, answer_type=answer_type, report=report, terms=terms, vault=vault,
+            index=index, current=current, retrievable=retrievable, prefix=prefix,
+            include_raw=include_raw, trace=trace, required_matches=required_matches,
+            strong_pages=strong_pages, candidates=candidates, reading_limit=limit,
+            should_read=should_read, reading_skipped=reading_skipped, graph_answer=graph_answer,
+            index_only=index_only, page=explain_page, why_index_only=why_index_only,
+        )
+    return result
+
+
+_TERMS_NOTE = (
+    "CJK runs match as character bigrams; a body is never scored, so a page is found "
+    "through its title, tags and summary alone"
+)
+
+
+def _explain_result(
+    *,
+    question: str,
+    answer_type: str,
+    report: dict[str, Any],
+    terms: list[str],
+    vault: Path,
+    index: dict[str, dict],
+    current: dict[str, dict],
+    retrievable: dict[str, dict],
+    prefix: str,
+    include_raw: bool,
+    trace: dict[str, Any],
+    required_matches: int,
+    strong_pages: set[str],
+    candidates: list[dict],
+    reading_limit: int,
+    should_read: list[str],
+    reading_skipped: dict[str, str],
+    graph_answer: dict[str, Any] | None,
+    index_only: bool,
+    page: str,
+    why_index_only: str | None,
+) -> dict[str, Any]:
+    """Why this answer came out as it did: the terms, the scope, the ranking, the gates, the reading list.
+
+    Everything here was recorded by the code that produced the answer. An
+    explanation rebuilt afterwards could describe a different ranking than
+    the one the caller got.
+    """
+    rows = []
+    for row in trace.get("rows", []):
+        name = row["page"]
+        if name in should_read:
+            outcome, detail = "read", f"position {should_read.index(name) + 1} of should_read"
+        elif graph_answer is not None:
+            outcome, detail = "not read", "structural answer: no page is opened"
+        elif name in reading_skipped:
+            outcome, detail = "not read", reading_skipped[name]
+        elif not row["in_top"]:
+            outcome, detail = "not read", f"rank {row['rank']}, below the top {trace['top_n']} (--top)"
+        else:
+            outcome, detail = "not read", (
+                f"matches only {len(row['matched'])} term{'s' if len(row['matched']) != 1 else ''}; "
+                f"should_read requires at least {required_matches}"
+            )
+        rows.append({**row, "score": round(row["score"], 2), "outcome": outcome, "outcome_detail": detail})
+    words = report.get("words") or []
+    explain: dict[str, Any] = {
+        "question": question,
+        "answer_type": answer_type,
+        "terms": {
+            "used": list(terms),
+            "words": words,
+            "dropped": [{"word": word["word"], "why": word["dropped"]} for word in words if "dropped" in word],
+            "note": _TERMS_NOTE,
+        },
+        "scope": {
+            "indexed": len(index),
+            "retrievable": len(current),
+            "historical_excluded": len(index) - len(current),
+            "path_prefix": prefix or None,
+            "searched": len(retrievable),
+            "raw_included": include_raw,
+        },
+        "ranking": {
+            "scored_pages": trace.get("scored_pages", 0),
+            "top_n": trace.get("top_n", 0),
+            "rows": rows,
+        },
+        "gates": {
+            "terms_required": required_matches,
+            "strong_pages": sorted(strong_pages),
+            "index_only": index_only,
+            "why_index_only": why_index_only,
+        },
+        "reading": {
+            "limit": reading_limit or None,
+            "list": list(should_read),
+            "skipped": [{"page": name, "reason": reason} for name, reason in reading_skipped.items()],
+        },
+    }
+    if page:
+        explain["page"] = _explain_page(
+            page, vault=vault, index=index, current=current, retrievable=retrievable, prefix=prefix,
+            include_raw=include_raw, terms=terms, trace=trace, required_matches=required_matches,
+            should_read=should_read, reading_skipped=reading_skipped, graph_answer=graph_answer,
+        )
+    return explain
+
+
+def _explain_page(
+    ref: str,
+    *,
+    vault: Path,
+    index: dict[str, dict],
+    current: dict[str, dict],
+    retrievable: dict[str, dict],
+    prefix: str,
+    include_raw: bool,
+    terms: list[str],
+    trace: dict[str, Any],
+    required_matches: int,
+    should_read: list[str],
+    reading_skipped: dict[str, str],
+    graph_answer: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Account for one page: why it is in the answer, or which rule kept it out.
+
+    The rules are checked in the order the query applies them, so the first
+    one that applies is the reason, not the most interesting one.
+    """
+    wanted = ref.strip().strip("/").replace("\\", "/")
+    slug = next((s for s, e in index.items() if e["path"] in (wanted, wanted + ".md")), None)
+    if slug is None:
+        stem = Path(wanted).name.removesuffix(".md").lower()
+        slug = next((s for s, e in index.items() if Path(e["path"]).stem.lower() == stem), None)
+    verdict: dict[str, Any] = {"ref": ref, "page": index[slug]["path"] if slug else None,
+                               "verdict": "", "detail": ""}
+    if slug is None:
+        verdict["verdict"] = "not indexed"
+        target = vault / (wanted if wanted.endswith(".md") else wanted + ".md")
+        if wanted.startswith("_raw/") and not include_raw:
+            verdict["detail"] = "rough notes under _raw/ are left out of this search (--skip-raw)"
+        elif any(part in SKIP_DIRS for part in Path(wanted).parts):
+            verdict["detail"] = "a folder the index does not read"
+        elif target.is_file():
+            verdict["detail"] = (
+                "the file is in the vault but the index does not take it for a page "
+                "(see `obsidian-wiki lint`)"
+            )
+        else:
+            verdict["detail"] = "no page of that name in the vault"
+        return verdict
+    entry = index[slug]
+    if slug not in current:
+        fields = _temporal_fields(entry)
+        until = fields.get("valid_until")
+        by = fields.get("superseded_by")
+        because = f"superseded by {by}" if by else (f"valid until {until}" if until else "no longer current")
+        verdict["verdict"] = "historical"
+        verdict["detail"] = (
+            f"its claims no longer hold today ({because}); --include-historical or --as-of DATE brings it back"
+        )
+        return verdict
+    if slug not in retrievable:
+        verdict["verdict"] = "out of scope"
+        verdict["detail"] = f"outside the folder --path-prefix {prefix}/ limits the search to"
+        return verdict
+    parts = _score_parts(slug, entry, terms)
+    verdict.update(score=round(parts["score"], 2), hits=parts["hits"],
+                   matched=sorted(_matched_terms(entry, terms)))
+    place = trace.get("ranked", {}).get(entry["path"])
+    if place is None:
+        verdict["verdict"] = "no match"
+        verdict["detail"] = (
+            "none of the query terms occur in its title, tags or summary; a body is never scored, "
+            "so the words have to be in the summary for the page to be found"
+        )
+        return verdict
+    verdict["rank"] = place["rank"]
+    name = entry["path"]
+    if name in should_read:
+        verdict["verdict"] = "read"
+        verdict["detail"] = f"position {should_read.index(name) + 1} of should_read"
+    elif graph_answer is not None:
+        verdict["verdict"] = "not read"
+        verdict["detail"] = "structural answer: no page is opened"
+    elif name in reading_skipped:
+        verdict["verdict"] = "not read"
+        verdict["detail"] = reading_skipped[name]
+    elif not place["in_top"]:
+        verdict["verdict"] = "cut"
+        verdict["detail"] = f"below the top {trace['top_n']} (--top); raise --top to see it among the candidates"
+    else:
+        verdict["verdict"] = "not read"
+        verdict["detail"] = (
+            f"matches only {len(verdict['matched'])} term{'s' if len(verdict['matched']) != 1 else ''}; "
+                f"should_read requires at least {required_matches}"
+        )
+    return verdict
