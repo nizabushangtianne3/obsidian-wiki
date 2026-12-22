@@ -487,45 +487,17 @@ def write_pages(
 ) -> BulkWriteResult:
     """Write several pages in one call. Everything is checked before anything is written.
 
-    A bad path, a duplicate in the batch, or an `upsert=false` page that already
+    A bad path, a duplicate in the batch, or an `upsert=False` page that already
     exists rejects the whole batch with nothing written. Run `memory_sync` once after.
     """
-    if not pages or len(pages) > MAX_BULK_PAGES:
-        raise HTTPException(400, f"send 1 to {MAX_BULK_PAGES} pages per call")
-    pages = [_to_data(page) for page in pages]
-    # The caller's intent per page, captured before the hooks run. Same reason as
-    # in `write_page`: the hooks resolve omitted fields against disk outside the
-    # lock, and a batch of 50 makes that window much longer than a single write.
-    requested = [_requested_metadata(page) for page in pages]
-    # Hooks run first and outside the lock (each may take seconds); one rejection or failure
-    # rejects the whole batch before anything is written, like every other check here.
-    hooked = []
-    for page in pages:
-        hooked.append(_write_hook_for_page(page))
-    pages = hooked
-    plan, seen = [], set()
-    # Checked under the same lock as the writes, so no in-process writer can slip a page in
-    # between the check and the write and abort the batch halfway. (An editor outside the
-    # server still can; that one is unavoidable.)
-    with _VAULT_WRITE_LOCK:
-        for page in pages:
-            rel = _write_target(page.title, page.category, page.path)
-            target = _resolve(rel)
-            if rel in seen:
-                raise HTTPException(400, f"two pages in this batch write {rel}")
-            seen.add(rel)
-            if target.exists() and not page.upsert:
-                raise HTTPException(409, f"page already exists: {rel}")
-            plan.append((rel, target, page))
-        if len(plan) != len(requested):
-            raise HTTPException(500, "internal: batch plan and request order diverged")
-        written = [
-            _write_page_locked(rel, target, page.title, page.category, page.content,
-                               tags=want.tags, sources=want.sources, summary=want.summary,
-                               upsert=page.upsert, path=page.path)
-            for (rel, target, page), want in zip(plan, requested)
-        ]
-    return BulkWriteResult(written=[_to_model(WriteResultData(**result)) for result in written],
+    from obsidian_wiki.page_writer import WriteRejected, write_pages as _write_pages
+
+    try:
+        written = _write_pages([_to_data(page) for page in pages])
+    except WriteRejected as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return BulkWriteResult(written=[_to_model(WriteResultData(result.path, result.created, result.updated,
+                                                warnings=list(result.warnings))) for result in written],
                            count=len(written))
 
 

@@ -3538,32 +3538,30 @@ def cmd_memory(args: argparse.Namespace) -> int:
             if not isinstance(items, list):
                 print("error: --from-json must be a JSON array of page objects", file=sys.stderr)
                 return 1
-            from fastapi import HTTPException
-            _server = _vault_bound_module("obsidian_wiki.server", "server", vault, "memory write-many")
-            if isinstance(_server, str):
-                print(_server, file=sys.stderr)
+            # Core-only on purpose: `page_writer.write_pages` holds the logic so
+            # this door imports without the `[server]` extra — which is exactly
+            # what a core-only install lacks, and CI runs the suite that way.
+            _writer = _vault_bound_module("obsidian_wiki.page_writer", "page_writer", vault, "memory write-many")
+            if isinstance(_writer, str):
+                print(_writer, file=sys.stderr)
                 return 1
-            from obsidian_wiki.page_writer import PageWrite, WriteRejected
-            from obsidian_wiki.server import write_pages
 
             try:
-                pages = [PageWrite(**item) for item in items]  # a dataclass: a missing or unknown field raises TypeError
-                result = write_pages(pages)
-            except WriteRejected as exc:
+                pages = [_writer.PageWrite(**item) for item in items]  # a dataclass: a missing or unknown field raises TypeError
+                written = _writer.write_pages(pages)
+            except _writer.WriteRejected as exc:
                 print(f"error: {exc.detail}", file=sys.stderr)
                 return 1
-            except HTTPException as exc:
-                print(f"error: {exc.detail}", file=sys.stderr)
-                return 1
-            except Exception as exc:  # pydantic ValidationError, TypeError on a non-object item
+            except Exception as exc:  # TypeError on a missing/unknown field, OSError
                 print(f"error: {exc}", file=sys.stderr)
                 return 1
-            payload = {"written": [w.model_dump() for w in result.written], "count": result.count}
-            lines = [f"wrote {result.count} page(s)"]
-            for w in result.written:
+            from dataclasses import asdict as _asdict
+            payload = {"written": [_asdict(w) for w in written], "count": len(written)}
+            lines = [f"wrote {len(written)} page(s)"]
+            for w in written:
                 lines.append(f"  {w.path}")
             if not args.no_sync:
-                mem.sync_memory(vault, "WRITE_MANY", {"count": result.count}, max_words=args.max_words)
+                mem.sync_memory(vault, "WRITE_MANY", {"count": len(written)}, max_words=args.max_words)
                 lines.append("index: rebuilt (memory_sync)")
             else:
                 lines.append("index: NOT rebuilt — run `obsidian-wiki memory sync`")

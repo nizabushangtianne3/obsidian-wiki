@@ -205,6 +205,56 @@ def write_page(
     return WriteResult(**written)
 
 
+#: Upper bound on one `write_pages` call. Matches the MCP tool's contract.
+MAX_BULK_PAGES = 50
+
+
+def write_pages(pages: "list[PageWrite]") -> list[WriteResult]:
+    """Write several pages, all-or-nothing: every check runs before the first byte.
+
+    A bad path, a duplicate in the batch, or an `upsert=False` page that already
+    exists raises `WriteRejected` with nothing written. Hooks run first and
+    outside the lock, like `write_page`; the path checks and the writes share
+    one lock so no in-process writer can slip a page in between the check and
+    the write and abort the batch halfway. (An editor outside this process still
+    can; that one is unavoidable.)
+
+    Lives here, not in `server`, for the same reason `write_page` does: the CLI
+    `memory write-many` is the fallback for when the MCP server is absent, and
+    that fallback must import on a core-only install — which is exactly the
+    install that cannot have the `[server]` extra.
+    """
+    if not pages or len(pages) > MAX_BULK_PAGES:
+        raise WriteRejected(400, f"send 1 to {MAX_BULK_PAGES} pages per call")
+    # The caller's intent per page, captured before the hooks run: the hooks
+    # resolve omitted fields against disk outside the lock, and a batch of 50
+    # makes that window much longer than a single write.
+    requested = [_requested_metadata(page) for page in pages]
+    hooked = []
+    for page in pages:
+        hooked.append(_write_hook_for_page(page))
+    pages = hooked
+    plan, seen = [], set()
+    with _VAULT_WRITE_LOCK:
+        for page in pages:
+            rel = _write_target(page.title, page.category, page.path)
+            target = _resolve(rel)
+            if rel in seen:
+                raise WriteRejected(400, f"two pages in this batch write {rel}")
+            seen.add(rel)
+            if target.exists() and not page.upsert:
+                raise WriteRejected(409, f"page already exists: {rel}")
+            plan.append((rel, target, page))
+        if len(plan) != len(requested):
+            raise WriteRejected(500, "internal: batch plan and request order diverged")
+        return [
+            WriteResult(**_write_page_locked(rel, target, page.title, page.category, page.content,
+                                            tags=want.tags, sources=want.sources, summary=want.summary,
+                                            upsert=page.upsert, path=page.path))
+            for (rel, target, page), want in zip(plan, requested)
+        ]
+
+
 def _requested_metadata(page: "PageWrite") -> "PageWrite":
     """What the caller asked for, with omitted fields left as `None`.
 

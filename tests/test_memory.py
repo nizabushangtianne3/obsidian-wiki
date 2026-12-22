@@ -1170,28 +1170,28 @@ def test_cli_write_many_is_all_or_nothing(vault: Path) -> None:
 
 
 def test_cli_write_many_refuses_when_server_is_bound_to_another_vault(vault: Path, monkeypatch, capsys) -> None:
-    """Same guard as `memory write`: `server.VAULT` is bound at first import.
+    """Same guard as `memory write`: `page_writer.VAULT` is bound at first import.
 
     A probe that skipped this wrote four pages to C:\vault on the developer's
     machine while printing the requested vault's paths — the error is silent
     because the paths in the output come from the request, not from the write.
-    In-process on purpose: a subprocess imports `server` fresh and the guard
+    In-process on purpose: a subprocess imports the module fresh and the guard
     has nothing to catch.
     """
     import json as _json
 
-    from obsidian_wiki import cli, server
+    from obsidian_wiki import cli, page_writer
 
     other = vault.parent / "other-vault"
     other.mkdir(exist_ok=True)
-    monkeypatch.setattr(server, "VAULT", other)
+    monkeypatch.setattr(page_writer, "VAULT", other)
     monkeypatch.setattr("sys.stdin", type("S", (), {"read": lambda self: _json.dumps([{"title": "A", "category": "concepts", "content": "a"}])})())
 
     rc = cli.main(["memory", "write-many", "--vault", str(vault)])
 
     assert rc == 1
     err = capsys.readouterr().err
-    assert "refused" in err and "server is already bound" in err
+    assert "refused" in err and "page_writer is already bound" in err
     assert not (vault / "concepts" / "a.md").exists()
     assert not (other / "concepts" / "a.md").exists()
 def test_cli_forget_exits_one_when_nothing_was_removed(vault: Path) -> None:
