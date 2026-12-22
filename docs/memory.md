@@ -248,6 +248,8 @@ The Dockerized server exposes the same surface, so an agent that reaches the vau
 
 `memory_sync` returns **409** on an unmigrated vault rather than clobbering it, matching the CLI's refusal. Page writes through the API now go through the shared writer too, so they produce the same parseable log line as every other operation.
 
+An update keeps every header key it is not asked about: tags, sources and summary when they are omitted, and `lifecycle`, `base_confidence`, `superseded_by`, `aliases` or any other key always — only a complete document sent with `path` replaces the page wholesale. A complete document sent without `path` has its header merged into the generated one instead of being left in the body as a second frontmatter block (lint fails such a page: its real fields are invisible to every reader).
+
 ## For skill authors
 
 If your skill writes to the vault, end it with `memory sync`. If it only reads, the **only** write you may perform is the log line:

@@ -93,11 +93,12 @@ def _write_hook_for_page(page: "PageWrite") -> "PageWrite":
     if not (page.path and FRONTMATTER_RE.match(page.content)):
         supplied = None
         if not page.path and FRONTMATTER_RE.match(page.content):
-            # A body-only write whose body starts with its own frontmatter. The
-            # body stays byte-for-byte (that is the body-only contract), but an
-            # agent that sent a whole document clearly meant its tags, sources
-            # and summary to describe the page: reuse them for the generated
-            # block instead of writing an empty one that hides the page from search.
+            # A body-only write whose content is a whole document. The body
+            # after its header stays byte-for-byte (that is the body-only
+            # contract), and an agent that sent a document clearly meant its
+            # tags, sources and summary to describe the page: reuse them for
+            # the generated block that takes the header's place, instead of
+            # writing an empty one that hides the page from search.
             supplied = parse_frontmatter(split_frontmatter(page.content)[0])
         tags = page.tags if page.tags is not None else _listed(supplied, "tags")
         sources = page.sources if page.sources is not None else _listed(supplied, "sources")
@@ -294,8 +295,18 @@ def _write_page_locked(rel, target, title, category, content, *, tags, sources, 
         return _store_page(rel, target, title, content,
                            created=str(metadata.get("created") or ""),
                            updated=str(metadata.get("updated") or ""))
+    supplied_front = ""
+    if not path and FRONTMATTER_RE.match(content):
+        # A whole document sent without `path`. Its header is not body text:
+        # kept verbatim it becomes a second frontmatter block under the
+        # generated one, hiding the page's fields from every reader (lint's
+        # `nested_frontmatter`). Lift it instead — the keys the generated block
+        # does not write are carried into it — and write the body that follows.
+        supplied_front, content = split_frontmatter(content)
+        content = content.lstrip("\r\n")
     tags, sources, summary = _carry_over_metadata(target, tags, sources, summary)
-    document, created, updated = _generated_page(title, category, content, tags, sources, summary, target)
+    document, created, updated = _generated_page(title, category, content, tags, sources, summary, target,
+                                                  supplied_front)
     return _store_page(rel, target, title, document, created=created, updated=updated)
 
 
@@ -347,18 +358,61 @@ def _carry_over_metadata(target: Path, tags, sources, summary) -> tuple[list[str
     return list(tags or []), list(sources or []), summary or ""
 
 
-def _generated_page(title, category, content, tags, sources, summary, target) -> tuple[str, str, str]:
+#: The keys this module writes itself on every generated page. Anything else in
+#: a header — lifecycle, base_confidence, superseded_by, aliases, a nested
+#: provenance map — was put there by the tools and people that own it, and an
+#: update that does not name it must leave it on the page.
+_MANAGED_KEYS = frozenset({"title", "category", "tags", "sources", "summary", "created", "updated"})
+
+
+def _unmanaged_blocks(front: str) -> list[tuple[str, str]]:
+    """``(key, text)`` for every entry of a frontmatter block this module does
+    not write, its text verbatim.
+
+    A top-level line starts an entry; indented and blank lines below it belong
+    to it, so a nested mapping or a block list survives byte-for-byte. A
+    top-level line with no key (a comment) is an entry of its own.
+    """
+    blocks: list[tuple[str, list[str]]] = []
+    for line in front.splitlines():
+        if line.strip() and line[:1] not in (" ", "\t"):
+            key = line.split(":", 1)[0].strip() if ":" in line else ""
+            blocks.append((key, [line]))
+        elif blocks:
+            blocks[-1][1].append(line)
+    kept = []
+    for key, lines in blocks:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if lines and key not in _MANAGED_KEYS:
+            kept.append((key, "\n".join(lines)))
+    return kept
+
+
+def _generated_page(title, category, content, tags, sources, summary, target,
+                    supplied_front: str = "") -> tuple[str, str, str]:
+    """The page as written: this module's header, then what the caller's
+    document carried that the header does not cover, then what the existing
+    page had. The caller's keys win over the page's; a key named nowhere else
+    keeps its place and its text."""
     today = clock.today(clock.wiki_timezone(VAULT))
-    created = today
+    created = str(parse_frontmatter(supplied_front).get("created") or "") if supplied_front else ""
+    kept = _unmanaged_blocks(supplied_front)
     if target.exists():
-        match = re.search(r"^created:\s*(\S+)", target.read_text(encoding="utf-8"), re.MULTILINE)
-        created = match.group(1) if match else today
+        front = split_frontmatter(target.read_text(encoding="utf-8"))[0]
+        if not created:
+            created = str(parse_frontmatter(front).get("created") or "")
+        named = {key for key, _ in kept}
+        kept += [block for block in _unmanaged_blocks(front) if block[0] not in named]
+    created = created or today
     front = "\n".join([
         "---", _folded("title", title), f"category: {_category_slug(category)}",
         "tags: [" + ", ".join(tags or []) + "]",
         "sources: [" + ", ".join(sources or []) + "]",
         _folded("summary", summary) if summary else "summary:",
-        f"created: {created}", f"updated: {today}", "---", "", "",
+        f"created: {created}", f"updated: {today}",
+        *(text for _, text in kept),
+        "---", "", "",
     ])
     return front + content.rstrip() + "\n", created, today
 

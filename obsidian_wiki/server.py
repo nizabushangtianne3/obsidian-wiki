@@ -428,7 +428,8 @@ class PageWrite(BaseModel):
     # in `concepts/` because the caller forgot the field is misplaced in a way
     # nothing reports — the write succeeds, the page is just in the wrong folder.
     category: str = Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")
-    content: str = Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set.")
+    content: str = Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set. "
+                                     "A header sent without `path` is merged into the page's header, never left in the body.")
     tags: list[str] | None = Field(None, description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")
     sources: list[str] | None = Field(None, description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")
     summary: str | None = Field(None, description="Omit on an update to keep the existing value; search ranks on it, so a body-only update must not wipe it.")
@@ -464,7 +465,8 @@ def _to_model(result: WriteResultData) -> WriteResult:
 def write_page(
     title: Annotated[str, Field(description="Page title; becomes the H1 and the file name when `path` is empty.")],
     category: Annotated[str, Field(description="Folder name, e.g. `concepts`, `skills`, `_raw` for a rough capture.")],
-    content: Annotated[str, Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set.")],
+    content: Annotated[str, Field(description="Body only when `path` is empty; a complete Markdown document when `path` is set. "
+                                              "A header sent without `path` is merged into the page's header, never left in the body.")],
     *,
     tags: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
     sources: Annotated[list[str] | None, Field(description="Omit on an update to keep the existing value; pass a list (even empty) to replace it.")] = None,
@@ -719,7 +721,7 @@ _EDITS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_worl
 _TOOLS = (
     ("memory_search", search, "Search the wiki. Read every path in should_read with memory_read before answering: a high-scoring summary is not body evidence. A non-null graph is the complete structural answer; candidates without should_read paths are only clues. Use scope to tell no evidence from a wrong path_prefix (e.g. projects/acme).", _READS, True),
     ("memory_read", read_page_with_backlinks, "Read one wiki page as markdown, by vault-relative path. `backlinks` lists the pages that link to it: read those next for wider context.", _READS, True),
-    ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture. Updating an existing page: omit tags, sources or summary to keep the values already on disk, or pass a value (even an empty one) to replace it — search ranks on those fields, so a body-only update must not wipe them. Pass `path` with a full Markdown document to rewrite a page at a stable path.", _OVERWRITES, False),
+    ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture. Updating an existing page: omit tags, sources or summary to keep the values already on disk, or pass a value (even an empty one) to replace it — search ranks on those fields, so a body-only update must not wipe them. Every other key already in the page's header (lifecycle, base_confidence, superseded_by, aliases) is kept too, unless a complete document replaces the page. Pass `path` with a full Markdown document to rewrite a page at a stable path; a complete document sent without `path` has its header merged, not left inside the body.", _OVERWRITES, False),
     ("memory_write_many", write_pages, "Write up to 50 pages in one call; all are checked first, so a bad one rejects the batch. Each page follows memory_write's contract: omit tags, sources or summary on an update to keep the values already on disk, pass one (even empty) to replace it, and pass `path` with a full Markdown document for a stable path. Run memory_sync once after.", _OVERWRITES, False),
     ("memory_forget", forget_page, "Archive a wiki page so it leaves search and the graph. Recoverable: it moves to `_archives/forgotten/<date>/<same path>`, which git keeps — restore it by moving it back. Links to it become broken, so run memory_sync afterward and fix them.", _OVERWRITES, False),
     ("memory_supersede", supersede_page_tool, "Mark an old page as replaced by a newer one, in place: writes `superseded_by` and `lifecycle: superseded` into its frontmatter. The old page keeps its path and links, stays readable as history, and search and context packs stop using it for current answers. Use it instead of memory_forget when the old page was right in its time and a newer page states what holds now. The replacement must already exist; a self-replacement or a cycle of replacements is refused.", _EDITS, False),

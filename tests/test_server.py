@@ -283,9 +283,12 @@ def test_archive_and_supersede_results_name_the_follow_up(client):
 
 
 def test_body_only_write_reuses_the_frontmatter_it_was_sent(client, tmp_path):
-    """An agent that sends a whole document without `path` keeps its body as-is
-    (the body-only contract) but the generated block must not come out empty:
-    the page's own tags, sources and summary describe it, and search reads them."""
+    """An agent that sends a whole document without `path`: the body after its
+    header is kept byte-for-byte, and the header is not left in the body as a
+    second frontmatter block (lint fails such a page: its real fields are
+    invisible to every reader). The document's tags, sources and summary
+    describe the page, so the generated block carries them; a key that block
+    does not write is carried as it was."""
     document = """---
 title: Queue depth alert
 category: concepts
@@ -295,6 +298,7 @@ sources:
 summary: >-
   Alert when the queue depth stays above the watermark for five minutes.
 created: 2026-01-01
+superseded_by: "[[queue-depth-alert-v2]]"
 ---
 
 ## Threshold
@@ -310,7 +314,9 @@ Five minutes above the watermark.
     assert _parse_frontmatter_values(front)["summary"].startswith("Alert when the queue depth")
     assert "tags: [observability, alerts]" in front
     assert "sources: [conversation:2026-12-19]" in front
-    assert on_disk.endswith(document), "the body-only contract keeps the body byte-for-byte"
+    assert 'superseded_by: "[[queue-depth-alert-v2]]"' in front and "created: 2026-01-01" in front
+    assert on_disk.count("---") == 2, "one header: the document's own is lifted into it, not nested"
+    assert on_disk.endswith(document.split("---\n\n", 1)[1]), "the body after the header is kept byte-for-byte"
 
     # An explicit request value still wins over the document's own.
     replaced = client.post("/v1/pages", json={
@@ -321,6 +327,51 @@ Five minutes above the watermark.
     front = (tmp_path / replaced.json()["path"]).read_text(encoding="utf-8").split("---")[1]
     assert "Replacement summary." in front and "tags: [only-this]" in front
     assert "observability" not in front
+    assert 'superseded_by: "[[queue-depth-alert-v2]]"' in front
+
+
+def test_body_only_update_keeps_the_frontmatter_it_was_not_asked_about(client, tmp_path):
+    """The documented way to update a page is to send the body and omit the
+    fields to keep. The header such an update writes used to hold only this
+    module's own seven keys, so lifecycle, base_confidence, superseded_by,
+    aliases, a nested provenance map and anything else on the page were
+    dropped by every such update."""
+    document = """---
+title: Policy
+category: concepts
+tags: [policy]
+sources: [conversation:2026-12-19]
+summary: A policy page.
+created: 2026-01-01
+lifecycle: draft
+base_confidence: 0.6
+superseded_by: "[[next-policy]]"
+aliases: [policy, old-policy]
+tier: supporting
+provenance:
+  extracted: 0.9
+# a note a person left in the header
+---
+
+Old body.
+"""
+    first = client.post("/v1/pages", json={"title": "Policy", "category": "concepts",
+                                           "content": document, "path": "concepts/policy.md"})
+    assert first.status_code == 200, first.text
+
+    for request in ({"content": "New body.", "tags": ["policy", "revised"], "summary": "Revised."},
+                    {"content": "Newer body.", "path": "concepts/policy.md"}):
+        updated = client.post("/v1/pages", json={"title": "Policy", "category": "concepts", **request})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["path"] == "concepts/policy.md"
+        on_disk = (tmp_path / "concepts" / "policy.md").read_text(encoding="utf-8")
+        front = on_disk.split("---")[1]
+        for kept in ("lifecycle: draft", "base_confidence: 0.6", 'superseded_by: "[[next-policy]]"',
+                     "aliases: [policy, old-policy]", "tier: supporting", "provenance:\n  extracted: 0.9",
+                     "# a note a person left in the header", "created: 2026-01-01"):
+            assert kept in front, kept
+        assert "Revised." in front and "tags: [policy, revised]" in front
+    assert on_disk.count("---") == 2 and on_disk.endswith("---\n\nNewer body.\n")
 
 
 def test_full_markdown_can_update_a_stable_path_without_nested_metadata(client, tmp_path):
@@ -394,15 +445,19 @@ def test_full_markdown_path_respects_upsert_and_bulk_conflict_checks(client, tmp
     assert target.read_text(encoding="utf-8") == "Existing evidence.\n"
 
 
-def test_full_markdown_without_a_path_stays_body_only(client, tmp_path):
-    body = "---\ntitle: Inner metadata\n---\n\nBody text.\n"
+def test_full_markdown_without_a_path_lifts_the_inner_header(client, tmp_path):
+    # No `path` means the generated block is the page's header: the request's
+    # title names the page, and a header inside the content is merged into it
+    # rather than left in the body as a second one.
+    body = "---\ntitle: Inner metadata\nlifecycle: draft\n---\n\nBody text.\n"
     written = client.post("/v1/pages", json={
         "title": "Outer title", "category": "concepts", "content": body,
     }).json()
 
     text = (tmp_path / written["path"]).read_text(encoding="utf-8")
     assert "title: >-\n  Outer title" in text
-    assert text.endswith(body)
+    assert "lifecycle: draft" in text and "Inner metadata" not in text
+    assert text.count("---") == 2 and text.endswith("---\n\nBody text.\n")
 
 
 def test_path_write_refuses_a_serialized_tool_call(client, tmp_path):
