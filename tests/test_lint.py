@@ -513,6 +513,90 @@ def test_lint_reports_raw_notes_that_search_cannot_see(tmp_path: Path) -> None:
     # Still exempt from the knowledge-page rules.
     assert report["findings"]["missing_summaries"] == []
     assert not any(page.startswith("_raw/") for page in report["findings"]["orphan_pages"])
+
+
+def test_lint_resolves_links_to_raw_notes(tmp_path: Path) -> None:
+    """A distilled page citing a `_raw/` note is a link Obsidian resolves.
+
+    Lint shared its link index with the set of pages it lints, and `_raw/` is
+    not linted, so every such link was reported broken — seven in a real vault,
+    which kept that vault at `fail` for good while nothing in it was wrong.
+    A raw note that does not exist is still broken.
+    """
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", links=["2026-12-21-evidence"])
+    _page(vault, "concepts/beta.md", links=["no-such-raw-note"])
+    (vault / "_raw").mkdir(exist_ok=True)
+    (vault / "_raw" / "2026-12-21-evidence.md").write_text(
+        "---\ntitle: Evidence\nsummary: Raw evidence.\n---\nA detail only this note holds.\n",
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["broken_links"] == [
+        {"page": "concepts/beta.md", "target": "no-such-raw-note"}
+    ]
+    assert report["stats"]["pages"] == 2, "a raw note is a link target, not a linted page"
+
+
+def test_raw_note_sharing_a_stem_with_a_page_does_not_change_the_pages_id(tmp_path: Path) -> None:
+    """Raw targets are resolved through their own index: a `_raw/` note with
+    the same stem as a distilled page must not turn that page's id into a
+    path, and a link to the stem still counts as incoming for the page."""
+    vault = tmp_path / "vault"
+    _page(vault, "index.md", links=["holder"])
+    _page(vault, "concepts/holder.md", links=["same-name"])
+    _page(vault, "concepts/same-name.md")
+    (vault / "_raw").mkdir(exist_ok=True)
+    (vault / "_raw" / "same-name.md").write_text(
+        "---\ntitle: Same name\nsummary: Raw note with the same stem.\n---\nDetail.\n",
+        encoding="utf-8",
+    )
+
+    report = lint_vault(vault, require_trust_ledger=False)
+
+    assert report["findings"]["broken_links"] == []
+    assert report["findings"]["orphan_pages"] == []
+
+
+def test_lint_names_the_findings_that_set_the_status(tmp_path: Path) -> None:
+    """The summary lists every finding with a count, so a reader cannot tell
+    117 advisory trust rows from the two broken links that failed the vault.
+    The report and the text both name the deciding findings."""
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", links=["missing"], include_trust_fields=False)
+    (vault / "_raw").mkdir(exist_ok=True)
+    (vault / "_raw" / "no-summary.md").write_text("---\ntitle: T\nsummary:\n---\nBody.\n", encoding="utf-8")
+
+    report = lint_vault(vault, require_trust_ledger=True)
+
+    assert report["status"] == "fail"
+    assert report["stats"]["failing"] == ["broken_links"]
+    assert "confidence_missing_fields" in report["stats"]["warning"]
+    assert "unsearchable_raw_notes" in report["stats"]["warning"]
+
+    home = tmp_path / "home"
+    text = _run(home, "lint", str(vault))
+    assert "obsidian-wiki lint: fail" in text.stdout
+    assert "failing: broken_links (1)" in text.stdout
+    assert "warning: " not in text.stdout, "a failed run names the failures, not the noise"
+
+    as_json = json.loads(_run(home, "lint", str(vault), "--json").stdout)
+    assert as_json["stats"]["failing"] == ["broken_links"]
+
+    clean = tmp_path / "clean"
+    _page(clean, "index.md", links=["alpha"])
+    _page(clean, "concepts/alpha.md", links=["beta"])
+    _page(clean, "concepts/beta.md", links=["alpha"])
+    write_trust_ledger(
+        clean / "_meta" / "trust-ledger.json",
+        build_trust_ledger(clean, reviewed_at="2026-07-12T17:38:39+07:00"),
+        vault=clean,
+    )
+    passed = _run(tmp_path / "home2", "lint", str(clean))
+    assert "obsidian-wiki lint: pass" in passed.stdout
+    assert "failing:" not in passed.stdout and "warning:" not in passed.stdout
     assert report["stats"]["pages"] == 1
 
 

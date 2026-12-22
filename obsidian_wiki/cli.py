@@ -2293,6 +2293,14 @@ def _print_lint(report: dict[str, object]) -> None:
     print(f"pages: {stats['pages']}  links: {stats['link_count']}")
     for name, count in stats["findings"].items():
         print(f"{name}: {count}")
+    # Which findings set the status. Without this a reader has to know the
+    # gating rules to tell 117 advisory trust rows from the two broken links
+    # that actually failed the vault.
+    counts = stats["findings"]
+    for level in ("failing", "warning"):
+        names = [name for name in stats.get(level, []) if counts.get(name)]
+        if names and (level == "failing" or report["status"] == "warn"):
+            print(f"{level}: " + ", ".join(f"{name} ({counts[name]})" for name in names))
 
 
 def _schema_csv(config: dict[str, str], key: str) -> list[str]:

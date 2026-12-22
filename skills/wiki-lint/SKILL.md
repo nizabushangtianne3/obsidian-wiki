@@ -27,6 +27,10 @@ Schema precedence is CLI flags > resolved environment/config values > framework 
 
 When `obsidian-wiki` is on PATH, prefer `obsidian-wiki lint "$OBSIDIAN_VAULT_PATH" --json` (with the same schema override flags as above) and fold the JSON `findings` into the health report. If the CLI is unavailable, keep the grep-based checks below — do not require the binary.
 
+Read `stats.failing` before the per-finding counts: it lists only the findings that set `fail` (`stats.warning` lists the advisory ones). The text output ends with the same two lines, `failing: broken_links (2), …` or on a non-failing vault `warning: …`. The counts alone do not say which is which — a vault can show 117 `confidence_ledger_errors` and fail because of two broken links, and an agent that reads only the counts will chase the wrong row. Fix every `failing` row; report `warning` rows as advisories unless the owner asked for a full cleanup.
+
+`broken_links` is resolved against the linted pages first and then against live `_raw/` notes (the notes `query` returns), so a distilled page that cites raw evidence by its stem is not broken. Archived paths keep their own rule: `[[_raw/_archived/…]]` to an existing file resolves, a missing one is reported with its full path. Never "fix" a link to a `_raw/` note by retargeting it to a similarly named distilled page.
+
 If the JSON report includes `findings.snapshot_mismatch`, list those pages in the report. Missing or drifted `snapshots:` is **not** missing required frontmatter (section 3 still covers only title, category, tags, sources, created, updated). Do not rewrite `sources:` to fix snapshot drift. Run `obsidian-wiki snapshots apply --from-json <lint.json>` (dry-run), show the preview, and pass `--apply` only after explicit user confirmation. Apply writes quoted `"[[_raw/_archived/stem|stem]]"` list items (native Property links with display text). `wiki-lint --consolidate` still does not apply this finding.
 
 ## Lint Checks
@@ -198,7 +202,7 @@ Confidence is a semantic judgment. A deterministic tool cannot infer independent
 
 #### Rule 12a — `lifecycle` enum validation
 
-**How to check:** Grep frontmatter for `^lifecycle:` across all pages. Flag any value outside the effective lifecycle set (framework default: `{draft, reviewed, verified, disputed, archived}`).
+**How to check:** Grep frontmatter for `^lifecycle:` across all pages. Flag any value outside the effective lifecycle set (framework default: `{draft, reviewed, verified, disputed, archived, superseded}`; `superseded` is what `memory_supersede` writes).
 
 **How to fix:** n/a (only a human should set lifecycle state)
 

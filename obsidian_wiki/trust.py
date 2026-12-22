@@ -32,7 +32,14 @@ TRUST_REVIEW_METHOD = "manual-lineage-and-claim-coverage-v1"
 #: authored knowledge, so they stay out of the trust ledger.
 TRUST_SKIP_DIRS = SKIP_DIRS | {"_bootstrap"}
 TRUST_RESERVED_STEMS = frozenset({"index", "log", "hot", "_insights"})
-ALLOWED_LIFECYCLES = frozenset({"draft", "reviewed", "verified", "disputed", "archived"})
+# `superseded` is what `sources.supersede_page` writes: the page stays where it
+# is as history and retrieval hides it through `superseded_by`. It was added to
+# the write side without being added here, so every supersede turned the vault
+# red with `invalid lifecycle: superseded` — the write door emitting a value
+# the lint door forbids. `test_supersede` pins that the two agree.
+ALLOWED_LIFECYCLES = frozenset(
+    {"draft", "reviewed", "verified", "disputed", "archived", "superseded"}
+)
 # Transitions the llm-wiki state machine forbids outright: only ingest sets
 # `draft`, so nothing may fall back to it, and `archived` is terminal (a restore
 # is a deliberate human delete-and-recreate, not a transition).

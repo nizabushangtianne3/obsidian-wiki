@@ -412,7 +412,7 @@ The deterministic lint/trust consumer accepts owner schema through `OBSIDIAN_ALL
 
 ```yaml
 base_confidence: 0.65          # [0.0, 1.0] — time-independent quality estimate. Stored once, recomputed on content change.
-lifecycle: draft               # draft | reviewed | verified | disputed | archived
+lifecycle: draft               # draft | reviewed | verified | disputed | archived | superseded
 lifecycle_changed: 2024-03-15  # ISO date of last state transition
 # lifecycle_reason: "..."      # optional free-text — why the state changed; surfaced by wiki-query
 # superseded_by: "[[new-page]]" # wikilink; only when lifecycle=archived
@@ -474,7 +474,7 @@ The deterministic `wiki-lint` path validates `_meta/trust-ledger.json`; it does 
 
 ### Lifecycle state machine
 
-Five states. **`stale` is not a state** — it is a computed overlay: `is_stale = (today − updated) > 90 days`.
+Six states. **`stale` is not a state** — it is a computed overlay: `is_stale = (today − updated) > 90 days`.
 
 | State | Entered by | Notes |
 |---|---|---|
@@ -482,11 +482,12 @@ Five states. **`stale` is not a state** — it is a computed overlay: `is_stale 
 | `reviewed` | Human edit only | |
 | `verified` | Human edit only | Time alone never demotes verified pages |
 | `disputed` | Manual edit only | Overrides every state except `archived` in display |
-| `archived` | Manual edit, or ingest skill setting `superseded_by` | Terminal |
+| `superseded` | `memory_supersede` / `obsidian-wiki supersede` — writes `superseded_by` alongside | The file stays in place as history; retrieval hides it while `superseded_by` names a live page |
+| `archived` | Manual edit | Terminal |
 
 Only ingest skills set `draft`. All other transitions require a human editor. Update `lifecycle_changed` whenever the state changes.
 
-Two edge classes are therefore **illegal** and are reported by `obsidian-wiki lint` as `illegal_lifecycle_transitions`: anything falling back to `draft` (`reviewed|verified|disputed → draft`), and any exit from `archived` (it is terminal — restoring a page is a deliberate delete-and-recreate, not a transition). The check compares against the lifecycle recorded in `_meta/trust-ledger.json` at the page's last review, so it only sees pages that have been reviewed at least once.
+Two edge classes are therefore **illegal** and are reported by `obsidian-wiki lint` as `illegal_lifecycle_transitions`: anything falling back to `draft` (`reviewed|verified|disputed → draft`), and any exit from `archived` (it is terminal — restoring a page is a deliberate delete-and-recreate, not a transition). Leaving `superseded` is likewise a deliberate human edit (un-superseding when a replacement is withdrawn), not a transition any skill performs. The check compares against the lifecycle recorded in `_meta/trust-ledger.json` at the page's last review, so it only sees pages that have been reviewed at least once.
 
 ## Importance Tiering
 

@@ -219,3 +219,34 @@ def test_superseded_page_leaves_current_search_but_stays_readable(vault: Path) -
     assert (vault / "references/old.md").is_file(), "the page stays where it was"
     historical = query(vault, "gateway", include_historical=True)
     assert "references/old.md" in [candidate["page"] for candidate in historical["candidates"]]
+
+
+def test_supersede_output_is_a_lifecycle_the_trust_check_accepts(vault: Path) -> None:
+    """The write door and the lint door must agree on what `superseded` is.
+
+    `supersede_page` writes `lifecycle: superseded`; the trust validator kept
+    its own list of lifecycles and had no `superseded` in it, so one supersede
+    put the vault at `fail` with `invalid lifecycle: superseded` — on a page
+    the tool itself had just written correctly. Nothing checked the two
+    against each other, which is why it lasted.
+    """
+    from obsidian_wiki import sources, trust
+    from obsidian_wiki.lint import lint_vault
+
+    _page(vault, "references/trusted-old.md", "Trusted old",
+          extra="base_confidence: 0.80\nlifecycle: reviewed")
+    _page(vault, "references/trusted-new.md", "Trusted new",
+          extra="base_confidence: 0.90\nlifecycle: reviewed")
+
+    supersede_page(vault, "references/trusted-old.md", "references/trusted-new.md")
+
+    assert sources.SUPERSEDED_LIFECYCLE in trust.ALLOWED_LIFECYCLES
+    report = lint_vault(vault)
+    assert report["findings"]["trust_metadata_errors"] == []
+    assert report["findings"]["illegal_lifecycle_transitions"] == []
+    # The gate is not vacuous: a lifecycle outside the list is still refused.
+    _page(vault, "references/odd.md", "Odd", extra="base_confidence: 0.50\nlifecycle: retired")
+    report = lint_vault(vault)
+    assert {"page": "references/odd.md", "issue": "invalid lifecycle: retired"} in (
+        report["findings"]["trust_metadata_errors"]
+    )

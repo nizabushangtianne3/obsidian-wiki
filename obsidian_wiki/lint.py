@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from collections.abc import Collection
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from obsidian_wiki.cache import _iter_entries, _load_manifest
 from obsidian_wiki.graph_analysis import _page_slug as graph_page_slug
@@ -448,6 +448,23 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
 _COVERAGE_PAGE_KEYS = ("pages_produced", "pages_created", "pages_updated")
 
 
+def _resolve_link(
+    page_index: PageIndex, raw_index: PageIndex, target: str, source: str
+) -> Optional[str]:
+    """Resolve a wikilink against the linted pages, then against `_raw/` notes.
+
+    The distilled index wins when both hold a page of that name, and a raw
+    target comes back as the note's vault path rather than its id: raw notes
+    are not linted pages, so their ids must not mix into the orphan count.
+    """
+    resolved = page_index.resolve(target, source)
+    if resolved is None:
+        raw = raw_index.resolve(target, source)
+        if raw is not None:
+            return raw_index.path_for(raw) or raw
+    return resolved
+
+
 def lint_vault(
     vault: Path,
     *,
@@ -480,10 +497,18 @@ def lint_vault(
         [page["path"] for page in pages + splits]
         + [path.relative_to(vault).as_posix() for path in iter_instruction_files(vault, SKIP_DIRS)]
     )
+    # `_raw/` notes are not linted — a rough capture by design — but `query`
+    # returns them and agents read them as evidence, so a distilled page citing
+    # one is a real link that Obsidian resolves. They go through a second
+    # index so a raw note sharing a stem with a distilled page cannot change
+    # that page's id, and the target is reported as the raw page's path so it
+    # never collides with a distilled id in the orphan count. The enumeration
+    # is the one `query` uses, so the two cannot drift.
+    raw_index = PageIndex(path.relative_to(vault).as_posix() for path in iter_graph_raw_pages(vault))
     for page in pages:
         page["id"] = page_index.id_for(page["path"])
         page["resolved"] = [
-            (raw, page_index.resolve(raw, page["path"])) for raw in page["links"]
+            (raw, _resolve_link(page_index, raw_index, raw, page["path"])) for raw in page["links"]
         ]
     incoming: dict[str, int] = defaultdict(int)
 
@@ -497,7 +522,7 @@ def lint_vault(
         broken_links.extend(page.get("archive_broken", []))
     for split in splits:
         for raw in split["links"]:
-            target = page_index.resolve(raw, split["path"])
+            target = _resolve_link(page_index, raw_index, raw, split["path"])
             if target:
                 incoming[target] += 1
 
@@ -898,51 +923,50 @@ def lint_vault(
         "confidence_unreviewed",
         "illegal_lifecycle_transitions",
     )
-    trust_findings_present = any(counts[name] for name in trust_finding_names)
-    trust_fails = strict_trust and any(
-        counts[name]
-        for name in (
-            "confidence_missing_fields",
-            "confidence_mismatches",
-            "confidence_ledger_errors",
-            "confidence_review_stale",
-            "illegal_lifecycle_transitions",
-        )
+    strict_trust_failing = (
+        "confidence_missing_fields",
+        "confidence_mismatches",
+        "confidence_ledger_errors",
+        "confidence_review_stale",
+        "illegal_lifecycle_transitions",
     )
+    structural_failures = (
+        "broken_links",
+        "missing_frontmatter",
+        "nested_frontmatter",
+        "escaped_frontmatter",
+        "trust_metadata_errors",
+        "temporal_errors",
+    )
+    warnings = (
+        "duplicate_titles",
+        "duplicate_stems",
+        "missing_summaries",
+        "unsearchable_raw_notes",
+        "machine_path_sources",
+        "snapshot_mismatch",
+        "uncovered_sources",
+        "orphan_pages",
+        "oversized_pages",
+        "broken_heading_anchors",
+        "undated_claims",
+        "broken_citations",
+        "typed_relationship_issues",
+        "superseded_dangling",
+        "redirect_issues",
+    )
+    # The same lists decide the status and name it. A reader who sees 117
+    # `confidence_ledger_errors` under `fail` cannot tell those are advisory
+    # and that two broken links are the reason — which is how an agent reading
+    # this output spent a turn chasing the wrong finding.
+    failing = [name for name in structural_failures if counts[name]]
+    if strict_trust:
+        failing += [name for name in strict_trust_failing if counts[name]]
+    warning = [name for name in (*warnings, *trust_finding_names) if counts[name] and name not in failing]
 
-    if (
-        counts["broken_links"]
-        or counts["missing_frontmatter"]
-        or counts["nested_frontmatter"]
-        or counts["escaped_frontmatter"]
-        or counts["trust_metadata_errors"]
-        or counts["temporal_errors"]
-        or trust_fails
-    ):
+    if failing:
         status = "fail"
-    elif (
-        any(
-            counts[name]
-            for name in (
-                "duplicate_titles",
-                "duplicate_stems",
-                "missing_summaries",
-                "unsearchable_raw_notes",
-                "machine_path_sources",
-                "snapshot_mismatch",
-                "uncovered_sources",
-                "orphan_pages",
-                "oversized_pages",
-                "broken_heading_anchors",
-                "undated_claims",
-                "broken_citations",
-                "typed_relationship_issues",
-                "superseded_dangling",
-                "redirect_issues",
-            )
-        )
-        or trust_findings_present
-    ):
+    elif warning:
         status = "warn"
     else:
         status = "pass"
@@ -959,6 +983,8 @@ def lint_vault(
             "pages": len(pages),
             "link_count": sum(len(page["links"]) for page in pages),
             "findings": counts,
+            "failing": failing,
+            "warning": warning,
             "trust": trust_report["counts"] if trust_report else {"ledger": "not_configured"},
         },
         "findings": findings,
