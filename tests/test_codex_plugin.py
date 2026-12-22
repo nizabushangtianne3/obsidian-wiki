@@ -735,7 +735,8 @@ def test_install_drops_the_empty_cache_entries_an_earlier_upgrade_left(home: Pat
     monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
     outcome = cp.install(home, vault="/tmp/vault", register=True)
     assert outcome["dropped"] == [shell.name]
-    assert sorted(path.name for path in entries.iterdir()) == [live.name, staged.name, running.name]
+    # The version sorts differently in CI (0.0.0+dev…) than from a tagged checkout.
+    assert {path.name for path in entries.iterdir()} == {live.name, staged.name, running.name}
     assert cp.drop_empty_cache_entries(home, keep=version) == []
 
 
