@@ -16,6 +16,7 @@ Running `obsidian-wiki` with no subcommand defaults to `setup`.
 |---|---|
 | `setup` | Install skills into your agents and write the global config |
 | `codex-hooks` | Install, remove, and inspect Codex start, prompt retrieval, capture, and sync hooks |
+| `codex-plugin` | Install the whole Codex integration as one plugin — skills, the `wiki-memory` MCP server, and the four hooks — from a local marketplace; `status` and `uninstall` manage it |
 | `install-hermes` | Install skills through Hermes Skills Hub into one explicit profile; native check/update provenance |
 | `info` | Show install paths, version, and resolved config |
 | `update-check` | Print one line if a newer release is on PyPI (cached; checks at most once a day) |
@@ -111,6 +112,46 @@ reports `last=ok`, `skipped`, `disabled`, `running`, `stale`, `synced`, `failed`
 `$CODEX_HOME/obsidian-wiki-hook-health.json`. A failed execution makes the
 command exit nonzero even when the declaration is trusted; `running` and
 `unknown` are reported as unconfirmed rather than falsely claimed successful.
+
+### Codex plugin: everything in one unit
+
+The loose layout above puts the skills in `~/.codex/skills`, the hooks in
+`~/.codex/hooks.json`, and leaves the `[mcp_servers.wiki-memory]` table for you
+to write into `config.toml` by hand. Three places, three things to forget.
+`codex-plugin` renders the same integration as one Codex plugin and registers
+it through a local marketplace, so `codex plugin remove` takes all of it away:
+
+```bash
+obsidian-wiki codex-plugin install --vault ~/brain   # render + register + remove the loose copies
+obsidian-wiki codex-plugin status
+obsidian-wiki codex-plugin uninstall
+```
+
+`install` writes `$CODEX_HOME/plugins/obsidian-wiki-marketplace/` with the
+plugin under `plugins/obsidian-wiki/` (`skills/`, `.mcp.json`, `hooks/hooks.json`,
+`.codex-plugin/plugin.json`), then runs `codex plugin marketplace add` and
+`codex plugin add obsidian-wiki@obsidian-wiki`. Unless `--keep-loose` is given
+it also removes what would otherwise load twice: the bundled skills from
+`~/.codex/skills`, the four handlers from `~/.codex/hooks.json`, and the
+`[mcp_servers.wiki-memory]` table. Nothing else in those files is touched.
+`--no-register` renders without calling Codex, for a machine where `codex` is
+not on `PATH`; the command then prints the two lines to run by hand.
+
+Codex validates a plugin's `.mcp.json` and `hooks.json` before loading them and
+refuses any path outside the plugin, so neither file names the venv's
+`python.exe` or the vault. Both start the bare `python` with a script beside
+them; the script reads `scripts/plugin.local.json` — written at render time
+with the package location, the venv's `site-packages` and the vault — puts the
+venv's libraries on `sys.path` (running its `.pth` files, which is how pywin32
+finds `pywintypes`), checks the interpreter version against the venv's
+`pyvenv.cfg`, and hands over to the package. One process, no stdio relay.
+
+Plugin hooks are non-managed hooks: open `/hooks` in Codex once and trust the
+four new entries, exactly as for the loose layout. `codex-hooks status` reports
+them from Codex's own `hooks/list` (`source: plugin`) when the loose file has
+none, so it does not call a working install "NOT registered". The skills the
+plugin carries are a copy; `.agents/skills` and the other agents' directories
+are untouched and keep serving non-Codex hosts.
 The record contains only the vault path, handler name, outcome, timestamp, and
 a bounded error summary — never prompts, transcripts, or vault excerpts.
 Handlers still fail open so a monitoring or vault error cannot block the

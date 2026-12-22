@@ -27,6 +27,9 @@ from typing import Optional
 from obsidian_wiki._proc import no_window_flags
 
 MARKER = "obsidian-wiki"
+# The plugin layout's identity in Codex's own hook listing (`pluginId`). Kept
+# as a literal: `codex_plugin` imports this module, so it cannot be imported back.
+PLUGIN_ID = "obsidian-wiki@obsidian-wiki"
 CODEX_HOME_ENV = "CODEX_HOME"
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 CAPTURE = "capture"
@@ -588,12 +591,33 @@ def status(home: Optional[Path] = None, *, runtime: Optional[dict] = None) -> li
                       if entry.get("sourcePath") == resolved}
     else:
         runtime_error = runtime_error or "Codex runtime status unavailable"
+    # The plugin layout carries the same four handlers in its own hooks.json.
+    # Codex reports them from its cache copy under `source: plugin`, keyed by
+    # event and position; match on that, not on a path we would have to guess.
+    # Codex is the authority, so this is used only when it answered.
+    by_plugin: dict[tuple[str, int], dict] = {}
+    if runtime.get("available"):
+        # Codex numbers handlers across all events; within Stop the two keep
+        # their file order, so key them by their rank within the event.
+        per_event: dict[str, int] = {}
+        for entry in sorted((e for e in runtime["entries"] if e.get("pluginId") == PLUGIN_ID),
+                            key=lambda e: int(e.get("displayOrder", 0) or 0)):
+            event_name = _snake_event(str(entry.get("eventName")))
+            by_plugin[(event_name, per_event.get(event_name, 0))] = entry
+            per_event[event_name] = per_event.get(event_name, 0) + 1
     entries = []
     for event in EVENTS:
         names = STOP_HOOKS if event == "Stop" else ("",)
         for name in names:
             found = _matching_entries(data, event, name)
             records = _managed_locations(path, data, event, name)
+            plugin_entry = by_plugin.get((EVENT_KEYS[event], STOP_HOOKS.index(name) if event == "Stop" else 0))
+            if not records and plugin_entry is not None:
+                entries.append(HookStatus(event, name or "handler", True,
+                                          plugin_entry.get("enabled", True), plugin_entry.get("trustStatus", "unknown"),
+                                          plugin_entry.get("currentHash", ""), plugin_entry.get("key", ""),
+                                          runtime_error=runtime_error))
+                continue
             registered = bool(records)
             duplicate = registered and not any(key in discovered for _entry, key in records)
             if duplicate and runtime.get("available"):
@@ -619,6 +643,11 @@ def status(home: Optional[Path] = None, *, runtime: Optional[dict] = None) -> li
                 entries.append(HookStatus(event, name or "handler", False, False, "unregistered",
                                           runtime_error=runtime_error))
     return entries
+
+
+def _snake_event(name: str) -> str:
+    """Codex reports ``sessionStart``; our keys and the vault log use ``session_start``."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
 def _managed_locations(path: Path, data: dict, event: str, name: str) -> list[tuple[dict, str]]:

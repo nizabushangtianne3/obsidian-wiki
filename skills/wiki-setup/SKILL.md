@@ -291,6 +291,33 @@ obsidian-wiki codex-hooks status
 
 This registers SessionStart recap, UserPromptSubmit active retrieval (Chinese and `_raw` included), Stop capture, and detached Stop sync. It preserves unrelated hooks, backs up `hooks.json` once, and pins the installing interpreter and vault path. Codex must trust the current commands; `status` uses its app-server `hooks/list`, so `untrusted`/`modified` means the reviewed commands need Codex approval before they run. The JSON field is `timeout`, not `timeoutSec`.
 
+To install skills + MCP server + the four hooks as one Codex plugin instead of
+loose pieces (the user-facing answer to "42 skills scattered everywhere"):
+
+```bash
+obsidian-wiki codex-plugin install --vault /absolute/path/to/brain
+obsidian-wiki codex-plugin status
+```
+
+It renders `$CODEX_HOME/plugins/obsidian-wiki-marketplace/` and runs
+`codex plugin marketplace add` + `codex plugin add obsidian-wiki@obsidian-wiki`
+(on 0.179 the marketplace `authentication` policy accepts only `ON_INSTALL` or
+`ON_USE`; `NONE` is rejected). It then removes the loose copies so nothing
+loads twice: bundled skills in `~/.codex/skills`, the four handlers in
+`~/.codex/hooks.json`, and the `[mcp_servers.wiki-memory]` table. Flags:
+`--keep-loose`, `--no-register`. Plugin `.mcp.json`/`hooks.json` may not name
+paths outside the plugin (Codex validates: bare executable or `./`-relative,
+`cwd` `./` or `${PLUGIN_ROOT}`), so both run `python ./scripts/*.py` and the
+script reads `scripts/plugin.local.json` (package dir, venv site-packages,
+vault). The launcher must use `site.addsitedir`, not a bare `sys.path` entry:
+that is what runs the venv's `.pth` files, without which pywin32's
+`pywintypes` is missing on Windows and the server extra fails to import. It
+also puts the venv site-packages ahead of the base interpreter's own, which may
+carry a different fastapi. Plugin hooks appear in `hooks/list` with
+`source: plugin` and key `<pluginId>:hooks/hooks.json:<event>:<n>:0`;
+`codex-hooks status` recognises them when the loose file has none, and they
+still need the one-time `/hooks` trust review.
+
 `status` additionally checks `$CODEX_HOME/obsidian-wiki-hook-health.json` for
 the latest outcome. Trusted plus `last=failed` exits nonzero: a valid command
 can still fail to retrieve, capture, or finish background sync. `running` and

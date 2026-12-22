@@ -66,6 +66,8 @@ cd /path/to/obsidian-wiki && codex "set up my wiki"
 ```
 
 For the complete session lifecycle, run `obsidian-wiki setup --vault /absolute/path/to/brain --hooks-agent codex` or `obsidian-wiki codex-hooks install --vault /absolute/path/to/brain`. These install SessionStart recap, per-prompt Chinese/`_raw` retrieval, Stop capture, and Stop sync directly in Python. Check `obsidian-wiki codex-hooks status`; Codex must trust the current commands before they run. The active-search instruction still requires the agent to call the retrieval tools and read `should_read` pages.
+
+To install all of it — skills, the `wiki-memory` MCP server, and the four hooks — as one Codex plugin instead of loose pieces, run `obsidian-wiki codex-plugin install --vault /absolute/path/to/brain`. It registers a local marketplace, removes the loose copies so nothing loads twice, and `codex plugin remove obsidian-wiki@obsidian-wiki` undoes the whole thing. Plugin hooks still need one `/hooks` trust review. See [CLI reference](cli.md#codex-plugin-everything-in-one-unit).
 </details>
 
 <details>

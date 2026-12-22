@@ -1,0 +1,570 @@
+"""Package the Codex integration as one plugin instead of 40 loose pieces.
+
+Three things used to land in three places when someone pointed Codex at a
+vault: every skill copied into ``~/.codex/skills``, four handlers appended to
+``~/.codex/hooks.json``, and an ``[mcp_servers.*]`` table the user wrote into
+``config.toml`` by hand. Removing any one of them left the others behind, and
+an upgrade re-copied the skills but not the other two.
+
+A Codex plugin carries all three: ``skills/``, ``hooks/hooks.json`` and
+``.mcp.json`` live under one directory and ``codex plugin remove`` disables
+them together. This module renders that directory from the running install
+and registers it with Codex through a local marketplace.
+
+What makes it more than a copy: Codex validates the two JSON files before it
+loads them. A plugin MCP server may only start a bare executable name or a
+``./``-relative script, with ``cwd`` under the plugin root; a hook command
+likewise cannot name a path outside the plugin. Neither may name the venv's
+``python.exe`` or the vault, which are the two paths this integration needs.
+
+So both files point at the scripts beside them, and those scripts read the
+machine-specific paths from ``plugin.local.json`` in the same directory. The
+launcher then has to run the package with *that* interpreter's libraries,
+from the bare ``python`` Codex is allowed to start. It puts the venv's
+``site-packages`` on ``sys.path`` instead of spawning a second process: one
+more process would add a full stdio relay to the MCP handshake, and that
+handshake already loses Codex's optional-server grace by a few hundred
+milliseconds. ``pyvenv.cfg`` records the interpreter version the venv was
+built on; the launcher refuses to load libraries from another minor version
+rather than fail later with an unrelated import error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+from obsidian_wiki._proc import no_window_flags
+from obsidian_wiki.codex_hooks import PLUGIN_ID
+
+PLUGIN_NAME = "obsidian-wiki"
+MARKETPLACE_NAME = "obsidian-wiki"
+MARKETPLACE_DIRNAME = f"{MARKETPLACE_NAME}-marketplace"
+MANIFEST_DIR = ".codex-plugin"
+LOCAL_FILENAME = "plugin.local.json"
+MCP_SERVER_NAME = "wiki-memory"
+# The bare executable Codex may start for a plugin. Resolved through PATH, so
+# the launcher checks that this interpreter can load the venv's libraries.
+BARE_PYTHON = "python"
+PLUGIN_TABLE = f'[plugins."{PLUGIN_ID}"]'
+
+
+class PluginError(Exception):
+    """The plugin cannot be rendered on this machine; the message says why."""
+
+
+def _default_codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
+
+
+def _home(codex_home: Optional[Path]) -> Path:
+    return Path(codex_home) if codex_home else _default_codex_home()
+
+
+def marketplace_root(codex_home: Optional[Path] = None) -> Path:
+    """The directory ``codex plugin marketplace add`` points at."""
+    return _home(codex_home) / "plugins" / MARKETPLACE_DIRNAME
+
+
+def plugin_root(codex_home: Optional[Path] = None) -> Path:
+    """The rendered plugin. Codex copies it into its cache on install."""
+    return marketplace_root(codex_home) / "plugins" / PLUGIN_NAME
+
+
+def config_path(codex_home: Optional[Path] = None) -> Path:
+    return _home(codex_home) / "config.toml"
+
+
+def _local_path(root: Path) -> Path:
+    return root / "scripts" / LOCAL_FILENAME
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _skills_source() -> tuple[Path, list[str]]:
+    """The bundled skills, through the same lookup ``setup`` uses.
+
+    A wheel keeps them under ``_data/skills`` and a source checkout beside the
+    package; ``cli.skills_dir`` knows both and honours ``OBSIDIAN_WIKI_REPO``.
+    A second lookup here would drift from the one that installs loose skills.
+    """
+    from obsidian_wiki import cli
+
+    try:
+        source = cli.skills_dir()
+    except FileNotFoundError as exc:
+        raise PluginError(str(exc)) from exc
+    return source, cli.list_skills()
+
+
+def marketplace_catalog() -> dict:
+    """The ``.agents/plugins/marketplace.json`` that lists this one plugin."""
+    return {
+        "name": MARKETPLACE_NAME,
+        "interface": {"displayName": "Obsidian Wiki"},
+        "plugins": [
+            {
+                "name": PLUGIN_NAME,
+                "source": {"source": "local", "path": f"./plugins/{PLUGIN_NAME}"},
+                # Codex accepts only ON_INSTALL or ON_USE here; this plugin
+                # needs no account, so it never prompts either way.
+                "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                "category": "Productivity",
+            }
+        ],
+    }
+
+
+def manifest(skills: list[str]) -> dict:
+    import obsidian_wiki
+
+    return {
+        "name": PLUGIN_NAME,
+        "version": obsidian_wiki.__version__,
+        "description": (
+            "Obsidian Wiki: a local markdown knowledge base the agent must search at the start "
+            "of every conversation and capture into at the end. Bundles the wiki skills, the "
+            "wiki-memory MCP server and the session hooks as one unit."
+        ),
+        "author": {"name": "Ar9av", "url": "https://github.com/Ar9av/obsidian-wiki"},
+        "homepage": "https://github.com/Ar9av/obsidian-wiki",
+        "repository": "https://github.com/Ar9av/obsidian-wiki",
+        "license": "MIT",
+        "keywords": ["obsidian", "knowledge-base", "memory", "agent-memory", "second-brain"],
+        "skills": "./skills/",
+        "mcpServers": "./.mcp.json",
+        "interface": {
+            "displayName": "Obsidian Wiki",
+            "shortDescription": "Search the local wiki first; capture into it last",
+            "longDescription": (
+                "Searches a local Obsidian vault at the start of every conversation, injects "
+                "relevant pages on each prompt, and reminds the agent to save conclusions at "
+                "the end of the turn. Ships the wiki-memory MCP server and every wiki skill."
+            ),
+            "category": "Productivity",
+            "capabilities": ["Interactive", "Read", "Write"],
+        },
+        # For a person reading the manifest; Codex discovers skills from the directory.
+        "x-bundled-skills": skills,
+    }
+
+
+def mcp_config() -> dict:
+    """The plugin's ``.mcp.json``. Machine-specific paths stay out of it."""
+    return {
+        "mcpServers": {
+            MCP_SERVER_NAME: {
+                "command": BARE_PYTHON,
+                "cwd": ".",
+                "args": ["./scripts/mcp_server.py"],
+                # The handshake takes about a second cold; the server gets its
+                # own startup timeout rather than the shared optional-server grace.
+                "startup_timeout_sec": 30,
+            }
+        }
+    }
+
+
+def _hook_command(event: str, name: str = "") -> str:
+    return " ".join([BARE_PYTHON, "./scripts/hook.py", event, name]).strip()
+
+
+def hooks_config() -> dict:
+    """The plugin's ``hooks/hooks.json``, mirroring the four loose handlers."""
+    return {
+        "description": "Obsidian Wiki session context: SessionStart recap, UserPromptSubmit recall, Stop capture gate.",
+        "hooks": {
+            "SessionStart": [{"matcher": "", "hooks": [{
+                "type": "command", "command": _hook_command("SessionStart"),
+                "timeout": 10, "additionalContextLimit": 3000}]}],
+            "UserPromptSubmit": [{"matcher": "", "hooks": [{
+                "type": "command", "command": _hook_command("UserPromptSubmit"),
+                "timeout": 10, "additionalContextLimit": 900}]}],
+            "Stop": [
+                {"matcher": "", "hooks": [{
+                    "type": "command", "command": _hook_command("Stop", "capture"), "timeout": 10}]},
+                {"matcher": "", "hooks": [{
+                    "type": "command", "command": _hook_command("Stop", "sync"), "timeout": 5}]},
+            ],
+        },
+    }
+
+
+LAUNCHER = '''"""Start the Obsidian Wiki integration with the venv's libraries.
+
+Codex may only launch this plugin through a bare ``python``; that interpreter
+need not be the one the package is installed into. ``plugin.local.json`` next
+to this file names the venv. Its ``site-packages`` goes on ``sys.path`` here,
+so the package runs in this process instead of behind a stdio relay.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def _bootstrap() -> dict:
+    local = json.loads((HERE / "plugin.local.json").read_text(encoding="utf-8"))
+    package = Path(local["package_parent"])
+    site = Path(local["site_packages"])
+    built_on = version = None
+    # Recorded by the renderer: the cfg sits two levels above site-packages on
+    # Windows and three on POSIX, and deriving that here got it wrong once.
+    cfg = Path(local.get("pyvenv_cfg") or "")
+    if cfg.is_file():
+        for line in cfg.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "home":
+                built_on = Path(value.strip())
+            elif key.strip() == "version":
+                version = value.strip()
+    running = "%d.%d.%d" % sys.version_info[:3]
+    if version and running.split(".")[:2] != version.split(".")[:2]:
+        # Another minor version than the venv was built on: compiled
+        # extensions in site-packages target another ABI.
+        raise SystemExit(
+            f"obsidian-wiki plugin: Codex started this plugin with Python {running} "
+            f"({sys.executable}) but the package is installed on Python {version} "
+            f"(built on {built_on}). Install obsidian-wiki into the interpreter Codex "
+            "starts, or point the plugin's mcpServers command at it."
+        )
+    # The package first, so the plugin runs the copy that rendered it; then the
+    # venv's dependencies (the same directory for a normal install), ahead of
+    # whatever the base interpreter carries in its own site-packages — `python`
+    # on PATH is the base interpreter, and a fastapi it happens to have is not
+    # the one this package was installed against.
+    #
+    # `site.addsitedir` rather than a bare path entry: it also runs the
+    # directory's `.pth` files, which is how pywin32 gets `pywin32_system32`
+    # onto the path. The venv's own interpreter does this at startup; the base
+    # interpreter only does it for *its* site dirs, so without this the server
+    # extra dies on `No module named 'pywintypes'`.
+    if site != package:
+        import site as _site
+
+        before = list(sys.path)
+        _site.addsitedir(str(site))
+        # `addsitedir` appends, which would leave the venv behind the base
+        # interpreter's own site-packages; move it, and whatever its `.pth`
+        # files appended, up to right after the package.
+        added = sys.path[len(before):]
+        del sys.path[len(before):]
+        sys.path[1:1] = added
+    sys.path.insert(0, str(package))
+    return local
+
+
+_LOCAL = _bootstrap()
+VAULT = _LOCAL.get("vault", "")
+
+
+def _argv() -> list[str]:
+    args = sys.argv[1:]
+    if "--vault" not in args and VAULT:
+        args = [*args, "--vault", VAULT]
+    return args
+'''
+
+MCP_LAUNCHER = LAUNCHER + '''
+
+
+def main() -> int:
+    import os
+
+    from obsidian_wiki import cli
+
+    if VAULT:
+        os.environ["OBSIDIAN_VAULT_PATH"] = VAULT
+    # stdio opens no listener; the HTTP server's API key guards nothing here.
+    os.environ["WIKI_ALLOW_ANONYMOUS"] = "1"
+    return cli.main(["mcp", *_argv()])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+HOOK_LAUNCHER = LAUNCHER + '''
+
+
+def main() -> int:
+    from obsidian_wiki import codex_hooks
+
+    return codex_hooks.run(_argv())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+
+def _package_location() -> tuple[Path, Path, Optional[Path], Optional[Path]]:
+    """``(package_parent, site_packages, base_python, pyvenv_cfg)`` for the copy running now.
+
+    The launcher puts ``package_parent`` on ``sys.path``: that is the venv's
+    ``site-packages`` for a normal install, or the checkout itself for an
+    editable one. Reading it from the running module, not from ``sysconfig``,
+    is what makes the plugin run *this* code rather than whatever copy happens
+    to sit in site-packages. For an editable install the dependencies still
+    live in the venv's ``site-packages``, so that goes on the path after the
+    package. ``base_python`` is the interpreter the venv was built on when
+    there is a venv, else None (a bare interpreter has no ``pyvenv.cfg`` and
+    the version check does not apply).
+    """
+    import sysconfig
+
+    import obsidian_wiki
+
+    package = Path(obsidian_wiki.__file__).resolve().parent
+    parent = package.parent
+    prefix = Path(sys.prefix).resolve()
+    site = Path(sysconfig.get_paths()["purelib"]).resolve()
+    cfg = prefix / "pyvenv.cfg"
+    if sys.prefix == sys.base_prefix or not cfg.is_file():
+        # A bare interpreter: `python` on PATH is this very interpreter, so the
+        # libraries already match and there is nothing to record for the check.
+        return parent, parent, None, None
+    home = None
+    for line in cfg.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "home":
+            home = Path(value.strip())
+            break
+    if home is None:
+        raise PluginError(f"cannot tell which interpreter built {prefix}: pyvenv.cfg has no home")
+    base = home / Path(sys.executable).name
+    if not base.is_file():
+        raise PluginError(f"the interpreter that built {prefix} is gone: {base}")
+    return parent, site, base, cfg
+
+
+def render(root: Path, *, vault: str = "") -> dict:
+    """Write the plugin directory. Returns what was written for the CLI to print."""
+    package_parent, site, base, pyvenv_cfg = _package_location()
+    skills_source, skills = _skills_source()
+    root.mkdir(parents=True, exist_ok=True)
+
+    skills_dir = root / "skills"
+    skills_dir.mkdir(exist_ok=True)
+    for name in skills:
+        dest = skills_dir / name
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(skills_source / name, dest, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    # A skill dropped from the package must not linger from the last render.
+    for stale in skills_dir.iterdir():
+        if stale.name not in skills:
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
+            else:
+                stale.unlink()
+
+    scripts = root / "scripts"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "mcp_server.py").write_text(MCP_LAUNCHER, encoding="utf-8")
+    (scripts / "hook.py").write_text(HOOK_LAUNCHER, encoding="utf-8")
+    _write_json(_local_path(root), {
+        "package_parent": str(package_parent),
+        "site_packages": str(site),
+        "base_python": str(base) if base else "",
+        "pyvenv_cfg": str(pyvenv_cfg) if pyvenv_cfg else "",
+        "vault": str(Path(vault).expanduser().resolve()) if vault else "",
+    })
+    _write_json(root / MANIFEST_DIR / "plugin.json", manifest(skills))
+    _write_json(root / ".mcp.json", mcp_config())
+    _write_json(root / "hooks" / "hooks.json", hooks_config())
+    return {
+        "root": str(root),
+        "skills": skills,
+        "package_parent": str(package_parent),
+        "site_packages": str(site),
+        "base_python": str(base) if base else "",
+        "pyvenv_cfg": str(pyvenv_cfg) if pyvenv_cfg else "",
+        "vault": str(Path(vault).expanduser().resolve()) if vault else "",
+    }
+
+
+def _remove_config_table(path: Path, table: str) -> bool:
+    """Drop the ``[mcp_servers.<table>]`` table and its lines from a Codex config.
+
+    Line-based like ``codex_hooks.mcp_grace_check``: 3.9 and 3.10 have no
+    ``tomllib``, and a rewrite through a TOML writer would lose the comments
+    and key order the user cares about. Returns whether anything was removed.
+    """
+    if not path.is_file():
+        return False
+    headers = (f"[mcp_servers.{table}]", f'[mcp_servers."{table}"]')
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept: list[str] = []
+    in_table = removed = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_table = stripped in headers
+            if in_table:
+                removed = True
+                continue
+        if not in_table:
+            kept.append(line)
+    if removed:
+        path.write_text("".join(kept), encoding="utf-8")
+    return removed
+
+
+def _run_codex(arguments: list[str]) -> tuple[int, str]:
+    proc = subprocess.run(["codex", *arguments], capture_output=True, text=True, timeout=120,
+                          encoding="utf-8", errors="replace", creationflags=no_window_flags())
+    return proc.returncode, (proc.stdout + proc.stderr).strip()
+
+
+def _register(home: Path) -> dict:
+    """``codex plugin marketplace add`` + ``codex plugin add``; never raises."""
+    codex = shutil.which("codex")
+    if not codex:
+        return {"status": "manual", "detail": "codex is not on PATH",
+                "hint": f'codex plugin marketplace add "{marketplace_root(home)}" && '
+                        f"codex plugin add {PLUGIN_NAME}@{MARKETPLACE_NAME}"}
+    ran = []
+    for arguments in (["plugin", "marketplace", "add", str(marketplace_root(home))],
+                      ["plugin", "add", f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"]):
+        try:
+            code, output = _run_codex(arguments)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"status": "manual", "detail": f"codex {' '.join(arguments[:3])}: {exc}", "commands": ran}
+        ran.append({"command": "codex " + " ".join(arguments[:3]), "returncode": code, "output": output[-400:]})
+        if code != 0:
+            # Re-adding a marketplace that is already configured is the normal upgrade path.
+            if "already" in output.lower():
+                continue
+            return {"status": "manual", "detail": output[-400:], "commands": ran}
+    return {"status": "ok", "commands": ran}
+
+
+def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose: bool = True,
+            register: bool = True) -> dict:
+    """Render the plugin and, unless told not to, take the loose pieces out.
+
+    Loose and plugin copies of the same skill or hook both load: the skill
+    appears twice and the hook runs twice. ``replace_loose`` removes the loose
+    ones this package owns, leaving anything else in those files alone.
+    """
+    from obsidian_wiki import codex_hooks
+
+    home = _home(codex_home)
+    outcome = render(plugin_root(home), vault=vault)
+    _write_json(marketplace_root(home) / ".agents" / "plugins" / "marketplace.json", marketplace_catalog())
+    removed: dict[str, list[str]] = {"skills": [], "hooks": [], "mcp": []}
+    if replace_loose:
+        skills_dir = home / "skills"
+        for name in outcome["skills"]:
+            target = skills_dir / name
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            elif target.is_dir():
+                shutil.rmtree(target)
+            else:
+                continue
+            removed["skills"].append(name)
+        if _remove_config_table(config_path(home), MCP_SERVER_NAME):
+            removed["mcp"].append(MCP_SERVER_NAME)
+        hooks_settings = codex_hooks.settings_path(home)
+        if hooks_settings.is_file():
+            before = json.loads(hooks_settings.read_text(encoding="utf-8"))
+            after = json.loads(json.dumps(before))
+            present = []
+            for event in codex_hooks.EVENTS:
+                # The named Stop handlers first: removing by the bare event
+                # would take both, and the named passes would then find nothing
+                # to report.
+                names = (*codex_hooks.STOP_HOOKS, "") if event == "Stop" else ("",)
+                for name in names:
+                    if codex_hooks._remove_managed(after, event, name):
+                        present.append(f"{event}:{name}" if name else event)
+            if after != before:
+                hooks_settings.write_text(json.dumps(after, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                removed["hooks"] = present
+    outcome["removed"] = removed
+    outcome["registered"] = _register(home) if register else {"status": "skipped", "detail": "--no-register"}
+    return outcome
+
+
+def uninstall(codex_home: Optional[Path] = None) -> dict:
+    """Disable the plugin in Codex, then delete the marketplace directory.
+
+    Loose pieces the install took out are not restored: ``codex-hooks install``
+    and ``setup --hooks-agent codex`` bring that layout back.
+    """
+    home = _home(codex_home)
+    outcome: dict = {"root": str(marketplace_root(home)), "removed": False, "codex": ""}
+    if shutil.which("codex"):
+        try:
+            for arguments in (["plugin", "remove", f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"],
+                              ["plugin", "marketplace", "remove", MARKETPLACE_NAME]):
+                _, output = _run_codex(arguments)
+                outcome["codex"] = output[-400:]
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            outcome["codex"] = f"codex {arguments[1]} failed: {exc}"
+    root = marketplace_root(home)
+    if root.is_dir():
+        shutil.rmtree(root)
+        outcome["removed"] = True
+    return outcome
+
+
+def status(codex_home: Optional[Path] = None) -> dict:
+    """What is on disk right now, for a person deciding whether to re-render."""
+    home = _home(codex_home)
+    root = plugin_root(home)
+    local: dict = {}
+    if _local_path(root).is_file():
+        try:
+            local = json.loads(_local_path(root).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            local = {}
+    manifest_path = root / MANIFEST_DIR / "plugin.json"
+    version = ""
+    if manifest_path.is_file():
+        try:
+            version = json.loads(manifest_path.read_text(encoding="utf-8")).get("version", "")
+        except (OSError, json.JSONDecodeError):
+            version = ""
+    registered = enabled = False
+    config = config_path(home)
+    if config.is_file():
+        try:
+            lines = config.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        table = ""
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("["):
+                table = stripped
+                continue
+            if table == PLUGIN_TABLE and "=" in stripped:
+                key, _, value = stripped.partition("=")
+                if key.strip() == "enabled":
+                    registered = True
+                    enabled = value.strip().strip('"').lower() == "true"
+    skills_on_disk = sorted(p.name for p in (root / "skills").iterdir()) if (root / "skills").is_dir() else []
+    return {
+        "root": str(root),
+        "rendered": manifest_path.is_file(),
+        "version": version,
+        "vault": local.get("vault", ""),
+        "site_packages": local.get("site_packages", ""),
+        "skills": skills_on_disk,
+        "registered": registered,
+        "enabled": enabled,
+    }

@@ -4241,6 +4241,65 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_codex_plugin(args: argparse.Namespace) -> int:
+    """Install, inspect or remove the single-plugin Codex layout."""
+    from obsidian_wiki import codex_plugin as plugin
+
+    try:
+        if args.plugin_action == "install":
+            outcome = plugin.install(vault=args.vault or "", replace_loose=not args.keep_loose,
+                                     register=not args.no_register)
+            lines = [f"plugin: {outcome['root']}"]
+            lines.append(f"  skills: {len(outcome['skills'])} bundled")
+            lines.append(f"  vault:  {outcome['vault'] or '(resolved from the global config at run time)'}")
+            removed = outcome["removed"]
+            if removed["skills"]:
+                lines.append(f"  - removed {len(removed['skills'])} loose skill(s) from ~/.codex/skills")
+            if removed["hooks"]:
+                lines.append(f"  - removed loose hook(s): {', '.join(removed['hooks'])}")
+            if removed["mcp"]:
+                lines.append(f"  - removed [mcp_servers.{removed['mcp'][0]}] from config.toml")
+            registered = outcome["registered"]
+            if registered["status"] == "ok":
+                lines.append("  registered with Codex (enabled)")
+            elif registered["status"] == "skipped":
+                lines.append("  Codex registration skipped (--no-register)")
+            else:
+                lines.append(f"  NOT registered: {registered['detail']}")
+                if registered.get("hint"):
+                    lines.append(f"  run: {registered['hint']}")
+            lines.append("  hooks in a plugin still need review once: open `/hooks` in Codex and trust them")
+            payload, rc = outcome, 0 if registered["status"] in {"ok", "skipped"} else 1
+        elif args.plugin_action == "uninstall":
+            outcome = plugin.uninstall()
+            lines = [f"plugin: {outcome['root']}",
+                     "  removed" if outcome["removed"] else "  nothing to remove",
+                     "  loose skills/hooks are NOT restored: run `obsidian-wiki setup --hooks-agent codex`"]
+            payload, rc = outcome, 0
+        else:
+            outcome = plugin.status()
+            lines = [f"plugin: {outcome['root']}"]
+            if not outcome["rendered"]:
+                lines.append("  not rendered — run `obsidian-wiki codex-plugin install --vault <path>`")
+            else:
+                lines.append(f"  rendered: v{outcome['version']}, {len(outcome['skills'])} skill(s)")
+                lines.append(f"  vault:    {outcome['vault'] or '(resolved at run time)'}")
+                lines.append(f"  libraries: {outcome['site_packages']}")
+            state = "enabled" if outcome["enabled"] else ("disabled" if outcome["registered"] else "not registered with Codex")
+            lines.append(f"  Codex:    {state}")
+            payload, rc = outcome, 0
+    except (plugin.PluginError, FileNotFoundError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(_dumps_for_stdout(payload, args.pretty))
+    else:
+        for line in lines:
+            print(line)
+    return rc
+
+
 def cmd_context_pack(args: argparse.Namespace) -> int:
     from obsidian_wiki.context_pack import ContextError, build_context_pack, render_markdown
 
@@ -5029,6 +5088,20 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     ch.set_defaults(func=cmd_codex_hooks)
 
+    cp = sub.add_parser(
+        "codex-plugin",
+        help="install the Codex integration as one plugin (skills + MCP server + hooks) instead of loose pieces",
+    )
+    cp.add_argument("plugin_action", choices=["install", "uninstall", "status"], help="what to do")
+    cp.add_argument("--vault", metavar="PATH", help="absolute vault path pinned into the plugin's launcher")
+    cp.add_argument("--keep-loose", action="store_true",
+                    help="leave the loose skills, hooks and config.toml MCP table in place (they would load twice)")
+    cp.add_argument("--no-register", action="store_true",
+                    help="render the plugin directory but do not run `codex plugin marketplace add` / `add`")
+    cp.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    cp.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
+    cp.set_defaults(func=cmd_codex_plugin)
+
     mc = sub.add_parser("mcp", help="serve the vault's memory tools over stdio (needs the [server] extra)")
     mc.add_argument("--vault", help="vault path (default: resolved from .env or the global config)")
     mc.set_defaults(func=cmd_mcp)
@@ -5370,7 +5443,7 @@ def main(argv: list[str] | None = None) -> int:
     # `mcp` is a long-lived stdio server: the check would run before the
     # handshake, hit PyPI with a 2s timeout once a day, and push an upgrade
     # banner into the stderr log channel Codex records for every launch.
-    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "mcp", "update-check", None):
+    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "codex-plugin", "mcp", "update-check", None):
         _check_stale()
         line = _update_notice()
         if line:
