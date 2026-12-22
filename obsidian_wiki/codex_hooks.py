@@ -841,26 +841,44 @@ def _prompt(payload: dict, vault: Path) -> dict:
 
     brief = recall_brief(vault, prompt, max_notes=4, max_chars=720)
     lines = [line for line in brief.splitlines() if line.startswith("- [[")]
-    if not lines:
+    # `recall_brief` abstains unless a page clearly matches, so it often names
+    # the one right page where the lexical query names four. Top up from the
+    # query rather than choosing between a precise one and a broader four.
+    if len(lines) < _RECALL_MAX_LINES:
         result = query(vault, prompt, top_n=4, max_should_read=2)
-        # Same relevance gate as `recall_brief`: it abstained because no page
-        # cleared `min_score` on title/tags/summary alone, and the lexical
-        # `query` ranks on the body too, where common words match everything.
+        # Same relevance gate as `recall_brief`: what it left out did not clear
+        # `min_score` on title/tags/summary alone, and the lexical `query`
+        # ranks on the body too, where common words match everything.
         # `score > 0` let a nonsense prompt pull in four pages at 4–10 — the
         # same lines a genuinely related prompt gets, so the clue carried no
         # signal and the agent was told to read noise. Real hits score ~40.
-        for candidate in result.get("candidates", [])[:_RECALL_MAX_LINES]:
-            if float(candidate.get("score", 0)) >= 7.0:
-                page = str(candidate.get("page", "")).removesuffix(".md")
-                summary = str(candidate.get("summary") or candidate.get("title", ""))
-                summary = " ".join(summary.split())
-                lines.append(f"- [[{page}]] — {summary}")
-        lines = _fit_prompt_lines(lines)
+        named = {line.split("]]", 1)[0] for line in lines}
+        for candidate in result.get("candidates", []):
+            if float(candidate.get("score", 0)) < 7.0:
+                continue
+            page = str(candidate.get("page", "")).removesuffix(".md")
+            if f"- [[{page}" in named:
+                continue
+            summary = str(candidate.get("summary") or candidate.get("title", ""))
+            summary = " ".join(summary.split())
+            lines.append(f"- [[{page}]] — {summary}")
+            named.add(f"- [[{page}")
+            if len(lines) >= _RECALL_MAX_LINES:
+                break
+        # `recall_brief` budgets its own lines; only a merged block that
+        # overflows is trimmed, so a lone precise hit keeps its whole text.
+        if sum(len(line) + 1 for line in lines) > _prompt_room():
+            lines = _fit_prompt_lines(lines)
     if not lines:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                        "additionalContext": NO_HIT_HINT}}
     context = PROMPT_PREFIX + "\n".join(lines) + "\n" + EVIDENCE_RULE
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
+def _prompt_room() -> int:
+    """Characters the clue lines may take inside the hook's output ceiling."""
+    return ADDITIONAL_CONTEXT_LIMIT - len(PROMPT_PREFIX) - len(EVIDENCE_RULE) - len("\n") * 2
 
 
 def _fit_prompt_lines(lines: list[str]) -> list[str]:
@@ -873,9 +891,10 @@ def _fit_prompt_lines(lines: list[str]) -> list[str]:
     Share the room out per line rather than letting the first long summary
     take it all: these are clues, and four leads beat one. The lines that fit
     keep their full text; only the ones past their share are trimmed.
-    `recall_brief` already budgets itself at 720, so this is only the fallback.
+    `recall_brief` already budgets itself at 720, so the caller trims only a
+    merged block that overflows.
     """
-    room = ADDITIONAL_CONTEXT_LIMIT - len(PROMPT_PREFIX) - len(EVIDENCE_RULE) - len("\n") * 2
+    room = _prompt_room()
     kept: list[str] = []
     for index, line in enumerate(lines):
         used = sum(len(k) + 1 for k in kept)
@@ -931,7 +950,10 @@ CAPTURE_TOOLS = ("memory_write", "memory_write_many")
 SYNC_GENERATED = {"index.md", "hot.md", "log.md"}
 VAULT_SCAN_LIMIT = 20000
 RECORD_CATEGORY = "_raw"
-RECORD_TAGS = ("codex", "会话实录", "自动记录")
+# No topic words in tags or summary: the record is evidence for distillation,
+# and a summary carrying the owner's own questions ranked first for every
+# follow-up on the same subject (measured: 18 points, above the concept page).
+RECORD_TAGS = ("会话实录", "自动记录")
 RECORD_PROMPT_LIMIT = 1500
 RECORD_REPLY_LIMIT = 2500
 RECORD_CHANGES_LIMIT = 40
@@ -1222,7 +1244,9 @@ def _append_record(vault: Path, rel: str, title: str, session: str, first: str, 
     if not body:
         body = f"# {title}\n\n{RECORD_INTRO}\n\n"
     first = kept_first or first or latest or "（目标自动续跑）"
-    summary = f"自动实录，未经提炼。首问：{_clip(first, 60)}；最近一轮：{_clip(latest or first, 60)}"
+    turns = body.count("\n## ") + 1  # the sections so far, this one included
+    summary = (f"自动实录，未经提炼：Codex 会话 {session}，共 {turns} 轮。"
+               "结论看「代理已沉淀」指向的页面，或由 wiki-capture / wiki-digest 从本页提炼。")
     document = "\n".join([
         "---",
         page_writer._folded("title", title),

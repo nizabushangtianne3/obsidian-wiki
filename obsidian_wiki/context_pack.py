@@ -21,6 +21,7 @@ from obsidian_wiki.vault import (  # noqa: E402
     split_frontmatter,
 )
 from obsidian_wiki import clock  # noqa: E402
+from obsidian_wiki.graphrag import script_runs  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
 from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
 
@@ -295,12 +296,13 @@ def _terms(topic: str) -> tuple[str, ...]:
     words = (raw for raw in stripped if raw and raw.casefold() not in _QUERY_STOP_WORDS)
     terms = []
     for raw in words:
-        if _is_cjk(raw[0]):
-            terms.extend(_bigrams(raw))
-            if len(raw) == 1:
-                terms.append(raw)
-        else:
-            terms.append(_stem(raw))
+        for cjk, run in script_runs(raw):
+            if cjk:
+                terms.extend(_bigrams(run))
+                if len(run) == 1:
+                    terms.append(run)
+            else:
+                terms.append(_stem(run))
     return tuple(dict.fromkeys(term.casefold() for term in terms))
 
 
@@ -786,12 +788,15 @@ def _query_terms(text: str) -> set[str]:
     """Words plus CJK bigrams, so an unsegmented Chinese prompt can match a page."""
     terms: set[str] = set()
     for word in _WORD_RE.findall(text):
-        if _is_cjk(word[0]):
-            terms |= {gram.casefold() for gram in _bigrams(word)}
-            if len(word) == 1:
-                terms.add(word.casefold())
-        else:
-            terms.add(word.casefold())
+        # By run, not by first character: "fork原仓库" starts with a Latin
+        # letter, and judging it whole made it one term that matched nothing.
+        for cjk, run in script_runs(word):
+            if cjk:
+                terms |= {gram.casefold() for gram in _bigrams(run)}
+                if len(run) == 1:
+                    terms.add(run.casefold())
+            else:
+                terms.add(run.casefold())
     return terms
 
 

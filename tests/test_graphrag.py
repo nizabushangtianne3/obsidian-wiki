@@ -802,3 +802,37 @@ def test_path_prefix_keeps_structural_questions_inside_the_folder(tmp_path):
     assert out["answer_type"] == "direct" and out["graph"] is None
     assert all(c["page"].startswith("projects/acme/") for c in out["candidates"])
     assert query(tmp_path, "what are my top hubs")["answer_type"] == "hubs"  # unscoped is unchanged
+
+
+def test_classify_query_keeps_both_halves_of_a_mixed_script_word() -> None:
+    """Chinese technical writing mixes scripts without spaces. "fork原仓库…"
+    used to keep only its CJK bigrams and lose "fork"; "stop钩子" lost "stop".
+    The CJK runs are bigrammed, the Latin runs go through the Latin rules, and
+    nothing is built across the boundary; a pure Latin word is reported as
+    before, and the dropped Latin half of a mixed word is still explained."""
+    from obsidian_wiki import graphrag
+
+    kind, terms = graphrag.classify_query("fork原仓库最新的代码记得合并")
+    assert kind == "direct"
+    assert "fork" in terms and {"原仓", "仓库", "合并"} <= set(terms)
+    assert all(len(term) <= 2 or term.isascii() for term in terms), terms
+    assert not [term for term in terms if len(term) == 2 and not all(graphrag._is_cjk(c) for c in term)]
+
+    report: dict = {}
+    _, terms = graphrag.classify_query("stop钩子 an 拦截 by钩子", report)
+    assert terms[:2] == ["钩子", "stop"] and "拦截" in terms and "an" not in terms and "by" not in terms
+    assert report["words"][0] == {"word": "stop钩子", "terms": ["钩子", "stop"]}
+    assert report["words"][1] == {"word": "an", "dropped": "a stop word"}
+    assert report["words"][3]["dropped_parts"] == [{"word": "by", "why": "shorter than 3 letters"}]
+
+
+def test_explain_lists_the_dropped_latin_half_of_a_mixed_word(vault) -> None:
+    """The trace says what became of the Latin half too: "by钩子" keeps its
+    bigram and reports that "by" was shorter than three letters."""
+    from obsidian_wiki import graphrag
+
+    _page(vault, "stop", title="Stop 钩子", summary="重启之后")
+    terms = graphrag.query(vault, "stop钩子 an by钩子", explain=True)["explain"]["terms"]
+    assert "stop" in terms["used"] and "钩子" in terms["used"]
+    assert {"word": "an", "why": "a stop word"} in terms["dropped"]
+    assert {"word": "by", "why": "shorter than 3 letters"} in terms["dropped"]

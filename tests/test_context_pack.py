@@ -910,3 +910,17 @@ def test_short_terms_match_at_word_starts_not_inside_other_words(tmp_path: Path)
     write_note(vault, "office-lease.md", "# Office lease\n\nMonthly rent is 18,400 USD, rising 3 percent each year.\n")
     ranked = rank_pages(load_pages(vault), "rent increase each year")
     assert ranked[0][0].path == "office-lease.md", [page.path for page, _ in ranked]
+
+
+def test_query_terms_split_mixed_script_words_into_runs() -> None:
+    """Recall judged a whole word by its first character: "fork原仓库…" starts
+    with a Latin letter, so it became one Latin term with no bigram and
+    matched nothing; "钩子stop" was bigrammed across the boundary ("子s").
+    Each run is tokenised by its own script's rules."""
+    from obsidian_wiki.context_pack import _query_terms, _terms
+
+    assert _query_terms("fork原仓库") == {"fork", "原仓", "仓库"}
+    assert _query_terms("钩子stop") == {"钩子", "stop"}
+    assert _query_terms("MCP检索能不能") == {"mcp", "检索", "索能", "能不", "不能"}
+    assert _terms("MCP检索") == ("mcp", "检索")
+    assert _query_terms("git commit之后自动push") == {"git", "commit", "push", "之后", "后自", "自动"}

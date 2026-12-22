@@ -603,6 +603,25 @@ def _is_cjk(char: str) -> bool:
     )
 
 
+def script_runs(word: str) -> list[tuple[bool, str]]:
+    """Split *word* into maximal CJK and non-CJK runs: ``fork原仓库`` is two.
+
+    Chinese technical writing mixes scripts without spaces ("stop钩子",
+    "MCP检索"). Judging a whole word by its first character made
+    "fork原仓库最新的代码记得合并" one Latin term — no bigram, no match —
+    and bigrammed "钩子stop" across the boundary ("子s", "st"). The one
+    place both query paths ask, so they cannot drift apart on this.
+    """
+    runs: list[tuple[bool, str]] = []
+    for char in word:
+        cjk = _is_cjk(char)
+        if runs and runs[-1][0] == cjk:
+            runs[-1] = (cjk, runs[-1][1] + char)
+        else:
+            runs.append((cjk, char))
+    return runs
+
+
 def _cjk_bigrams(word: str) -> list[str]:
     """Bigrams over every maximal CJK run inside *word*; mixed text keeps its runs apart."""
     grams: list[str] = []
@@ -669,8 +688,24 @@ def classify_query(
             continue
         grams = _cjk_bigrams(word)
         if grams:
-            terms.extend(grams)
-            seen: dict[str, Any] = {"word": word, "terms": list(grams)}
+            # A word with CJK in it yields both: bigrams of its CJK runs, and
+            # its Latin runs under the Latin rules. Dropping the Latin half
+            # lost "fork" from "fork原仓库…" and "stop" from "stop钩子".
+            kept = list(grams)
+            dropped: list[dict[str, str]] = []
+            for cjk, run in script_runs(word):
+                if cjk:
+                    continue
+                if run.lower() in _STOP_WORDS:
+                    dropped.append({"word": run, "why": "a stop word"})
+                elif len(run) <= 2:
+                    dropped.append({"word": run, "why": "shorter than 3 letters"})
+                else:
+                    kept.append(run)
+            terms.extend(kept)
+            seen = {"word": word, "terms": kept}
+            if dropped:
+                seen["dropped_parts"] = dropped
         elif word.lower() in _STOP_WORDS:
             seen = {"word": word, "dropped": "a stop word"}
         elif len(word) <= 2:
@@ -1098,7 +1133,8 @@ def _explain_result(
         "terms": {
             "used": list(terms),
             "words": words,
-            "dropped": [{"word": word["word"], "why": word["dropped"]} for word in words if "dropped" in word],
+            "dropped": [{"word": word["word"], "why": word["dropped"]} for word in words if "dropped" in word]
+                      + [part for word in words for part in word.get("dropped_parts", [])],
             "note": _TERMS_NOTE,
         },
         "scope": {

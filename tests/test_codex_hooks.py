@@ -291,6 +291,38 @@ def test_prompt_fallback_refuses_noise_that_recall_brief_already_refused(
     assert "noise" not in context
 
 
+def test_prompt_tops_up_a_precise_recall_with_the_lexical_query(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`recall_brief` names the one page that clearly matches; the lexical
+    query names a broader four at the same gate. The clue used to take one
+    path or the other, so a prompt that recalled one page got one lead while
+    an abstaining prompt got four. Merge them: the precise hit first, the
+    query's other pages behind it, none repeated, noise still refused."""
+    vault = _vault(tmp_path)
+    monkeypatch.setattr("obsidian_wiki.context_pack.recall_brief",
+                        lambda *args, **kwargs: "- [[concepts/right]] — 最准的那页")
+    monkeypatch.setattr(
+        "obsidian_wiki.graphrag.query",
+        lambda *args, **kwargs: {"candidates": [
+            {"page": "concepts/right.md", "score": 40, "summary": "重复的那页"},
+            {"page": "concepts/second.md", "score": 12, "summary": "第二页"},
+            {"page": "concepts/third.md", "score": 9, "summary": "第三页"},
+            {"page": "concepts/noise.md", "score": 6.9, "summary": "一个共享词"},
+            {"page": "concepts/fourth.md", "score": 8, "summary": "第四页"},
+        ]},
+    )
+
+    _, output = _invoke("UserPromptSubmit", {"prompt": "Codex插件重启后钩子没生效怎么办"}, vault)
+    context = output["hookSpecificOutput"]["additionalContext"]
+    lines = [line for line in context.splitlines() if line.startswith("- [[")]
+
+    assert [line[4:].split("]]")[0] for line in lines] == [
+        "concepts/right", "concepts/second", "concepts/third", "concepts/fourth"]
+    assert lines[0] == "- [[concepts/right]] — 最准的那页", "a line that fits is not trimmed"
+    assert "noise" not in context and len(context) <= 900 and context.endswith(ch.EVIDENCE_RULE)
+
+
 def test_recap_is_trimmed_on_characters_not_only_on_words(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -688,7 +720,12 @@ def test_auto_mode_appends_each_turn_and_ignores_a_repeated_stop(
     page = _record_page(vault)
     text = page.read_text(encoding="utf-8")
     assert text.count("## ") == 2 and text.index("第一个问题") < text.index("第二个问题")
-    assert "最近一轮：第二个问题" in text and "first_prompt: >-\n  第一个问题" in text
+    # The owner's words stay in the body and in `first_prompt`, never in the
+    # summary: a summary carrying them ranked the record above the concept
+    # pages for every follow-up on the same subject.
+    front = text.split("---\n", 2)[1]
+    assert "共 2 轮" in front and "第一个问题" not in front.split("first_prompt")[0]
+    assert "first_prompt: >-\n  第一个问题" in front and "tags: [会话实录, 自动记录]" in front
     created = re.search(r"^created: (.+)$", text, re.M).group(1)
     assert _invoke("Stop", second, vault, "capture") == (0, {})  # the same Stop again
     assert page.read_text(encoding="utf-8") == text
