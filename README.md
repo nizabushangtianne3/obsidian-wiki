@@ -201,7 +201,7 @@ More → **[Memory Surface](https://github.com/Ar9av/obsidian-wiki/blob/main/doc
 
 **What it isn't**
 
-- **Not a transcript recorder.** Nothing is saved unless you or a skill decides it's worth keeping. The end-of-session hook only suggests a capture.
+- **Not a transcript recorder.** Nothing is distilled unless you or a skill decides it's worth keeping. On Codex the end-of-turn hook keeps a raw record of each turn (prompt, reply, changed files) so nothing is lost, and never interrupts; turning that record into knowledge is what the skills are for.
 - **Not a sync service or a backup.** It's a folder. Put it in git or your own sync.
 - **Not an oracle.** Pages are as good as their sources. Inferred claims are marked, and lint flags pages drifting into guesswork.
 - **Not a file converter.** Your agent reads text, PDFs, and images itself. Audio and video are skipped, and Office files depend on your agent. [What each input actually gets](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md#what-each-input-actually-gets)

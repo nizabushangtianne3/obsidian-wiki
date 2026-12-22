@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,14 @@ def no_codex_running(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(codex_plugin, "codex_processes", lambda: [])
     monkeypatch.setattr(codex_plugin, "stale_mcp", lambda *_args, **_kwargs: dict(_NO_MCP_SERVER))
+
+
+@pytest.fixture(autouse=True)
+def block_mode_unless_a_test_names_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most of this module pins the `block` contract, which is no longer the
+    default: in production the handler records the turn itself and never
+    blocks. The tests of that set their own mode, and one pins the default."""
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "block")
 
 
 @pytest.fixture()
@@ -399,9 +408,12 @@ def _previous(turn_id: str, *items: dict) -> list[dict]:
 
 
 def _mcp(turn_id: str, tool: str, *, status: str = "completed", server: str = "wiki-memory",
-         error: bool = False) -> dict:
+         error: bool = False, written: str = "") -> dict:
+    result = {"isError": error}
+    if written:
+        result["structuredContent"] = {"path": written}
     return {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {
-        "type": "McpToolCall", "server": server, "tool": tool, "status": status, "result": {"isError": error}}}}
+        "type": "McpToolCall", "server": server, "tool": tool, "status": status, "result": result}}}
 
 
 def _command(text: str) -> dict:
@@ -416,7 +428,10 @@ def _patch(turn_id: str, *paths: str) -> dict:
 
 
 def _stop(transcript: Path, **extra) -> dict:
-    return {"last_assistant_message": "Done.", "turn_id": "turn-new", "transcript_path": str(transcript), **extra}
+    payload = {"last_assistant_message": "Done.", "turn_id": "turn-new", "transcript_path": str(transcript),
+               "session_id": "01a2786a-07e5-74a3-83d7-d0c91ed20760"}
+    payload.update(extra)
+    return payload
 
 
 def test_capture_stands_down_when_the_stopping_turn_already_wrote_through_wiki_memory(
@@ -551,9 +566,10 @@ def test_tail_lines_yield_every_complete_line_newest_first_across_blocks(
     assert list(ch._tail_lines(path, 100_000)) == expected
 
 
+@pytest.mark.parametrize("outcome", ["captured", "recorded"])
 def test_status_counts_a_turn_the_gate_let_through_as_healthy(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-        capsys: pytest.CaptureFixture) -> None:
+        capsys: pytest.CaptureFixture, outcome: str) -> None:
     from argparse import Namespace
 
     from obsidian_wiki.cli import cmd_codex_hooks
@@ -573,13 +589,184 @@ def test_status_counts_a_turn_the_gate_let_through_as_healthy(
     for entry in entries:
         name = "" if entry.event != "Stop" else entry.name
         if name == "capture":
-            ch._record_outcome("Stop", name, vault, "captured", source="transcript", home=home)
+            ch._record_outcome("Stop", name, vault, outcome, source="transcript", home=home)
         else:
             ch._record_outcome(entry.event, name, vault, "ok", home=home)
 
     assert cmd_codex_hooks(Namespace(hooks_action="status", json=False, pretty=False, vault="")) == 0
     capture_line = next(line for line in capsys.readouterr().out.splitlines() if "capture" in line)
-    assert capture_line.startswith("ok ") and "last=captured (transcript)" in capture_line
+    assert capture_line.startswith("ok ") and f"last={outcome} (transcript)" in capture_line
+
+
+def _auto(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "auto")
+
+
+def _user(text: str) -> dict:
+    return {"type": "response_item",
+            "payload": {"role": "user", "content": [{"type": "input_text", "text": text}]}}
+
+
+def _record_page(vault: Path, session: str = "01a2786a-07e5-74a3-83d7-d0c91ed20760") -> Path:
+    from obsidian_wiki import clock
+
+    day = clock.today(clock.wiki_timezone(vault))
+    return vault / "_raw" / f"codex-会话-{session[:8]}-{day}.md"
+
+
+def test_stop_capture_defaults_to_recording_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`auto` unless the environment or the global config names another mode;
+    the old off-spellings still switch it off."""
+    from obsidian_wiki import cli
+
+    monkeypatch.delenv("WIKI_STOP_CAPTURE", raising=False)
+    monkeypatch.setattr(cli, "_read_config_value", lambda key: "")
+    assert ch._stop_mode() == "auto"
+    monkeypatch.setattr(cli, "_read_config_value", lambda key: "block" if key == "WIKI_STOP_CAPTURE" else "")
+    assert ch._stop_mode() == "block"
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "0")
+    assert ch._stop_mode() == "off"
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "something-else")
+    assert ch._stop_mode() == "auto"
+
+
+def test_auto_mode_records_the_turn_and_shows_nothing(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The owner's two requirements at once: nothing appears in the
+    conversation, and the turn is in the vault. The record keeps what was
+    asked, what was answered, what changed and what the agent saved itself;
+    what Codex puts in the user's seat (a hook's own reminder) is not a
+    prompt."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    changed = [str(vault / "concepts" / "a.md"), str(tmp_path / "src" / "cli.py")]
+    transcript = _rollout(tmp_path, *_previous("turn-old"), *_turn(
+        "turn-new",
+        _user("重启了，验证下"),
+        _user('<hook_prompt hook_run_id="stop:11">结束前必须按 wiki-capture 规则检查并保存</hook_prompt>'),
+        _patch("turn-new", *changed),
+        _mcp("turn-new", "memory_write", written="concepts/saved.md"),
+        _mcp("turn-new", "memory_read"),
+        _mcp("turn-old", "memory_search"),
+    ))
+    payload = _stop(transcript, session_id="01a2786a-07e5-74a3-83d7-d0c91ed20760",
+                    last_assistant_message="重启验证：通过。\n\n- 四钩子 trusted")
+    output = io.StringIO()
+
+    code = ch.run(["Stop", "capture", "--vault", str(vault)], stdin=io.StringIO(json.dumps(payload)), stdout=output)
+
+    assert code == 0 and output.getvalue() == ""
+    page = _record_page(vault)
+    text = page.read_text(encoding="utf-8")
+    assert "category: _raw" in text and "first_prompt: >-\n  重启了，验证下" in text
+    assert text.count("**提问**：") == 1 and "hook_prompt" not in text
+    assert "> 重启验证：通过。 - 四钩子 trusted" in text
+    assert all(f"`{path}`" in text for path in changed)
+    assert "**代理已沉淀**：\n- `concepts/saved.md`" in text
+    assert "wiki-memory/memory_read ×1、wiki-memory/memory_write ×1" in text and "memory_search" not in text
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record["source"], record["error"]) == ("recorded", "transcript", "")
+    assert "API_WRITE" in (vault / "log.md").read_text(encoding="utf-8")
+
+
+def test_auto_mode_appends_each_turn_and_ignores_a_repeated_stop(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = tmp_path / "rollout.jsonl"
+    first = _rollout(tmp_path, *_turn("turn-new", _user("第一个问题")))
+    assert _invoke("Stop", _stop(first, last_assistant_message="第一个回答"), vault, "capture") == (0, {})
+    transcript.write_text(transcript.read_text(encoding="utf-8") + "".join(
+        json.dumps(body) + "\n" for body in [
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-new"}},
+            *_turn("turn-next", _user("第二个问题")),
+        ]), encoding="utf-8")
+    second = _stop(transcript, turn_id="turn-next", last_assistant_message="第二个回答")
+    assert _invoke("Stop", second, vault, "capture") == (0, {})
+
+    page = _record_page(vault)
+    text = page.read_text(encoding="utf-8")
+    assert text.count("## ") == 2 and text.index("第一个问题") < text.index("第二个问题")
+    assert "最近一轮：第二个问题" in text and "first_prompt: >-\n  第一个问题" in text
+    created = re.search(r"^created: (.+)$", text, re.M).group(1)
+    assert _invoke("Stop", second, vault, "capture") == (0, {})  # the same Stop again
+    assert page.read_text(encoding="utf-8") == text
+    assert re.search(r"^created: (.+)$", page.read_text(encoding="utf-8"), re.M).group(1) == created
+
+
+def test_auto_mode_records_the_reply_when_there_is_no_transcript(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    payload = {"session_id": "01a2786a-07e5-74a3-83d7-d0c91ed20760", "turn_id": "turn-new",
+               "transcript_path": "", "last_assistant_message": "只有回复"}
+
+    assert _invoke("Stop", payload, vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert "（没有会话记录，提问未录到）" in text and "> 只有回复" in text
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record.get("source", "")) == ("recorded", "")
+
+
+def test_auto_mode_names_a_goal_continuation_as_what_it_is(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_turn(
+        "turn-new", _user('<codex_internal_context source="goal">Continue working toward the goal.</codex_internal_context>')))
+
+    assert _invoke("Stop", _stop(transcript, last_assistant_message="继续"), vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert "**提问**：（目标自动续跑，无新提问）" in text and "codex_internal_context" not in text
+
+
+def test_auto_mode_spools_a_record_the_vault_refused_and_writes_it_at_the_next_stop(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A vault that cannot be written is no reason to show anything either:
+    the turn's record waits under CODEX_HOME and the next Stop writes it,
+    oldest first. Only `codex-hooks status` shows the failure."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    first = _rollout(tmp_path, *_turn("turn-new", _user("磁盘满时的提问")))
+    payload = _stop(first, last_assistant_message="磁盘满时的回答")
+    with monkeypatch.context() as broken:
+        def refuse(*_args, **_kwargs):
+            raise OSError("disk full")
+        broken.setattr(ch, "_append_record", refuse)
+        assert _invoke("Stop", payload, vault, "capture") == (0, {})
+    record = ch._health(home, vault)["Stop:capture"]
+    assert record["outcome"] == "failed" and "disk full" in record["error"] and "spooled" in record["error"]
+    spooled = sorted(ch._spool_dir(home).glob("*.json"))
+    assert len(spooled) == 1 and "磁盘满时的提问" in spooled[0].read_text(encoding="utf-8")
+    assert not _record_page(vault).exists()
+
+    first.write_text(first.read_text(encoding="utf-8") + "".join(
+        json.dumps(body) + "\n" for body in [
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-new"}},
+            *_turn("turn-next", _user("恢复后的提问")),
+        ]), encoding="utf-8")
+    assert _invoke("Stop", _stop(first, turn_id="turn-next", last_assistant_message="恢复后的回答"),
+                   vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert text.index("磁盘满时的提问") < text.index("恢复后的提问")
+    assert list(ch._spool_dir(home).glob("*.json")) == []
+    assert ch._health(home, vault)["Stop:capture"]["outcome"] == "recorded"
+
+
+def test_off_mode_records_nothing(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "off")
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_turn("turn-new", _user("问题")))
+
+    assert _invoke("Stop", _stop(transcript), vault, "capture") == (0, {})
+
+    assert not (vault / "_raw").exists()
+    assert ch._health(home, vault)["Stop:capture"]["outcome"] == "disabled"
 
 
 def test_outcomes_expose_failures_without_recording_private_content(

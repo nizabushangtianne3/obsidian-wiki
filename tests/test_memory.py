@@ -852,6 +852,9 @@ def test_recap_budget_reads_one_env_var_from_every_entry_point(monkeypatch: pyte
             return "# Vault memory\n"
 
     monkeypatch.setattr(codex_hooks, "_memory", lambda _: _Memory())
+    # Only `block` mode renders a recap on Stop; `auto`, the default, records
+    # the turn instead and shows nothing.
+    monkeypatch.setenv("WIKI_STOP_CAPTURE", "block")
     codex_hooks._recap({}, None)
     codex_hooks._capture({"last_assistant_message": "done"}, None)
     assert seen == [120, 120]

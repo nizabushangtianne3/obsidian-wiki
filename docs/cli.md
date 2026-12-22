@@ -100,7 +100,7 @@ obsidian-wiki codex-hooks uninstall
 
 - **SessionStart** injects the memory recap.
 - **UserPromptSubmit** recalls up to four distilled or `_raw` pages, including Chinese CJK-bigram matches. Every non-empty prompt also reminds the agent to run `memory_search`/`query` actively and read every `should_read` body; automatic clues are not the answer. A miss emits an explicit search reminder.
-- **Stop capture** blocks completion with a `wiki-capture` instruction. It stands down when the session's own transcript shows that *this* turn already saved: a completed `wiki-memory` `memory_write`/`memory_write_many`, an `apply_patch` to a page under the vault, or a vault page changed since the turn began whose file a command of the same turn names (a script editing a long page — so name the page path in the command). The verdict is scoped to the turn, because two Codex threads can write to one vault while this one only searches. Re-entry through `stop_hook_active` and an explicit standalone `SKIP`/`跳过：本次…` line also allow completion without looping.
+- **Stop capture** records the turn and shows nothing (`WIKI_STOP_CAPTURE=auto`, the default): it appends what the session's own transcript says about the turn — the prompt, the final reply, the files that changed, the tools that ran, the pages the agent saved — to `_raw/codex-会话-<thread>-<date>.md`, one page per Codex thread per day. That record is what makes "every turn is in the vault" true without a model or a round trip; distilling it into a page stays the agent's job (`wiki-capture`). The rollout is read backwards to the turn's own boundary, so a page another thread wrote meanwhile is never taken for this agent's, and what Codex puts in the user's seat (a hook's reminder, the goal continuation) is not recorded as a prompt. A vault that cannot be written is not shown either: the record waits in `$CODEX_HOME/obsidian-wiki-record-spool/` and the next Stop writes it; `codex-hooks status` is where a failure shows. `WIKI_STOP_CAPTURE=block` restores the earlier contract — block with the `wiki-capture` reminder until the agent saved or wrote a standalone `SKIP`/`跳过：本次…` line; a turn the transcript shows already saved (a completed `memory_write`, an `apply_patch` to a vault page, or a vault page changed since the turn began that a command of the same turn names) is let through — and `off` disables the handler.
 - **Stop sync** launches a detached worker which uses the same locked, Chinese-detailed-commit sync as the CLI and retries with bounded backoff until the vault is clean and has no commits ahead of its upstream.
 
 The commands pin the installing Python interpreter and, when supplied, the absolute vault path. They require no Node runtime, model, or API key. Install preserves unrelated hooks and a one-time `hooks.json.obsidian-wiki-backup`; it only migrates the four known legacy `codex-*.mjs` shims. Codex command hooks use `timeout` (seconds), not `timeoutSec`.
@@ -274,6 +274,9 @@ it is not evidence that the agent subsequently wrote a knowledge page.
 `captured` means the gate stood down because the transcript showed a save by
 the same turn; its source names the evidence, `transcript` (MCP write or
 `apply_patch`) or `vault` (a page this turn's command named changed).
+`recorded` means the handler wrote the turn's record itself; its source names
+the evidence that the agent had also saved when there was one. A `failed`
+record names the error and where the turn was spooled for the next Stop.
 Reusable mistakes and verified fixes belong in `wiki-capture`; this mechanism
 does not count errors or automatically turn every transient failure into a note.
 
