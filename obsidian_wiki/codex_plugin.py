@@ -1068,7 +1068,7 @@ def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
                     "detail": f"could not start the deferred activation: {exc}",
                     "hint": "quit Codex and run `obsidian-wiki codex-plugin install` again"}
     if stopped:
-        detail += f"; stopped the waiter of v{record.get('version')} (pid {stopped}), which would have installed beside this one"
+        detail += f"; stopped the waiter of v{record.get('version')} (pid {stopped}), so the two cannot install side by side"
     return {"status": "deferred", "commands": [], "pid": process.pid,
             "state": str(state), "log": str(log), "why": why,
             "detail": f"{detail}; the activation runs by itself once Codex has completely quit"}
