@@ -4304,6 +4304,8 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 lines.append(f"  - removed loose hook(s): {', '.join(removed['hooks'])}")
             if removed["mcp"]:
                 lines.append(f"  - removed [mcp_servers.{removed['mcp'][0]}] from config.toml")
+            if outcome.get("dropped"):
+                lines.append(f"  - removed {len(outcome['dropped'])} empty cache entries an earlier upgrade left behind")
             registered = outcome["registered"]
             if registered["status"] == "ok":
                 lines.append("  registered with Codex (enabled)")

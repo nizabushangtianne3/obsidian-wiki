@@ -723,6 +723,30 @@ def _settle_schedule(home: Path, detail: str) -> None:
         _write_json(activation_path(home), record)
 
 
+def drop_empty_cache_entries(codex_home: Optional[Path] = None, keep: str = "") -> list[str]:
+    """Remove installed cache entries that hold no file at all; return their names.
+
+    Codex empties the entry it replaces and then deletes the directory — which
+    Windows refuses while a session's MCP server still has it as its cwd. What
+    stays behind is an empty shell that can serve nobody, yet still answers
+    "held" to the pin probe and reads like the thing blocking an upgrade. It
+    goes as soon as nothing holds it; the entry Codex runs is never touched.
+    """
+    root = cache_root(codex_home)
+    dropped = []
+    if not root.is_dir():
+        return dropped
+    for entry in sorted(root.iterdir()):
+        if not entry.is_dir() or entry.name == keep or any(entry.iterdir()):
+            continue
+        try:
+            entry.rmdir()
+        except OSError:
+            continue
+        dropped.append(entry.name)
+    return dropped
+
+
 def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
                   trust_hooks: bool) -> dict:
     """Start the detached process that finishes the upgrade once Codex has quit.
@@ -863,6 +887,8 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
                                               replace_loose=replace_loose, trust_hooks=trust_hooks)
     elif register and outcome["registered"]["status"] == "ok":
         _settle_schedule(home, "activated by a later install; the waiter had nothing left to do")
+    if register and outcome["registered"]["status"] in {"ok", "deferred"}:
+        outcome["dropped"] = drop_empty_cache_entries(home, keep=outcome["version"])
     outcome["trusted"], outcome["already_trusted"], outcome["untrusted"] = [], 0, {}
     outcome["trust_error"] = ""
     if outcome["registered"]["status"] in {"ok", "skipped"}:

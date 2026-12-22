@@ -715,6 +715,30 @@ def test_an_install_that_activates_the_render_itself_settles_the_schedule(home: 
     assert cp.activation_state(home)["state"] == "done"
 
 
+def test_install_drops_the_empty_cache_entries_an_earlier_upgrade_left(home: Path, fake_install, monkeypatch) -> None:
+    """Codex empties the entry it replaces, then cannot delete the directory
+    while a session's MCP server has it as its cwd. The shell that stays
+    answers "held" to the pin probe although it can serve nobody; it goes once
+    nothing holds it. Anything with a file in it, and the entry Codex runs,
+    stays."""
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    version = _install(home)["version"]
+    entries = cp.cache_root(home)
+    shell, live, staged, running = (entries / name for name in
+                                    ("0.1+render.shell", "0.1+render.live", "0.1+render.staged", version))
+    for entry in (shell, live, staged, running):
+        entry.mkdir(parents=True)
+    (live / "plugin.json").write_text("{}", encoding="utf-8")
+    (staged / "plugin.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cp, "_register", lambda *_args: {"status": "ok", "commands": []})
+    monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
+    outcome = cp.install(home, vault="/tmp/vault", register=True)
+    assert outcome["dropped"] == [shell.name]
+    assert sorted(path.name for path in entries.iterdir()) == [live.name, staged.name, running.name]
+    assert cp.drop_empty_cache_entries(home, keep=version) == []
+
+
 def test_codex_pids_come_from_the_exact_executable_name() -> None:
     """`tasklist` lists the sandbox service and the computer-use helper too;
     neither is Codex, and waiting for them would be waiting forever."""

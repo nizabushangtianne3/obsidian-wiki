@@ -197,6 +197,13 @@ itself closes it. Activating by force while Codex runs is never an option: the
 entry about to be renamed is the `${PLUGIN_ROOT}` of every open chat, whose
 next prompt would then be blocked.
 
+What that refusal leaves behind is an empty shell: Codex empties the entry it
+replaces before deleting the directory, and only the delete fails. The shell
+still answers "held" to the probe although it can serve nobody — on the first
+real upgrade it read like the thing blocking every later install — so
+`install` removes empty entries once nothing holds them, and never touches the
+entry Codex runs.
+
 Plugin hooks are non-managed hooks: open `/hooks` in Codex once and trust the
 four new entries, exactly as for the loose layout — or pass `--trust-hooks` to
 `install`, which records the same trust the review does (keyed by the `key`

@@ -379,7 +379,13 @@ entry as its cwd for as long as the app stayed open, so the 00:24 and 00:33
 installs both failed and the owner was asked to quit Codex — the step nobody
 is at the keyboard for. Check which entry is pinned by opening each cache dir
 with `DELETE` access via `CreateFileW(..., FILE_FLAG_BACKUP_SEMANTICS)`: error
-32 = held.
+32 = held. Not every held entry blocks, though: Codex empties the entry it
+replaces before deleting the directory, and only the delete can fail — the
+empty shell it leaves still answers 32 although it serves nobody (02:29 the
+same day: the 23:31 entry was such a shell, held by the app-server's MCP
+server, and `plugin add` went through; a pin only stops the rename of the
+entry Codex actually backs up). `install` drops empty entries once nothing
+holds them, so a shell stops reading like the blocker.
 
 A third failure showed up on the first night of real use: the hooks were
 rendered with `python ./scripts/hook.py`. That passes a test run from the
