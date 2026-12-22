@@ -35,6 +35,7 @@ import hashlib
 import csv
 import json
 import os
+import signal
 import shutil
 import subprocess
 import sys
@@ -807,13 +808,22 @@ def mcp_server_processes() -> list[int]:
     from other Python processes, so this asks CIM on Windows and ``pgrep -f``
     elsewhere: too slow for the waiter's loop, right for ``status``.
     """
+    return _launcher_children(_python_processes_matching(r"mcp_server\.py|obsidian_wiki\.cli mcp"))
+
+
+def _python_processes_matching(pattern: str) -> list[tuple[int, int]]:
+    """``(pid, parent pid)`` of Python processes whose command line matches ``pattern``.
+
+    Empty where the OS will not say (no ``/proc`` on macOS). Command lines are
+    the only thing that tells one Python process from another.
+    """
     rows: list[tuple[int, int]] = []
     try:
         if os.name == "nt":
             script = (
                 "Get-CimInstance Win32_Process "
                 "-Filter \"Name='python.exe' OR Name='python3.exe' OR Name='pythonw.exe'\" | "
-                "Where-Object { $_.CommandLine -match 'mcp_server\\.py|obsidian_wiki\\.cli mcp' } | "
+                f"Where-Object {{ $_.CommandLine -match '{pattern}' }} | "
                 "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)\" }"
             )
             listing = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True,
@@ -824,7 +834,7 @@ def mcp_server_processes() -> list[int]:
                 if len(fields) == 2:
                     rows.append((int(fields[0]), int(fields[1])))
         else:
-            listing = subprocess.run(["pgrep", "-f", "mcp_server[.]py|obsidian_wiki[.]cli mcp"],
+            listing = subprocess.run(["pgrep", "-f", pattern],
                                      capture_output=True, text=True, timeout=30,
                                      creationflags=no_window_flags()).stdout
             for pid in listing.split():
@@ -833,7 +843,7 @@ def mcp_server_processes() -> list[int]:
                 rows.append((int(pid), int(parent)))
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return []
-    return _launcher_children(rows)
+    return rows
 
 
 def _launcher_children(rows: list[tuple[int, int]]) -> list[int]:
@@ -845,6 +855,34 @@ def _launcher_children(rows: list[tuple[int, int]]) -> list[int]:
     """
     parents = {parent for _, parent in rows}
     return sorted(pid for pid, parent in rows if pid not in parents)
+
+
+def _superseded_waiter(record: Optional[dict], version: str) -> int:
+    """Stop a live waiter that an install is about to supersede; return its PID or 0.
+
+    A waiter of this package steps aside by itself once its record is replaced.
+    One started by an older package does not: it would run ``plugin add``
+    beside the new one the moment Codex quits, and write its stale record back
+    over the newer one. The record's PID alone proves nothing — PIDs are
+    reused — so the process must still answer to the waiter module.
+    """
+    try:
+        pid = int((record or {}).get("pid") or 0)
+    except (TypeError, ValueError):
+        return 0
+    if not record or record.get("state") != "waiting" or pid <= 0 or record.get("version") == version:
+        return 0
+    if pid not in {found for found, _parent in _python_processes_matching(WAITER_MODULE)}:
+        return 0
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return 0
+    for _ in range(20):  # it may be mid-poll; give it a moment to lie down
+        if not pid_alive(pid):
+            break
+        time.sleep(0.1)
+    return pid
 
 
 def package_written_at(codex_home: Optional[Path] = None) -> Optional[datetime]:
@@ -1007,6 +1045,7 @@ def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
                 "state": str(activation_path(home)),
                 "log": str(activation_path(home).with_suffix(".log")),
                 "detail": f"{detail}; an activation is already scheduled", "why": why}
+    stopped = _superseded_waiter(record, version)
     state = activation_path(home)
     state.parent.mkdir(parents=True, exist_ok=True)
     _write_json(state, {
@@ -1028,6 +1067,8 @@ def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
             return {"status": "manual", "commands": [],
                     "detail": f"could not start the deferred activation: {exc}",
                     "hint": "quit Codex and run `obsidian-wiki codex-plugin install` again"}
+    if stopped:
+        detail += f"; stopped the waiter of v{record.get('version')} (pid {stopped}), which would have installed beside this one"
     return {"status": "deferred", "commands": [], "pid": process.pid,
             "state": str(state), "log": str(log), "why": why,
             "detail": f"{detail}; the activation runs by itself once Codex has completely quit"}

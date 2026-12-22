@@ -861,6 +861,43 @@ def test_spawn_waiter_reports_a_waiter_it_could_not_start(home: Path, monkeypatc
     assert cp.activation_state(home)["state"] == "done"
 
 
+def test_spawn_waiter_stops_the_waiter_of_another_render(home: Path, monkeypatch) -> None:
+    """Two renders staged under one open Codex must not leave two waiters. One
+    started by this package steps aside once its record is replaced; one started
+    by an older package does not, and would run `plugin add` beside the new one.
+    The record's PID alone proves nothing — PIDs are reused — so only a process
+    that still answers to the waiter module is stopped."""
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    killed, launched = [], {}
+    alive = {4242: True}
+
+    class Process:
+        pid = 5151
+
+    monkeypatch.setattr(cp, "_python_processes_matching", lambda pattern: [(4242, 4241)] if "waiter" in pattern else [])
+    monkeypatch.setattr(cp, "pid_alive", lambda pid: alive.get(pid, False))
+
+    def kill(pid, _sig):
+        killed.append(pid)
+        alive[pid] = False
+
+    monkeypatch.setattr(cp.os, "kill", kill)
+    monkeypatch.setattr(cp.subprocess, "Popen",
+                        lambda command, **_kwargs: launched.update(command=command) or Process())
+    old = {"state": "waiting", "pid": 4242, "version": "1+render.old", "codex_home": str(home)}
+    cp._write_json(cp.activation_path(home), old)
+    # The same render keeps its waiter; a reused PID or a finished record stops nothing.
+    assert cp._superseded_waiter(old, "1+render.old") == 0
+    assert cp._superseded_waiter({**old, "pid": 7777}, "1+render.new") == 0
+    assert cp._superseded_waiter({**old, "state": "done"}, "1+render.new") == 0 and killed == []
+    deferred = cp._spawn_waiter(home, "1+render.new", vault="", replace_loose=True, trust_hooks=False)
+    assert killed == [4242] and deferred["status"] == "deferred" and deferred["pid"] == 5151
+    assert "stopped the waiter of v1+render.old (pid 4242)" in deferred["detail"]
+    record = json.loads(cp.activation_path(home).read_text(encoding="utf-8"))
+    assert record["version"] == "1+render.new" and record["state"] == "waiting"
+
+
 def test_status_reports_a_pending_activation_and_the_last_outcome(home: Path) -> None:
     home.mkdir(parents=True)
     assert cp.status(home)["pending"] is None and cp.status(home)["activation"] is None

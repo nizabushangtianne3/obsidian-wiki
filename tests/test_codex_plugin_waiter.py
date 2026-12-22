@@ -137,6 +137,30 @@ def test_waiter_stops_when_uninstall_withdraws_the_schedule(tmp_path: Path) -> N
     assert json.loads(state.read_text(encoding="utf-8"))["detail"] == "uninstall withdrew the schedule"
 
 
+def test_waiter_stops_when_a_later_install_replaces_its_schedule(tmp_path: Path) -> None:
+    """Two renders staged under one open Codex: the newer install overwrites the
+    record and starts its own waiter. The older one must stop at its next poll
+    — two `plugin add` at the same moment is a race — even on the poll where
+    Codex seems gone, and must not write its stale record back over the new one."""
+    state = tmp_path / "activation.json"
+    state.write_text(json.dumps(_record(tmp_path, version="1+render.old")), encoding="utf-8")
+    calls, polls = [], []
+
+    def processes():
+        polls.append(1)
+        if len(polls) == 2:  # the newer install runs, and Codex quits, while the waiter sleeps
+            state.write_text(json.dumps(_record(tmp_path, version="1+render.new", pid=4242)), encoding="utf-8")
+            return []
+        return [17164]
+
+    code = waiter.run(state, processes=processes, pinned=lambda _home: {}, sleep=lambda _seconds: None,
+                      clock=_clock(), install=lambda *_args, **_kwargs: calls.append(1), log=lambda _line: None)
+    assert code == 0 and calls == []
+    record = json.loads(state.read_text(encoding="utf-8"))
+    assert (record["version"], record["pid"], record["state"]) == ("1+render.new", 4242, "waiting")
+    assert "waiting_for" not in record  # the replaced waiter reported nothing into the newer record
+
+
 def test_waiter_leaves_a_finished_schedule_alone(tmp_path: Path) -> None:
     state = tmp_path / "activation.json"
     state.write_text(json.dumps(_record(tmp_path, state="done")), encoding="utf-8")

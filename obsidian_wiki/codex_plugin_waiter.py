@@ -124,22 +124,31 @@ def run(state_path: Path, *, processes: Callable[[], list] = plugin.codex_proces
     record["pid"] = os.getpid()
     _save(state_path, record)
 
+    def mine() -> bool:
+        """Whether the schedule on disk is still this process's to finish.
+
+        A later install overwrites the record and starts its own waiter. One
+        that kept waiting would run `plugin add` beside it the moment Codex
+        quits, and write its stale version back over the newer record.
+        """
+        try:
+            current = _load(state_path)
+        except (OSError, ValueError):
+            return False
+        return current.get("state") == "waiting" and current.get("pid") == record["pid"]
+
     def report(text: str) -> None:
+        if not mine():
+            return
         record["waiting_for"], record["checked"] = text, _stamp()
         _save(state_path, record)
         log(f"{_stamp()} {text}")
-
-    def still_scheduled() -> bool:
-        try:
-            return _load(state_path).get("state") == "waiting"
-        except (OSError, ValueError):
-            return False
 
     version = record.get("version", "")
     log(f"{_stamp()} waiting for Codex to quit before activating v{version}")
     for attempt in range(1, ATTEMPTS + 1):
         reason = wait_for_codex_to_quit(record, processes=processes, pinned=pinned, sleep=sleep,
-                                        clock=clock, report=report, still_scheduled=still_scheduled,
+                                        clock=clock, report=report, still_scheduled=mine,
                                         block=block)
         if reason != "quit":
             if reason == "expired":

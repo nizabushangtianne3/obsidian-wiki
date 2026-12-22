@@ -210,7 +210,12 @@ outcome afterwards as `last:` (`done`, `failed`, `expired` after a week,
 `cancelled`, or `lost` when the waiter died without a word). `uninstall`
 withdraws a pending schedule, and an `install` that activates the render
 itself closes it. The version Codex already runs is not deferred, so a
-re-render under an open Codex changes nothing. `--activate-while-running`
+re-render under an open Codex changes nothing. An `install` for another
+render replaces the record, and a waiter of this package then steps aside at
+its next poll; one started by an older package would have run `plugin add`
+beside the new one, so the install stops it — only a process that still
+answers to the waiter module, since a recorded PID alone proves nothing.
+`--activate-while-running`
 takes the dead hooks knowingly, for a `codex.exe` that will not go away;
 `--when-codex-exits` covers the one case the process list cannot — Codex went
 unnoticed but `plugin add` found its entry held — and is otherwise implied.
