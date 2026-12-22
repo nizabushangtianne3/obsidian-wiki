@@ -185,11 +185,18 @@ measured on codex-cli 0.179 against a fresh app-server, the moment the
 installed entry changes, every plugin hook in a Codex that was already open
 fails with `plugin contents changed; hook approval required` until it
 restarts — with an unchanged and with a changed hook declaration, and whatever
-the trust table on disk says. That is how an upgrade can read as installed
-while nothing runs. So whenever a `codex` process is open (the desktop app's
-`app-server`, CLI chats — by exact image name, so the sandbox service does not
-count), `install` renders, removes the loose copies, and instead of
-`codex plugin add` starts a detached process with no window
+the trust table on disk says. The one other thing that revives them is that
+Codex's own client approves the hooks again: measured the same way,
+`config/batchWrite` setting `hooks.state.<key>.trusted_hash` to the
+`declaration/content` value a fresh `hooks/list` returns, with
+`reloadUserConfig`, makes the very next turn's plugin hooks pass. A client
+rarely gets the chance, though — `hooks/list` for a running thread answers
+from that thread's registry, compares the declaration hash alone, and keeps
+reporting `trusted` — so a restart stays the remedy. That is how an upgrade
+can read as installed while nothing runs. So whenever a `codex` process is
+open (the desktop app's `app-server`, CLI chats — by exact image name, so the
+sandbox service does not count), `install` renders, removes the loose copies,
+and instead of `codex plugin add` starts a detached process with no window
 (`python -m obsidian_wiki.codex_plugin_waiter`). That waiter blocks on the
 running processes themselves (a Windows process handle signals the moment one
 exits), re-scans every 5 s for a Codex that started meanwhile, also refuses to
