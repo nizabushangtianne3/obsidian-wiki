@@ -709,7 +709,11 @@ def codex_start_times() -> dict[int, datetime]:
     so "started before this install" is the fact that decides whether the
     hooks of the installed copy can run at all.
     """
-    pids = codex_processes()
+    return _start_times(codex_processes())
+
+
+def _start_times(pids: list[int]) -> dict[int, datetime]:
+    """When each of these processes started; empty where the OS will not say."""
     if not pids:
         return {}
     started: dict[int, datetime] = {}
@@ -790,6 +794,110 @@ def running_codex(codex_home: Optional[Path] = None) -> dict:
             f"the open Codex (pid {first}, started {started[first]:%Y-%m-%d %H:%M}) loaded an earlier "
             f"copy; v{version} was installed {created:%Y-%m-%d %H:%M}, so until Codex restarts every "
             "plugin hook in it fails: plugin contents changed; hook approval required")
+    return running
+
+
+def mcp_server_processes() -> list[int]:
+    """PIDs of this integration's running MCP servers, a launcher pair counted once.
+
+    The server imports the package once and never re-reads it, so one started
+    before an upgrade answers every ``memory_*`` call with the code loaded
+    then — measured here: a build 159 commits old kept serving while
+    ``codex plugin list`` named the newest. Only the command line tells these
+    from other Python processes, so this asks CIM on Windows and ``pgrep -f``
+    elsewhere: too slow for the waiter's loop, right for ``status``.
+    """
+    rows: list[tuple[int, int]] = []
+    try:
+        if os.name == "nt":
+            script = (
+                "Get-CimInstance Win32_Process "
+                "-Filter \"Name='python.exe' OR Name='python3.exe' OR Name='pythonw.exe'\" | "
+                "Where-Object { $_.CommandLine -match 'mcp_server\\.py|obsidian_wiki\\.cli mcp' } | "
+                "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)\" }"
+            )
+            listing = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True,
+                                     text=True, encoding="utf-8", errors="replace", timeout=60,
+                                     creationflags=no_window_flags()).stdout
+            for line in listing.splitlines():
+                fields = line.split("\t")
+                if len(fields) == 2:
+                    rows.append((int(fields[0]), int(fields[1])))
+        else:
+            listing = subprocess.run(["pgrep", "-f", "mcp_server[.]py|obsidian_wiki[.]cli mcp"],
+                                     capture_output=True, text=True, timeout=30,
+                                     creationflags=no_window_flags()).stdout
+            for pid in listing.split():
+                # /proc/<pid>/stat: the parent is the second field after the comm.
+                parent = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1]
+                rows.append((int(pid), int(parent)))
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return []
+    return _launcher_children(rows)
+
+
+def _launcher_children(rows: list[tuple[int, int]]) -> list[int]:
+    """The processes that imported the package.
+
+    A venv's ``python.exe`` is a launcher that spawns the interpreter the
+    modules load in as a child; both carry the same command line, so a server
+    whose launcher is listed too is counted by the child alone.
+    """
+    parents = {parent for _, parent in rows}
+    return sorted(pid for pid, parent in rows if pid not in parents)
+
+
+def package_written_at(codex_home: Optional[Path] = None) -> Optional[datetime]:
+    """When the package an MCP server loads was last written: its newest top-level module.
+
+    The installed entry's ``plugin.local.json`` names that package. Without a
+    plugin, an installed package (one under ``site-packages``) judges itself.
+    A source checkout judges nobody: it is never what a running server loaded.
+    """
+    packages: list[Path] = []
+    root = cache_root(_home(codex_home))
+    if root.is_dir():
+        version = installed_version()
+        for entry in ([root / version] if version else []) + sorted(root.iterdir(), reverse=True):
+            try:
+                named = Path(json.loads((entry / "scripts" / "plugin.local.json")
+                                        .read_text(encoding="utf-8"))["package_parent"]) / "obsidian_wiki"
+            except (OSError, ValueError, KeyError):
+                continue
+            if named.is_dir():
+                packages.append(named)
+    own = Path(__file__).resolve().parent
+    if any(part in ("site-packages", "dist-packages") for part in own.parts):
+        packages.append(own)
+    newest = max((path.stat().st_mtime for package in packages for path in package.glob("*.py")), default=None)
+    return datetime.fromtimestamp(newest).astimezone() if newest else None
+
+
+def stale_mcp(codex_home: Optional[Path] = None) -> dict:
+    """The running MCP servers, and whether they still answer with the installed code.
+
+    ``stale`` is True when a server started before the package was last
+    written. Like hooks an open Codex will not run, it is replaced only by a
+    Codex restart, so ``status`` says so instead of letting "the plugin is
+    installed" pass for "its tools run the current code".
+    """
+    pids = mcp_server_processes()
+    running: dict = {"pids": pids, "started": {}, "package_written": None, "stale": False, "detail": ""}
+    if not pids:
+        return running
+    started = _start_times(pids)
+    running["started"] = {str(pid): moment.isoformat() for pid, moment in started.items()}
+    written = package_written_at(codex_home)
+    running["package_written"] = written.isoformat() if written else None
+    if not started or written is None:
+        return running
+    first = min(started, key=started.get)
+    if started[first] < written:
+        running["stale"] = True
+        running["detail"] = (
+            f"the MCP server (pid {first}, started {started[first]:%Y-%m-%d %H:%M}) imported the package "
+            f"before it was last written ({written:%Y-%m-%d %H:%M}), so every memory tool it answers "
+            "runs the code loaded then")
     return running
 
 
@@ -1134,6 +1242,7 @@ def status(codex_home: Optional[Path] = None) -> dict:
         "registered": is_registered,
         "enabled": is_enabled,
         "running": running_codex(home),
+        "mcp": stale_mcp(home),
         "pending": record if record and record.get("state") in ("waiting", "installing") else None,
         "activation": record if record and record.get("state") not in ("waiting", "installing") else None,
     }

@@ -38,19 +38,27 @@ def _installed_package(tmp_path: Path) -> Path:
     return installed / "obsidian_wiki" / "_data"
 
 
-def _with_mcp_listing(monkeypatch: pytest.MonkeyPatch, stdout: str) -> None:
+def _with_mcp_listing(monkeypatch: pytest.MonkeyPatch, stdout: str) -> list:
     """Make the script's process listing return `stdout`.
 
     `_report_processes` reads the start time of every `obsidian_wiki.cli mcp`
     process through PowerShell. These tests feed it the three columns that
     command prints — pid, parent pid, start time — instead of depending on what
-    happens to be running on the test machine.
+    happens to be running on the test machine. Returns the list each fake call
+    appends its command to, for the tests that check what it asked for.
     """
     class Result:
         pass
 
     Result.stdout = stdout
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: Result())
+    commands: list = []
+
+    def fake_run(*args, **kwargs):
+        commands.append(args[0])
+        return Result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return commands
 
 
 def _reported_pids(output: str) -> list[str]:
@@ -167,6 +175,20 @@ class TestVerifyInstalledPackage:
         # The launcher (900) is skipped; only the child is reported.
         assert _reported_pids(output) == ["901"]
         assert "1 MCP process(es) started before the package changed" in output
+
+    def test_counts_the_plugin_launcher_whose_command_line_never_names_cli(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The Codex plugin starts its server with `python ./scripts/mcp_server.py`,
+        which runs `cli mcp` in-process: matching `obsidian_wiki.cli mcp` alone
+        answered "no running MCP processes" beside one 159 commits stale."""
+        module = _load()
+        data_root = _installed_package(tmp_path)
+        old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        commands = _with_mcp_listing(monkeypatch, f"17720\t17164\t{old}\n")
+        assert module._report_processes(data_root) == 1
+        command = " ".join(commands[0])
+        assert "mcp_server" in command and "obsidian_wiki.cli mcp" in command
 
 
 if __name__ == "__main__":

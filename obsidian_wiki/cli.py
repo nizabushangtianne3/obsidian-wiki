@@ -4241,6 +4241,9 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
 
             open_codex = codex_plugin.running_codex()
             stale = open_codex.get("stale")
+            # The MCP server imports the package once: one started before an
+            # upgrade answers every memory tool with the code loaded then.
+            stale_server = codex_plugin.stale_mcp()
             lines = []
             for entry in entries:
                 outcome = hooks._outcome_display(entry)
@@ -4264,8 +4267,12 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 if dead_in_codex:
                     detail += " — NOT running in the open Codex"
                 lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
+            if stale_server.get("stale"):
+                lines.append(f"-- {'MCP':16} {'stale':10} {stale_server['detail']}")
             if stale:
                 lines.append(f"     fix: {open_codex['detail']}. Quit and reopen Codex; an install cannot fix it")
+            elif stale_server.get("stale"):
+                lines.append("     fix: Quit and reopen Codex; an install cannot fix it")
             # The hooks can all be trusted while the MCP server never joins the
             # session — Codex drops an optional server that is still starting
             # after its shared 1 s grace, and the only symptom is Transport
@@ -4278,11 +4285,12 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                     lines.append(f"     fix: {grace['hint']}")
             lines.append("Trust covers declarations; last=failed/stale requires debugging. Unknown/running is not proof of success.")
             payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)} for entry in entries],
-                       "mcp_grace": grace, "open_codex": open_codex}
+                       "mcp_grace": grace, "open_codex": open_codex, "stale_mcp": stale_server}
             rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted"
                           and hooks._outcome_display(entry) in {"ok", "skipped", "synced"}
                           and not (stale and hooks.PLUGIN_ID in entry.key)
-                          for entry in entries) and grace["status"] != "warn" else 1
+                          for entry in entries) and grace["status"] != "warn" \
+                and not stale_server.get("stale") else 1
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -4387,6 +4395,12 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 if open_codex.get("stale"):
                     lines.append(f"  hooks:    NOT running in the open Codex — {open_codex['detail']}. "
                                  "Quit and reopen Codex; an install cannot fix it")
+            server = outcome.get("mcp") or {}
+            if server.get("pids"):
+                line = f"  mcp:      server pid {', '.join(map(str, server['pids']))}"
+                if server.get("stale"):
+                    line += f" — STALE: {server['detail']}. Quit and reopen Codex; an install cannot fix it"
+                lines.append(line)
             if running:
                 if running == outcome["version"]:
                     stale = ""

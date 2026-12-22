@@ -224,6 +224,14 @@ dispatches SessionStart again with `source: compact`; the handler counts
 that, so `codex-hooks status` shows `last=ok (compact) [startup×1, compact×27]`
 and a re-injected recap is a fact, not an assumption.
 
+The server gets the same judgement: it imports the package once, so one
+started before the package was last written answers every `memory_*` call with
+the code loaded then — measured: a build 159 commits old kept serving a session
+in which `codex plugin list` named the newest. `codex-plugin status` prints it
+as `mcp: … STALE`; `codex-hooks status` as a `-- MCP stale` line that fails the
+command. `scripts/verify_installed_package.py --processes` lists the same
+servers with their age, the plugin's launcher included.
+
 What that refusal leaves behind is an empty shell: Codex empties the entry it
 replaces before deleting the directory, and only the delete fails. The shell
 still answers "held" to the probe although it can serve nobody — on the first

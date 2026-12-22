@@ -14,13 +14,18 @@ import pytest
 from obsidian_wiki import codex_hooks as ch
 
 
+_NO_MCP_SERVER = {"pids": [], "started": {}, "package_written": None, "stale": False, "detail": ""}
+
+
 @pytest.fixture(autouse=True)
 def no_codex_running(monkeypatch: pytest.MonkeyPatch) -> None:
     """`codex-hooks status` asks whether the open Codex can run the plugin's
-    hooks; the suite must not see the machine it runs on."""
+    hooks and whether its MCP server predates the installed package; the suite
+    must not see the machine it runs on."""
     from obsidian_wiki import codex_plugin
 
     monkeypatch.setattr(codex_plugin, "codex_processes", lambda: [])
+    monkeypatch.setattr(codex_plugin, "stale_mcp", lambda *_args, **_kwargs: dict(_NO_MCP_SERVER))
 
 
 @pytest.fixture()
@@ -813,6 +818,18 @@ def test_cli_hooks_status_says_when_the_open_codex_cannot_run_the_plugin_hooks(
     monkeypatch.setattr(codex_plugin, "running_codex", lambda *_args, **_kwargs: {**stale, "stale": False})
     assert cmd_codex_hooks(args) == 0
     assert "NOT running" not in capsys.readouterr().out
+    # Hooks fine, but the server imported the package before it was last
+    # written: every memory tool still answers with the code loaded then.
+    server = {"pids": [17720], "started": {}, "package_written": "2026-12-23T03:42:43+08:00", "stale": True,
+              "detail": "the MCP server (pid 17720, started 2026-12-22 23:42) imported the package before it "
+                        "was last written"}
+    monkeypatch.setattr(codex_plugin, "stale_mcp", lambda *_args, **_kwargs: server)
+    assert cmd_codex_hooks(args) == 1
+    out = capsys.readouterr().out
+    assert out.count("-- ") == 1 and "imported the package before it was last written" in out
+    assert "Quit and reopen Codex" in out
+    assert cmd_codex_hooks(json_args) == 1
+    assert json.loads(capsys.readouterr().out)["stale_mcp"] == server
 
 
 def test_setup_codex_pins_vault_without_installing_claude_hooks(home: Path, tmp_path: Path) -> None:

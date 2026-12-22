@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -702,6 +702,70 @@ def test_running_codex_says_when_its_hooks_cannot_run(home: Path, monkeypatch) -
                                           "entry_created": None, "stale": False, "detail": ""}
 
 
+def test_stale_mcp_names_a_server_that_predates_the_package(home: Path, monkeypatch) -> None:
+    """The MCP server imports the package once. One started before the package
+    was last written answers every memory tool with the code loaded then — a
+    build 159 commits old kept serving while `codex plugin list` named the
+    newest. A server started after the write is fine; no server, nothing said."""
+    monkeypatch.setattr(cp, "mcp_server_processes", lambda: [17720])
+    monkeypatch.setattr(cp, "codex_processes", lambda: [])
+    written = datetime(2026, 12, 23, 3, 42).astimezone()
+    monkeypatch.setattr(cp, "package_written_at", lambda *_args, **_kwargs: written)
+    earlier, later = written - timedelta(hours=4), written + timedelta(minutes=5)
+    monkeypatch.setattr(cp, "_start_times", lambda pids: {17720: earlier})
+    running = cp.stale_mcp(home)
+    assert running["pids"] == [17720] and running["stale"] is True
+    assert "pid 17720" in running["detail"]
+    assert "imported the package before it was last written" in running["detail"]
+    monkeypatch.setattr(cp, "_start_times", lambda pids: {17720: later})
+    assert cp.stale_mcp(home)["stale"] is False
+    monkeypatch.setattr(cp, "mcp_server_processes", lambda: [])
+    assert cp.status(home)["mcp"] == {"pids": [], "started": {}, "package_written": None, "stale": False, "detail": ""}
+
+
+def test_mcp_server_processes_count_a_launcher_pair_once(monkeypatch) -> None:
+    """A venv `python.exe` is a launcher that spawns the interpreter the modules
+    load in: two rows, one server. The listing costs a PowerShell start, so it
+    runs without a window like every other subprocess in the package."""
+    seen: list = []
+
+    def fake_run(*args, **kwargs):
+        seen.append((args[0], kwargs))
+        return subprocess.CompletedProcess(args[0], 0, stdout="901\t900\n900\t1\nnot a row\n", stderr="")
+
+    monkeypatch.setattr(cp.subprocess, "run", fake_run)
+    found = cp.mcp_server_processes()
+    command, options = seen[0]
+    if os.name == "nt":
+        assert found == [901]
+        assert command[0].lower().endswith("powershell")
+        assert "mcp_server" in command[-1] and "obsidian_wiki\\.cli mcp" in command[-1]
+        assert options.get("creationflags") == subprocess.CREATE_NO_WINDOW
+    else:
+        assert found == []  # /proc has no process 901 here, so nothing can be dated
+        assert command[0] == "pgrep"
+    assert cp._launcher_children([(222, 1), (900, 1), (901, 900)]) == [222, 901]
+
+
+def test_package_written_at_judges_the_installed_package_not_a_checkout(home: Path, tmp_path: Path, monkeypatch) -> None:
+    """The installed entry's plugin.local.json names the package a server loads.
+    Without one, a checkout must keep quiet: its files are never what a running
+    server imported, so comparing against them would call every server stale."""
+    monkeypatch.setattr(cp, "installed_version", lambda: "")
+    site = tmp_path / "venv" / "Lib" / "site-packages"
+    (site / "obsidian_wiki").mkdir(parents=True)
+    module = site / "obsidian_wiki" / "cli.py"
+    module.write_text("x = 1\n", encoding="utf-8")
+    stamp = datetime(2026, 12, 22, 23, 4).timestamp()
+    os.utime(module, (stamp, stamp))
+    assert cp.package_written_at(home) is None
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.new")
+    scripts = cp.cache_root(home) / "0.1+render.new" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "plugin.local.json").write_text(json.dumps({"package_parent": str(site)}), encoding="utf-8")
+    assert cp.package_written_at(home) == datetime.fromtimestamp(stamp).astimezone()
+
+
 def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install, monkeypatch, capsys) -> None:
     from obsidian_wiki import cli
 
@@ -729,10 +793,18 @@ def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install
     entry.mkdir(parents=True)
     earlier = (cp._entry_created(entry) - timedelta(hours=1)).astimezone()
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: earlier})
+    monkeypatch.setattr(cp, "stale_mcp", lambda *_args, **_kwargs: {
+        "pids": [17720], "started": {}, "package_written": earlier.isoformat(), "stale": True,
+        "detail": "the MCP server (pid 17720, started 2026-12-22 23:42) imported the package before it was "
+                  "last written"})
     assert cli.main(["codex-plugin", "status"]) == 0
     out = capsys.readouterr().out
     assert "open:     Codex is running (pid 17164" in out
     assert "hooks:    NOT running in the open Codex" in out and "Quit and reopen Codex" in out
+    assert "mcp:      server pid 17720 — STALE:" in out
+    assert "imported the package before it was last written" in out
+    assert cli.main(["codex-plugin", "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["mcp"]["stale"] is True
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: (earlier + timedelta(days=2)).astimezone()})
     assert cli.main(["codex-plugin", "status"]) == 0
     assert "NOT running" not in capsys.readouterr().out

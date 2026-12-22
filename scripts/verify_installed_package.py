@@ -138,7 +138,9 @@ def _report_processes(data_root: Path) -> int:
     modules once at startup and never re-reads them, so a process started before
     the package changed keeps answering with the old behaviour no matter what
     the hash check above said. CLI subcommands and hooks are unaffected — both
-    start a fresh process per call.
+    start a fresh process per call. The Codex plugin's launcher,
+    `scripts/mcp_server.py`, runs that same entry point in-process, so its
+    command line never says `obsidian_wiki.cli mcp`; both count.
     """
     import subprocess
     import sys
@@ -156,7 +158,7 @@ def _report_processes(data_root: Path) -> int:
         listing = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
              "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-             "Where-Object { $_.CommandLine -match 'obsidian_wiki.cli mcp' } | "
+             "Where-Object { $_.CommandLine -match 'obsidian_wiki.cli mcp|mcp_server\\.py' } | "
              "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CreationDate.ToUniversalTime().ToString('o'))\" }"],
             capture_output=True, text=True, timeout=60,
             creationflags=_no_window(),

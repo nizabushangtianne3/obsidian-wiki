@@ -382,7 +382,11 @@ serves nobody; `install` drops empty entries once nothing holds them.
 `running_codex()` names the stale state from outside: an installed entry
 created after the earliest running Codex started means that Codex cannot run
 the plugin's hooks, and both status commands say so — `codex-hooks status`
-fails then even though every hook reads trusted. Only a restart fixes it.
+fails then even though every hook reads trusted. `stale_mcp()` judges the MCP
+server the same way: it imports the package once, so one started before the
+package was last written answers with the code loaded then (`mcp: … STALE` in
+`codex-plugin status`, a failing `-- MCP stale` line in `codex-hooks status`).
+Only a restart fixes either.
 
 A third failure showed up on the first night of real use: the hooks were
 rendered with `python ./scripts/hook.py`. That passes a test run from the
