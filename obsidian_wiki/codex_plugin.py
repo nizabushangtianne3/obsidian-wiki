@@ -31,6 +31,7 @@ rather than fail later with an unrelated import error.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -39,7 +40,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from obsidian_wiki._proc import no_window_flags
+from obsidian_wiki._proc import no_window_flags, package_python
 from obsidian_wiki.codex_hooks import PLUGIN_ID
 
 PLUGIN_NAME = "obsidian-wiki"
@@ -52,6 +53,11 @@ MCP_SERVER_NAME = "wiki-memory"
 # the launcher checks that this interpreter can load the venv's libraries.
 BARE_PYTHON = "python"
 PLUGIN_TABLE = f'[plugins."{PLUGIN_ID}"]'
+# Skills directories Codex scans. `.codex/skills` is Codex's own; `.agents/skills`
+# is the generic tree that OpenCode, Aider, Droid and Pi read as well, which is
+# why the install says so when it empties it: a loose copy in either shows up
+# beside the plugin's `obsidian-wiki:<name>` entry and the agent sees two of each.
+CODEX_SKILL_DIRS = ((".codex", "skills"), (".agents", "skills"))
 
 
 class PluginError(Exception):
@@ -78,6 +84,54 @@ def plugin_root(codex_home: Optional[Path] = None) -> Path:
 
 def config_path(codex_home: Optional[Path] = None) -> Path:
     return _home(codex_home) / "config.toml"
+
+
+def is_codex_scanned(target: Path) -> bool:
+    """Whether *target* is a skills directory Codex scans."""
+    return tuple(Path(target).resolve().parts[-2:]) in CODEX_SKILL_DIRS
+
+
+def _config_state(codex_home: Optional[Path] = None) -> tuple[bool, bool]:
+    """``(registered, enabled)`` as Codex's ``config.toml`` records them."""
+    config = config_path(codex_home)
+    if not config.is_file():
+        return False, False
+    try:
+        lines = config.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False, False
+    table = ""
+    registered = enabled = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            table = stripped
+            registered = registered or table == PLUGIN_TABLE
+            continue
+        if table == PLUGIN_TABLE and "=" in stripped:
+            key, _, value = stripped.partition("=")
+            if key.strip() == "enabled":
+                enabled = value.strip().strip('"').lower() == "true"
+    return registered, enabled
+
+
+def registered(codex_home: Optional[Path] = None) -> bool:
+    """Whether Codex's ``config.toml`` has this plugin's table."""
+    return _config_state(codex_home)[0]
+
+
+def enabled(codex_home: Optional[Path] = None) -> bool:
+    """Whether Codex has this plugin registered and enabled."""
+    return _config_state(codex_home)[1]
+
+
+def codex_scanned_skill_dirs(codex_home: Optional[Path] = None) -> list[Path]:
+    """The global skills directories Codex scans, for the install to empty.
+
+    `.codex/skills` lives under ``CODEX_HOME``; `.agents/skills` under the user
+    profile regardless of ``CODEX_HOME``.
+    """
+    return [_home(codex_home) / "skills", Path.home() / ".agents" / "skills"]
 
 
 def _local_path(root: Path) -> Path:
@@ -123,12 +177,12 @@ def marketplace_catalog() -> dict:
     }
 
 
-def manifest(skills: list[str]) -> dict:
+def manifest(skills: list[str], version: str = "") -> dict:
     import obsidian_wiki
 
     return {
         "name": PLUGIN_NAME,
-        "version": obsidian_wiki.__version__,
+        "version": version or obsidian_wiki.__version__,
         "description": (
             "Obsidian Wiki: a local markdown knowledge base the agent must search at the start "
             "of every conversation and capture into at the end. Bundles the wiki skills, the "
@@ -174,7 +228,13 @@ def mcp_config() -> dict:
 
 
 def _hook_command(event: str, name: str = "") -> str:
-    return " ".join([BARE_PYTHON, "./scripts/hook.py", event, name]).strip()
+    """The command in ``${PLUGIN_ROOT}``, never ``./``.
+
+    A plugin hook has no ``cwd``: Codex runs it in the session's working
+    directory, which for a new chat is a fresh folder without ``scripts/``.
+    ``./scripts/hook.py`` then exits 2 and Codex blocks the message.
+    """
+    return " ".join([BARE_PYTHON, '"${PLUGIN_ROOT}/scripts/hook.py"', event, name]).strip()
 
 
 def hooks_config() -> dict:
@@ -207,6 +267,7 @@ so the package runs in this process instead of behind a stdio relay.
 """
 from __future__ import annotations
 
+import os
 import json
 import sys
 from pathlib import Path
@@ -262,6 +323,11 @@ def _bootstrap() -> dict:
         del sys.path[len(before):]
         sys.path[1:1] = added
     sys.path.insert(0, str(package))
+    # Children this process spawns (`sync-worker`, the git merge driver, a
+    # retrying `sync --hook`) must run on the interpreter the package is
+    # installed in: on this one `-m obsidian_wiki.<module>` cannot import it.
+    # `_proc.reexec` reads this.
+    os.environ["OBSIDIAN_WIKI_PYTHON"] = local["python"]
     return local
 
 
@@ -279,9 +345,18 @@ def _argv() -> list[str]:
 MCP_LAUNCHER = LAUNCHER + '''
 
 
-def main() -> int:
-    import os
+import tempfile
 
+# This server lives as long as the Codex session. Codex starts it with
+# `cwd: "."`, and a process holds its working directory for exactly that
+# long: an upgrade renames the installed cache entry out of the way first, so
+# with the directory pinned it fails ("failed to back up plugin cache entry",
+# os error 5; or "while <version> remains active") until Codex is restarted.
+# Nothing the server does reads a relative path, so it steps out.
+os.chdir(tempfile.gettempdir())
+
+
+def main() -> int:
     from obsidian_wiki import cli
 
     if VAULT:
@@ -307,7 +382,6 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 '''
-
 
 def _package_location() -> tuple[Path, Path, Optional[Path], Optional[Path]]:
     """``(package_parent, site_packages, base_python, pyvenv_cfg)`` for the copy running now.
@@ -372,6 +446,15 @@ def render(root: Path, *, vault: str = "") -> dict:
 
     scripts = root / "scripts"
     scripts.mkdir(exist_ok=True)
+    # Rendered in place, and `plugin add` copies the whole directory: what an
+    # earlier version left here (it shipped a generic entry script) must not
+    # ride along into the next install.
+    for stale in scripts.iterdir():
+        if stale.name not in {"mcp_server.py", "hook.py", LOCAL_FILENAME}:
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
+            else:
+                stale.unlink()
     (scripts / "mcp_server.py").write_text(MCP_LAUNCHER, encoding="utf-8")
     (scripts / "hook.py").write_text(HOOK_LAUNCHER, encoding="utf-8")
     _write_json(_local_path(root), {
@@ -379,13 +462,17 @@ def render(root: Path, *, vault: str = "") -> dict:
         "site_packages": str(site),
         "base_python": str(base) if base else "",
         "pyvenv_cfg": str(pyvenv_cfg) if pyvenv_cfg else "",
+        "python": Path(package_python()).as_posix(),
         "vault": str(Path(vault).expanduser().resolve()) if vault else "",
     })
     _write_json(root / MANIFEST_DIR / "plugin.json", manifest(skills))
     _write_json(root / ".mcp.json", mcp_config())
     _write_json(root / "hooks" / "hooks.json", hooks_config())
+    version = plugin_version(_tree_digest(root))
+    _write_json(root / MANIFEST_DIR / "plugin.json", manifest(skills, version))
     return {
         "root": str(root),
+        "version": version,
         "skills": skills,
         "package_parent": str(package_parent),
         "site_packages": str(site),
@@ -393,6 +480,37 @@ def render(root: Path, *, vault: str = "") -> dict:
         "pyvenv_cfg": str(pyvenv_cfg) if pyvenv_cfg else "",
         "vault": str(Path(vault).expanduser().resolve()) if vault else "",
     }
+
+
+def _tree_digest(root: Path) -> str:
+    """Content digest of the rendered plugin, the manifest left out (it carries it)."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        relative = path.relative_to(root).as_posix()
+        if relative == f"{MANIFEST_DIR}/plugin.json":
+            continue
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()[:12]
+
+
+def plugin_version(digest: str) -> str:
+    """``<package version>+…render.<digest>``: one cache entry per render.
+
+    Codex installs a plugin into ``cache/<marketplace>/<plugin>/<version>/``
+    and upgrades by renaming the entry being replaced. On Windows that rename
+    fails with ``os error 5`` while a running session's MCP server has the
+    directory as its cwd, so an in-place upgrade waits for a restart. A version
+    per render installs beside the live copy instead, and identical content
+    gives the same version, so an unchanged re-render is recognised and skipped.
+    """
+    import obsidian_wiki
+
+    base, separator, local = obsidian_wiki.__version__.partition("+")
+    tail = f"render.{digest}"
+    return f"{base}+{local}.{tail}" if separator else f"{base}+{tail}"
 
 
 def _remove_config_table(path: Path, table: str) -> bool:
@@ -428,13 +546,43 @@ def _run_codex(arguments: list[str]) -> tuple[int, str]:
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
-def _register(home: Path) -> dict:
+def installed_version() -> str:
+    """The version Codex says it runs, from ``codex plugin list --json``; ``""``
+    when Codex is not on PATH or does not say.
+
+    The cache directory cannot answer this. A ``plugin add`` that could not
+    activate its version leaves the staged copy there, byte-identical to the
+    render, and comparing trees called that "already registered".
+    """
+    if not shutil.which("codex"):
+        return ""
+    try:
+        code, output = _run_codex(["plugin", "list", "--json"])
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    start = output.find("{") if code == 0 else -1
+    if start < 0:
+        return ""
+    try:
+        listed, _ = json.JSONDecoder().raw_decode(output, start)
+    except ValueError:
+        return ""
+    for entry in listed.get("installed", []):
+        if entry.get("pluginId") == PLUGIN_ID and entry.get("installed"):
+            return str(entry.get("version", ""))
+    return ""
+
+
+def _register(home: Path, version: str = "") -> dict:
     """``codex plugin marketplace add`` + ``codex plugin add``; never raises."""
     codex = shutil.which("codex")
     if not codex:
         return {"status": "manual", "detail": "codex is not on PATH",
                 "hint": f'codex plugin marketplace add "{marketplace_root(home)}" && '
                         f"codex plugin add {PLUGIN_NAME}@{MARKETPLACE_NAME}"}
+    if version and enabled(home) and installed_version() == version:
+        return {"status": "ok", "commands": [],
+                "detail": "already registered; Codex runs this render"}
     ran = []
     for arguments in (["plugin", "marketplace", "add", str(marketplace_root(home))],
                       ["plugin", "add", f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"]):
@@ -447,35 +595,47 @@ def _register(home: Path) -> dict:
             # Re-adding a marketplace that is already configured is the normal upgrade path.
             if "already" in output.lower():
                 continue
-            return {"status": "manual", "detail": output[-400:], "commands": ran}
+            failure = {"status": "manual", "detail": output[-400:], "commands": ran}
+            if "remains active" in output or "failed to back up plugin cache entry" in output:
+                # A process still has the installed copy as its working
+                # directory: a session Codex started on a launcher that had
+                # not yet stepped out of it.
+                failure["hint"] = ("a running Codex still uses the installed copy; quit Codex and run "
+                                   "`obsidian-wiki codex-plugin install` again — the render is already in place")
+            return failure
     return {"status": "ok", "commands": ran}
 
 
 def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose: bool = True,
-            register: bool = True) -> dict:
+            register: bool = True, trust_hooks: bool = False) -> dict:
     """Render the plugin and, unless told not to, take the loose pieces out.
 
     Loose and plugin copies of the same skill or hook both load: the skill
     appears twice and the hook runs twice. ``replace_loose`` removes the loose
     ones this package owns, leaving anything else in those files alone.
+
+    ``trust_hooks`` records trust for the plugin's four hooks the way Codex's
+    ``/hooks`` review does, so an install the owner asked for is complete in one
+    command. It is opt-in because it is exactly that review, done by script.
     """
     from obsidian_wiki import codex_hooks
 
     home = _home(codex_home)
     outcome = render(plugin_root(home), vault=vault)
     _write_json(marketplace_root(home) / ".agents" / "plugins" / "marketplace.json", marketplace_catalog())
-    removed: dict[str, list[str]] = {"skills": [], "hooks": [], "mcp": []}
+    removed: dict[str, list[str]] = {"skills": [], "shared_skills": [], "hooks": [], "mcp": []}
     if replace_loose:
-        skills_dir = home / "skills"
-        for name in outcome["skills"]:
-            target = skills_dir / name
-            if target.is_symlink() or target.is_file():
-                target.unlink()
-            elif target.is_dir():
-                shutil.rmtree(target)
-            else:
-                continue
-            removed["skills"].append(name)
+        for index, skills_dir in enumerate(dict.fromkeys(codex_scanned_skill_dirs(home))):
+            bucket = "skills" if index == 0 else "shared_skills"
+            for name in outcome["skills"]:
+                target = skills_dir / name
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+                else:
+                    continue
+                removed[bucket].append(name)
         if _remove_config_table(config_path(home), MCP_SERVER_NAME):
             removed["mcp"].append(MCP_SERVER_NAME)
         hooks_settings = codex_hooks.settings_path(home)
@@ -495,7 +655,22 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
                 hooks_settings.write_text(json.dumps(after, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                 removed["hooks"] = present
     outcome["removed"] = removed
-    outcome["registered"] = _register(home) if register else {"status": "skipped", "detail": "--no-register"}
+    outcome["registered"] = (_register(home, outcome["version"]) if register
+                             else {"status": "skipped", "detail": "--no-register"})
+    outcome["trusted"], outcome["already_trusted"], outcome["untrusted"] = [], 0, {}
+    outcome["trust_error"] = ""
+    if outcome["registered"]["status"] in {"ok", "skipped"}:
+        runtime = codex_hooks.runtime_status(home)
+        if not runtime.get("available"):
+            outcome["trust_error"] = runtime.get("error", "")
+        else:
+            before = codex_hooks.plugin_hook_trust(runtime)
+            if trust_hooks:
+                outcome["trusted"] = codex_hooks.trust_plugin_hooks(home, runtime=runtime)
+                # Nothing left to trust: say so instead of sending the owner to /hooks.
+                outcome["already_trusted"] = 0 if outcome["trusted"] else before.get("trusted", 0)
+            else:
+                outcome["untrusted"] = {status: count for status, count in before.items() if status != "trusted"}
     return outcome
 
 
@@ -539,24 +714,7 @@ def status(codex_home: Optional[Path] = None) -> dict:
             version = json.loads(manifest_path.read_text(encoding="utf-8")).get("version", "")
         except (OSError, json.JSONDecodeError):
             version = ""
-    registered = enabled = False
-    config = config_path(home)
-    if config.is_file():
-        try:
-            lines = config.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            lines = []
-        table = ""
-        for line in lines:
-            stripped = line.strip()
-            if stripped.startswith("["):
-                table = stripped
-                continue
-            if table == PLUGIN_TABLE and "=" in stripped:
-                key, _, value = stripped.partition("=")
-                if key.strip() == "enabled":
-                    registered = True
-                    enabled = value.strip().strip('"').lower() == "true"
+    is_registered, is_enabled = _config_state(home)
     skills_on_disk = sorted(p.name for p in (root / "skills").iterdir()) if (root / "skills").is_dir() else []
     return {
         "root": str(root),
@@ -565,6 +723,6 @@ def status(codex_home: Optional[Path] = None) -> dict:
         "vault": local.get("vault", ""),
         "site_packages": local.get("site_packages", ""),
         "skills": skills_on_disk,
-        "registered": registered,
-        "enabled": enabled,
+        "registered": is_registered,
+        "enabled": is_enabled,
     }

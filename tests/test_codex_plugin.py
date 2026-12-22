@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -54,11 +55,17 @@ def fake_install(tmp_path: Path, monkeypatch) -> dict:
 
     monkeypatch.setattr(cp, "_package_location", lambda: (site, site, base, venv / "pyvenv.cfg"))
     monkeypatch.setattr(cp, "_skills_source", lambda: (skills, ["wiki-capture", "wiki-query"]))
+    # Both directories Codex scans, under tmp: the fixture's skill names are
+    # real bundled names, and the real `~/.agents/skills` may hold links of
+    # just those names on the machine running the suite.
+    monkeypatch.setattr(cp, "codex_scanned_skill_dirs",
+                        lambda _home=None: [_home / "skills", tmp_path / "agents" / "skills"])
     return {"site": site, "base": base, "skills": skills}
 
 
 def _install(home: Path, **kwargs) -> dict:
-    return cp.install(home, vault="/tmp/vault", register=False, **kwargs)
+    kwargs.setdefault("register", False)
+    return cp.install(home, vault="/tmp/vault", **kwargs)
 
 
 def test_render_writes_the_three_components_without_machine_paths(home: Path, fake_install) -> None:
@@ -78,11 +85,12 @@ def test_render_writes_the_three_components_without_machine_paths(home: Path, fa
     hooks = json.loads(hooks_text)["hooks"]
     commands = [handler["command"] for groups in hooks.values() for group in groups for handler in group["hooks"]]
     assert sorted(commands) == sorted([
-        "python ./scripts/hook.py SessionStart",
-        "python ./scripts/hook.py UserPromptSubmit",
-        "python ./scripts/hook.py Stop capture",
-        "python ./scripts/hook.py Stop sync",
+        'python "${PLUGIN_ROOT}/scripts/hook.py" SessionStart',
+        'python "${PLUGIN_ROOT}/scripts/hook.py" UserPromptSubmit',
+        'python "${PLUGIN_ROOT}/scripts/hook.py" Stop capture',
+        'python "${PLUGIN_ROOT}/scripts/hook.py" Stop sync',
     ])
+    assert "./scripts/hook.py" not in hooks_text
     assert hooks["SessionStart"][0]["hooks"][0]["additionalContextLimit"] == ch.SESSION_CONTEXT_LIMIT
     assert hooks["UserPromptSubmit"][0]["hooks"][0]["additionalContextLimit"] == ch.ADDITIONAL_CONTEXT_LIMIT
     assert hooks["Stop"][1]["hooks"][0]["timeout"] == 5
@@ -91,7 +99,9 @@ def test_render_writes_the_three_components_without_machine_paths(home: Path, fa
     assert local == {"package_parent": str(fake_install["site"]), "site_packages": str(fake_install["site"]),
                      "base_python": str(fake_install["base"]),
                      "pyvenv_cfg": str(fake_install["site"].parent.parent / "pyvenv.cfg"),
+                     "python": Path(sys.executable).as_posix(),
                      "vault": str(Path("/tmp/vault").resolve())}
+    assert not (root / "scripts" / "obsidian_wiki.py").exists(), "children re-enter through -m, not a relay script"
     manifest = json.loads((root / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
     assert manifest["name"] == cp.PLUGIN_NAME and manifest["skills"] == "./skills/"
     assert manifest["mcpServers"] == "./.mcp.json"
@@ -161,7 +171,7 @@ def test_keep_loose_leaves_every_loose_piece_in_place(home: Path, fake_install) 
     (home / "config.toml").write_text("[mcp_servers.wiki-memory]\ncommand = \"python\"\n", encoding="utf-8")
     ch.install(home, vault="/tmp/vault")
     outcome = cp.install(home, vault="/tmp/vault", replace_loose=False, register=False)
-    assert outcome["removed"] == {"skills": [], "hooks": [], "mcp": []}
+    assert outcome["removed"] == {"skills": [], "shared_skills": [], "hooks": [], "mcp": []}
     assert (home / "skills" / "wiki-query").is_dir()
     assert "[mcp_servers.wiki-memory]" in (home / "config.toml").read_text(encoding="utf-8")
     assert "SessionStart" in (home / "hooks.json").read_text(encoding="utf-8")
@@ -198,23 +208,24 @@ def test_cli_reports_registration_failure_as_exit_one(home: Path, fake_install, 
     monkeypatch.setenv("CODEX_HOME", str(home))
     # Codex itself is not running here: the stub stands in for the `plugin add`
     # that writes the enabled table `status` reads.
-    def registered(_home: Path) -> dict:
+    def registered(_home: Path, _version: str = "") -> dict:
         (home / "config.toml").write_text(f'[plugins."{ch.PLUGIN_ID}"]\nenabled = true\n', encoding="utf-8")
         return {"status": "ok", "commands": []}
     home.mkdir(parents=True)
-    monkeypatch.setattr(cp, "_register", lambda _home: {"status": "manual", "detail": "codex exploded", "hint": "run this"})
+    monkeypatch.setattr(cp, "_register", lambda *_args: {"status": "manual", "detail": "codex exploded", "hint": "run this"})
     assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 1
     out = capsys.readouterr().out
     assert "NOT registered: codex exploded" in out and "run: run this" in out
     monkeypatch.setattr(cp, "_register", registered)
     assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 0
     out = capsys.readouterr().out
-    assert "registered with Codex (enabled)" in out and "42" not in out
+    # The fixture bundles two skills; the version digest is hex and may spell 42.
+    assert "registered with Codex (enabled)" in out and "skills: 2 bundled" in out
     assert cli.main(["codex-plugin", "status", "--json"]) == 0
     assert cli.main(["codex-plugin", "status"]) == 0
     assert "Codex:    enabled" in capsys.readouterr().out
     # The stub returns manual again when asked a second time: the exit code follows.
-    monkeypatch.setattr(cp, "_register", lambda _home: {"status": "manual", "detail": "boom", "hint": ""})
+    monkeypatch.setattr(cp, "_register", lambda *_args: {"status": "manual", "detail": "boom", "hint": ""})
     assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 1
 
 
@@ -294,6 +305,18 @@ def test_launchers_run_the_real_package_from_the_bare_interpreter(tmp_path: Path
     proc = subprocess.run([cp.BARE_PYTHON, "./scripts/hook.py", "SessionStart"], cwd=root, env=env,
                           input=b"", capture_output=True, timeout=60)
     assert proc.returncode == 0 and proc.stdout == b"", proc.stderr[-800:]
+    # Codex starts the server with `cwd: "."` and keeps it for the session; a
+    # working directory held that long blocks the rename an upgrade starts
+    # with. The server must step out as soon as it has bootstrapped.
+    proc = subprocess.run(
+        [cp.BARE_PYTHON, "-c",
+         "import os, runpy, sys, tempfile; sys.argv = ['mcp_server.py']; "
+         "runpy.run_path('./scripts/mcp_server.py', run_name='not_main'); "
+         "print(os.getcwd()); print(tempfile.gettempdir())"],
+        cwd=root, env=env, capture_output=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr[-800:]
+    working, temporary = (Path(line).resolve() for line in proc.stdout.decode("utf-8").strip().splitlines())
+    assert working == temporary != root.resolve()
     local = json.loads((root / "scripts" / "plugin.local.json").read_text(encoding="utf-8"))
     site = Path(local["site_packages"])
     if not ((site / "fastapi").is_dir() and (site / "mcp").is_dir()):
@@ -362,7 +385,7 @@ def test_docs_name_the_command_its_flags_and_the_trust_step() -> None:
     still need the one-time `/hooks` review — the step people forget."""
     cli_doc = (Path(__file__).resolve().parents[1] / "docs" / "cli.md").read_text(encoding="utf-8")
     section = cli_doc.split("### Codex plugin", 1)[1].split("\n### ", 1)[0]
-    for flag in ("--keep-loose", "--no-register"):
+    for flag in ("--keep-loose", "--no-register", "--trust-hooks"):
         assert flag in section, flag
     for command in ("codex-plugin install", "codex-plugin status", "codex-plugin uninstall"):
         assert command in section, command
@@ -374,3 +397,269 @@ def test_docs_name_the_command_its_flags_and_the_trust_step() -> None:
     assert "skills" in table_row and "MCP" in table_row and "hooks" in table_row
     agents_doc = (Path(__file__).resolve().parents[1] / "docs" / "agents.md").read_text(encoding="utf-8")
     assert "codex-plugin install" in agents_doc and "cli.md#codex-plugin" in agents_doc
+
+
+def test_install_removes_loose_skills_from_every_dir_codex_scans(home: Path, fake_install, tmp_path) -> None:
+    """Codex scans `~/.agents/skills` as well as `~/.codex/skills`; a loose copy
+    left in either shows up beside the plugin's `obsidian-wiki:<name>` entry
+    and the agent sees two of each."""
+    home.mkdir(parents=True)
+    (home / "skills" / "wiki-query").mkdir(parents=True)
+    shared = tmp_path / "agents" / "skills"
+    (shared / "wiki-capture").mkdir(parents=True)
+    (shared / "someone-elses-skill").mkdir()
+
+    outcome = _install(home)
+
+    assert outcome["removed"]["skills"] == ["wiki-query"]
+    assert outcome["removed"]["shared_skills"] == ["wiki-capture"]
+    assert not (shared / "wiki-capture").exists() and (shared / "someone-elses-skill").is_dir()
+
+
+def test_install_skills_skips_dirs_codex_scans_while_plugin_is_enabled(tmp_path, monkeypatch) -> None:
+    """`setup`, the stale-skills refresh and project installs all go through
+    `install_skills`; with the plugin enabled none of them may put a loose copy
+    back where Codex would show it next to the plugin's."""
+    from obsidian_wiki import cli
+
+    target = tmp_path / ".codex" / "skills"
+    monkeypatch.setattr(cp, "enabled", lambda _home=None: True)
+    assert cli.install_skills(target, "~/.codex/skills/ (Codex)") == 0
+    assert not target.exists()
+    other = tmp_path / ".gemini" / "skills"
+    assert cli.install_skills(other, "~/.gemini/skills/ (Gemini CLI)", quiet=True) > 0
+    project_local = tmp_path / "project" / ".agents" / "skills"
+    assert cli.install_skills(project_local, ".agents/skills/", quiet=True) == 0
+    monkeypatch.setattr(cp, "enabled", lambda _home=None: False)
+    assert cli.install_skills(target, "~/.codex/skills/ (Codex)", quiet=True) > 0
+
+
+def _plugin_runtime(*trust: str) -> dict:
+    entries = [
+        {"key": f"{ch.PLUGIN_ID}:hooks/hooks.json:{event}:{index}:0", "eventName": camel,
+         "pluginId": ch.PLUGIN_ID, "trustStatus": status, "currentHash": "sha256:decl/sha256:file", "enabled": True}
+        for (camel, event, index), status in zip(
+            (("sessionStart", "session_start", 0), ("stop", "stop", 0), ("stop", "stop", 1)), trust)
+    ]
+    return {"available": True, "entries": entries + [
+        {"key": "other@mp:hooks/hooks.json:stop:0:0", "eventName": "stop", "pluginId": "other@mp",
+         "trustStatus": "untrusted", "currentHash": "sha256:nope/sha256:x"}], "error": ""}
+
+
+def test_trust_plugin_hooks_writes_both_hashes_under_the_listed_key(home: Path, monkeypatch) -> None:
+    """The shape Codex accepts, found by trying the alternatives against its
+    own `hooks/list`: key as listed, the declaration hash and the plugin
+    content hash in their own fields. One hash alone reads `trusted` only
+    until any file of the plugin changes."""
+    home.mkdir(parents=True)
+    config = home / "config.toml"
+    config.write_text(
+        'model = "x"\n\n[plugins."obsidian-wiki@obsidian-wiki"]\nenabled = true\n\n'
+        "[hooks.state.'C:\\old\\hooks.json:stop:0:0']\ntrusted_hash = \"sha256:old\"\n"
+        "\n[hooks.state.'obsidian-wiki@obsidian-wiki:hooks/hooks.json:stop:1:0']\n"
+        "trusted_hash = \"sha256:stale\"\ntrusted_content_hash = \"sha256:stale\"\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ch, "runtime_status", lambda *_a, **_k: _plugin_runtime("untrusted", "modified", "untrusted"))
+
+    trusted = ch.trust_plugin_hooks(home)
+
+    assert sorted(trusted) == sorted(f"{ch.PLUGIN_ID}:hooks/hooks.json:{event}:{index}:0"
+                                     for event, index in (("session_start", 0), ("stop", 0), ("stop", 1)))
+    text = config.read_text(encoding="utf-8")
+    for key in trusted:
+        assert (f"[hooks.state.'{key}']\ntrusted_hash = \"sha256:decl\"\n"
+                "trusted_content_hash = \"sha256:file\"\n") in text
+    assert "sha256:decl/sha256:file" not in text, "the two hashes go in their own fields"
+    assert "sha256:stale" not in text, "a record for the same key is replaced, not duplicated"
+    assert "other@mp" not in text, "another plugin's hooks are never touched"
+    assert 'trusted_hash = "sha256:old"' in text, "existing trust records survive"
+    assert text.count("[hooks.state.") == 4
+    # Rewriting is idempotent, and nothing is written once Codex reports trusted.
+    ch.trust_plugin_hooks(home)
+    assert config.read_text(encoding="utf-8") == text
+    monkeypatch.setattr(ch, "runtime_status", lambda *_a, **_k: _plugin_runtime("trusted", "trusted", "trusted"))
+    assert ch.trust_plugin_hooks(home) == []
+    monkeypatch.setattr(ch, "runtime_status", lambda *_a, **_k: {"available": False, "error": "no codex"})
+    assert ch.trust_plugin_hooks(home) == []
+    assert config.read_text(encoding="utf-8") == text
+
+
+def test_install_reports_the_trust_the_plugin_hooks_have(home: Path, fake_install, monkeypatch, capsys) -> None:
+    """After an upgrade every hook reads `modified` again and Codex leaves it
+    alone: the install says so, and `--trust-hooks` is the one-step fix."""
+    from obsidian_wiki import cli
+
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr(cp, "_register", lambda *_args: {"status": "ok", "commands": []})
+    monkeypatch.setattr(ch, "runtime_status", lambda *_a, **_k: _plugin_runtime("modified", "modified", "modified"))
+
+    outcome = cp.install(home, vault="/tmp/vault", register=False)
+    assert outcome["untrusted"] == {"modified": 3} and outcome["trusted"] == []
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 0
+    assert "plugin hooks not trusted (3 modified): Codex does not run them" in capsys.readouterr().out
+
+    monkeypatch.setattr(ch, "trust_plugin_hooks", lambda _home=None, **_k: ["k1", "k2", "k3", "k4"])
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault", "--trust-hooks"]) == 0
+    assert "trusted 4 plugin hook(s) with Codex (--trust-hooks)" in capsys.readouterr().out
+
+    monkeypatch.setattr(ch, "trust_plugin_hooks", lambda _home=None, **_k: [])
+    monkeypatch.setattr(ch, "runtime_status", lambda *_a, **_k: _plugin_runtime("trusted", "trusted", "trusted"))
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault", "--trust-hooks"]) == 0
+    assert "already trusted with Codex (3)" in capsys.readouterr().out
+
+    monkeypatch.setattr(ch, "runtime_status", lambda *_a, **_k: {"available": False, "error": "no codex"})
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault", "--trust-hooks"]) == 0
+    assert "hook trust not checked: no codex" in capsys.readouterr().out
+
+
+def test_mcp_grace_check_sees_the_plugins_server(home: Path) -> None:
+    """With the loose table gone, the server comes from the plugin's
+    `.mcp.json`; the optional-server grace applies to it identically."""
+    home.mkdir(parents=True)
+    config = home / "config.toml"
+    config.write_text('mcp_optional_startup_grace_ms = 0\n\n[plugins."obsidian-wiki@obsidian-wiki"]\nenabled = true\n',
+                      encoding="utf-8")
+    assert ch.mcp_grace_check(home)["status"] == "pass"
+    config.write_text('[plugins."obsidian-wiki@obsidian-wiki"]\nenabled = true\n', encoding="utf-8")
+    assert ch.mcp_grace_check(home)["status"] == "warn"
+    config.write_text("mcp_optional_startup_grace_ms = 0\n", encoding="utf-8")
+    assert ch.mcp_grace_check(home)["status"] == "info"
+
+
+def test_reexec_names_the_interpreter_the_package_is_in(tmp_path: Path, monkeypatch) -> None:
+    """A child must reach the package the same way this one did: under the
+    plugin launcher `sys.executable` is a bare interpreter that cannot."""
+    from obsidian_wiki import _proc
+
+    monkeypatch.delenv(_proc.PYTHON_ENV, raising=False)
+    assert _proc.reexec("merge", "%O") == [sys.executable, "-m", "obsidian_wiki.merge", "%O"]
+    python = tmp_path / "venv" / "python.exe"
+    monkeypatch.setenv(_proc.PYTHON_ENV, str(python))
+    assert _proc.reexec("codex_hooks", "sync-worker") == [str(python), "-m", "obsidian_wiki.codex_hooks", "sync-worker"]
+
+
+def test_merge_driver_names_the_package_interpreter_when_started_from_the_plugin(tmp_path: Path, monkeypatch) -> None:
+    """Git runs the merge driver through a shell with none of this process's
+    setup, and keeps the line in the vault's config: it must name the
+    interpreter the package is in, never a plugin cache entry."""
+    import subprocess
+
+    from obsidian_wiki import _proc
+    from obsidian_wiki.sync import MERGE_DRIVER, _ensure_merge_rules
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.delenv(_proc.PYTHON_ENV, raising=False)
+    _ensure_merge_rules(tmp_path)
+    loose = subprocess.run(["git", "-C", str(tmp_path), "config", "--get", f"merge.{MERGE_DRIVER}.driver"],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    assert loose == f'"{Path(sys.executable).as_posix()}" -m obsidian_wiki.merge %O %A %B %P'
+    python = tmp_path / "venv with spaces" / "python.exe"
+    monkeypatch.setenv(_proc.PYTHON_ENV, str(python))
+    _ensure_merge_rules(tmp_path)
+    driver = subprocess.run(["git", "-C", str(tmp_path), "config", "--get", f"merge.{MERGE_DRIVER}.driver"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    assert driver == f'"{python.as_posix()}" -m obsidian_wiki.merge %O %A %B %P'
+
+
+def test_register_names_the_running_copy_that_blocks_an_upgrade(home: Path, fake_install, monkeypatch) -> None:
+    """Codex backs the installed cache entry up by renaming it, and a session's
+    MCP server that still has it as its working directory refuses (os error 5).
+    The render is in place already: the way out is a restart and a re-run."""
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    for output in ("Error: failed to back up plugin cache entry: 拒绝访问。 (os error 5)",
+                   "failed to activate updated plugin cache version `b` while `a` remains active"):
+        monkeypatch.setattr(cp, "_run_codex", lambda _arguments, output=output: (1, output))
+        failure = cp._register(home, "b")
+        assert failure["status"] == "manual" and "quit Codex" in failure["hint"], output
+
+
+def test_render_versions_the_plugin_by_its_content(home: Path, fake_install, tmp_path) -> None:
+    """One cache entry per render: Codex upgrades by renaming the entry being
+    replaced, which Windows refuses while a running session's MCP server has
+    it as its cwd. Identical content must keep the version so a re-render is
+    recognised and skipped."""
+    first = _install(home)
+    assert re.search(r"render\.[0-9a-f]{12}$", first["version"]), first["version"]
+    manifest = json.loads((Path(first["root"]) / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["version"] == first["version"]
+    assert _install(home)["version"] == first["version"]
+    (fake_install["skills"] / "wiki-query" / "new-note.md").write_text("changed\n", encoding="utf-8")
+    changed = _install(home)
+    assert changed["version"] != first["version"]
+
+
+def test_render_drops_what_an_earlier_render_left_in_scripts(home: Path, fake_install) -> None:
+    """The plugin is rendered in place and `plugin add` copies the directory:
+    a script the previous version wrote (a generic entry, since removed) would
+    ship again with the new one."""
+    root = Path(_install(home)["root"])
+    (root / "scripts" / "leftover.py").write_text("# earlier render\n", encoding="utf-8")
+
+    outcome = _install(home)
+
+    scripts = Path(outcome["root"]) / "scripts"
+    assert sorted(path.name for path in scripts.iterdir()) == ["hook.py", "mcp_server.py", "plugin.local.json"]
+
+
+def test_register_skips_add_only_when_codex_runs_this_render(home: Path, fake_install, monkeypatch) -> None:
+    """A `plugin add` that could not activate its version leaves the staged copy
+    in the cache, byte-identical to the render. Comparing trees called that
+    "already registered"; what Codex runs comes from Codex."""
+    outcome = _install(home)
+    (home / "config.toml").write_text(f'[plugins."{cp.PLUGIN_ID}"]\nenabled = true\n', encoding="utf-8")
+    ran = []
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "_run_codex", lambda arguments: ran.append(arguments) or (0, "ok"))
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1.dev477+gc583f0833")
+
+    staged = cp._register(home, outcome["version"])
+
+    assert staged["status"] == "ok" and ran, "a staged copy is not an installed one"
+    ran.clear()
+    monkeypatch.setattr(cp, "installed_version", lambda: outcome["version"])
+    skipped = cp._register(home, outcome["version"])
+    assert skipped["status"] == "ok" and skipped["commands"] == [] and ran == []
+    assert "already registered" in skipped["detail"]
+
+
+def test_installed_version_reads_what_codex_says_it_runs(monkeypatch) -> None:
+    listing = json.dumps({"installed": [{"pluginId": cp.PLUGIN_ID, "version": "1.0+render.abc",
+                                         "installed": True, "enabled": True}], "available": []})
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "_run_codex", lambda _arguments: (0, "warning: noise\n" + listing + "\ntrailing text"))
+    assert cp.installed_version() == "1.0+render.abc"
+    monkeypatch.setattr(cp, "_run_codex", lambda _arguments: (0, json.dumps({"installed": [], "available": []})))
+    assert cp.installed_version() == ""
+    monkeypatch.setattr(cp, "_run_codex", lambda _arguments: (1, "Error: codex exploded"))
+    assert cp.installed_version() == ""
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "")
+    assert cp.installed_version() == ""
+
+
+def test_children_of_a_launcher_process_reach_the_package(tmp_path: Path) -> None:
+    """A hook the plugin started runs on the bare interpreter; the worker it
+    detaches and the merge driver it writes into git's config are separate
+    processes. Started on the interpreter the render recorded, they must
+    import the package from any directory."""
+    if sys.prefix == sys.base_prefix:
+        pytest.skip("not running from a virtual environment")
+    root = tmp_path / "plugin"
+    cp.render(root)
+    env = _launcher_env(tmp_path)
+    child = subprocess.run(
+        [cp.BARE_PYTHON, "-c",
+         "import runpy, subprocess, sys\n"
+         "sys.argv = ['hook.py', 'SessionStart']\n"
+         "runpy.run_path('./scripts/hook.py', run_name='not_main')\n"
+         "from obsidian_wiki import _proc\n"
+         "command = _proc.reexec('cli', '--version')\n"
+         "print(command[0])\n"
+         f"print(subprocess.run(command, cwd=r'{tmp_path}', capture_output=True, text=True).stdout.strip())"],
+        cwd=root, env=env, capture_output=True, timeout=60)
+    assert child.returncode == 0 and b"Traceback" not in child.stderr, child.stderr[-600:]
+    python, version = child.stdout.decode("utf-8").strip().splitlines()
+    assert python == Path(sys.executable).as_posix(), "the render's own interpreter, not the bare one"
+    import obsidian_wiki
+
+    assert obsidian_wiki.__version__ in version, version

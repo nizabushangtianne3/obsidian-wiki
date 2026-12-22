@@ -132,22 +132,63 @@ plugin under `plugins/obsidian-wiki/` (`skills/`, `.mcp.json`, `hooks/hooks.json
 `.codex-plugin/plugin.json`), then runs `codex plugin marketplace add` and
 `codex plugin add obsidian-wiki@obsidian-wiki`. Unless `--keep-loose` is given
 it also removes what would otherwise load twice: the bundled skills from
-`~/.codex/skills`, the four handlers from `~/.codex/hooks.json`, and the
+every directory Codex scans for skills — `~/.codex/skills` and `~/.agents/skills`
+— the four handlers from `~/.codex/hooks.json`, and the
 `[mcp_servers.wiki-memory]` table. Nothing else in those files is touched.
-`--no-register` renders without calling Codex, for a machine where `codex` is
-not on `PATH`; the command then prints the two lines to run by hand.
+(`~/.agents/skills` is also read by OpenCode, Aider, Droid and Pi; they lose
+the loose copies until `setup` is re-run after the plugin is disabled.) While
+the plugin is enabled, `setup`, the stale-skills refresh and project installs
+leave both directories alone, so a later run cannot scatter the skills back
+beside the plugin's `obsidian-wiki:<name>` entries; `doctor` reports them as
+"served by plugin" instead of counting them missing. `--no-register` renders
+without calling Codex, for a machine where `codex` is not on `PATH`; the
+command then prints the two lines to run by hand.
 
-Codex validates a plugin's `.mcp.json` and `hooks.json` before loading them and
-refuses any path outside the plugin, so neither file names the venv's
-`python.exe` or the vault. Both start the bare `python` with a script beside
-them; the script reads `scripts/plugin.local.json` — written at render time
+Codex validates a plugin's `.mcp.json` before loading it and refuses any path
+outside the plugin, so neither file names the venv's `python.exe` or the vault.
+Both start the bare `python` with a script beside them. The MCP entry sets
+`cwd: "."`, so its `./scripts/mcp_server.py` resolves inside the plugin; a hook
+has no `cwd` and Codex runs it in the chat's working directory, so the hook
+commands name the script as `"${PLUGIN_ROOT}/scripts/hook.py"`, which Codex
+expands to the installed plugin's directory. The script reads `scripts/plugin.local.json` — written at render time
 with the package location, the venv's `site-packages` and the vault — puts the
 venv's libraries on `sys.path` (running its `.pth` files, which is how pywin32
 finds `pywintypes`), checks the interpreter version against the venv's
 `pyvenv.cfg`, and hands over to the package. One process, no stdio relay.
 
+Two consequences of running on the bare interpreter are handled for you. Each
+render is versioned by a digest of its content (`<version>+…render.<digest>`),
+so Codex installs an upgrade as a new cache entry instead of renaming the one
+a running session is using, and an unchanged re-render keeps its version and
+is skipped when Codex reports it runs that version. The reason that rename
+matters: Codex backs the installed entry up by renaming it, and Windows
+refuses (`os error 5`, "remains active") while a process has the directory as
+its working directory — which the MCP server, started with `cwd: "."` and kept
+for the whole session, used to have. The server now steps out of the plugin
+directory as soon as it has bootstrapped; a session started before that still
+pins its copy, and `install` then says so and asks for a restart and a re-run
+(the render is already in place). Which version Codex runs comes from
+`codex plugin list --json`, never from the cache directory — an add that could
+not activate leaves its staged copy there, identical to the render — and
+`codex-plugin status` prints it as `runs:`, flagging a render Codex has not
+picked up. And `plugin.local.json` records the interpreter the
+package is installed in, which the launchers export as `OBSIDIAN_WIKI_PYTHON`:
+the processes they start (the Stop sync worker, the git merge driver, a
+retrying `sync --hook`) run `python -m obsidian_wiki.<module>` on that one, the
+same command the loose layout uses — the base interpreter Codex started them
+on cannot import the package at all, and a plugin cache entry is the wrong
+thing to leave in the vault's git config.
+
 Plugin hooks are non-managed hooks: open `/hooks` in Codex once and trust the
-four new entries, exactly as for the loose layout. `codex-hooks status` reports
+four new entries, exactly as for the loose layout — or pass `--trust-hooks` to
+`install`, which records the same trust the review does (keyed by the `key`
+Codex's `hooks/list` reports; `trusted_hash` is the first hash of its
+`currentHash`, `trusted_content_hash` the second), for hooks you have already
+reviewed. The second hash covers the whole installed plugin: any file changed —
+a skill, a launcher — and all four hooks read `modified` again and Codex stops
+running them until they are trusted once more, so an upgrade needs
+`install --trust-hooks` again; `install` without it says which hooks are not
+trusted. Revoke either way in `/hooks`. `codex-hooks status` reports
 them from Codex's own `hooks/list` (`source: plugin`) when the loose file has
 none, so it does not call a working install "NOT registered". The skills the
 plugin carries are a copy; `.agents/skills` and the other agents' directories

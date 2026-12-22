@@ -505,6 +505,25 @@ def test_sync_is_detached_and_worker_retries_until_settled(monkeypatch: pytest.M
     assert ch._health(tmp_path, vault)["Stop:sync"]["outcome"] == "synced"
 
 
+def test_sync_worker_runs_on_the_recorded_interpreter(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Started by the Codex plugin, this hook runs on the base interpreter,
+    where `python -m obsidian_wiki.codex_hooks` cannot import the package: the
+    detached worker died before recording anything and the outcome stayed
+    `running`. The worker must run on the interpreter the package is in."""
+    vault = _vault(tmp_path)
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(tmp_path))
+    monkeypatch.setattr("obsidian_wiki.sync.get_remote", lambda _: "origin")
+    python = tmp_path / "venv" / "python.exe"
+    monkeypatch.setenv("OBSIDIAN_WIKI_PYTHON", str(python))
+    calls: list[tuple] = []
+    monkeypatch.setattr(ch.subprocess, "Popen", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    code, _ = _invoke("Stop", {}, vault, "sync")
+
+    assert code == 0
+    assert calls[0][0][0] == [str(python), "-m", "obsidian_wiki.codex_hooks", "sync-worker", "--vault", str(vault)]
+
+
 def test_invalid_payload_and_vault_errors_do_not_break_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = io.StringIO()
     assert ch.run(["SessionStart", "--vault", str(tmp_path / "missing")], stdin=io.StringIO("not json"), stdout=output) == 0

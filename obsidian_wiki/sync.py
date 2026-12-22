@@ -16,11 +16,10 @@ import hashlib
 import re
 import socket
 import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from obsidian_wiki._proc import no_window_flags
+from obsidian_wiki._proc import no_window_flags, reexec
 
 GITIGNORE_CONTENT = (
     ".obsidian/workspace.json\n"
@@ -273,9 +272,14 @@ def _ensure_merge_rules(vault_path: Path) -> None:
     if rule not in have:
         with attributes.open("a", encoding="utf-8") as fh:
             fh.write(f"# obsidian-wiki: merge notes by the wiki's rules\n{rule}\n")
-    python = Path(sys.executable).as_posix()
+    # Git runs the driver through a shell, outside any environment this
+    # process set up, and it is kept in the vault's config: it must name the
+    # interpreter the package is installed in (`sys.executable` is not it
+    # under the Codex plugin), and that one must outlive a plugin upgrade.
+    interpreter, *invocation = reexec("merge", "%O", "%A", "%B", "%P")
     _git(vault_path, "config", f"merge.{MERGE_DRIVER}.name", "obsidian-wiki note merge")
-    _git(vault_path, "config", f"merge.{MERGE_DRIVER}.driver", f'"{python}" -m obsidian_wiki.merge %O %A %B %P')
+    _git(vault_path, "config", f"merge.{MERGE_DRIVER}.driver",
+         f'"{Path(interpreter).as_posix()}" ' + " ".join(invocation))
 
 
 def conflict_copy_path(path: str, writer: str, when: datetime | None = None) -> str:

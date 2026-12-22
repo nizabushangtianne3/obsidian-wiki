@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from obsidian_wiki._proc import no_window_flags
+from obsidian_wiki._proc import no_window_flags, reexec
 
 MARKER = "obsidian-wiki"
 # The plugin layout's identity in Codex's own hook listing (`pluginId`). Kept
@@ -272,6 +272,13 @@ def mcp_grace_check(home: Optional[Path] = None) -> dict[str, str]:
     close_table()
 
     if not wiki_servers:
+        # The plugin layout ships the same server in the plugin's `.mcp.json`
+        # instead of `config.toml`; the grace period applies to it identically.
+        from obsidian_wiki import codex_plugin
+
+        if codex_plugin.enabled(home):
+            wiki_servers.append(f"{codex_plugin.MCP_SERVER_NAME} (plugin)")
+    if not wiki_servers:
         return {"name": "codex-mcp-grace", "status": "info",
                 "detail": "no obsidian-wiki MCP server in Codex config", "hint": ""}
     if grace == "0":
@@ -294,6 +301,66 @@ def mcp_grace_check(home: Optional[Path] = None) -> dict[str, str]:
     return {"name": "codex-mcp-grace", "status": "pass",
             "detail": f"optional-MCP startup grace is {grace_ms} ms, above this server's ~1100 ms startup",
             "hint": ""}
+
+
+def trust_plugin_hooks(home: Optional[Path] = None, *, runtime: Optional[dict] = None) -> list[str]:
+    """Record trust for the plugin's hooks the way Codex's ``/hooks`` review does.
+
+    Codex keys a plugin hook by the ``key`` ``hooks/list`` reports
+    (``<pluginId>:hooks/hooks.json:<event>:<n>:0``) and keeps two hashes
+    under ``[hooks.state.'<key>']``: ``trusted_hash`` is the first ``sha256:``
+    of ``currentHash`` (the handler's declaration) and ``trusted_content_hash``
+    the second, one digest for the whole installed plugin. Any file of the
+    plugin changed — a skill, a launcher — and every hook reads ``modified``
+    until it is trusted again, so an upgrade needs this once more.
+
+    Storing only the declaration hash, the whole ``currentHash`` in one field,
+    or keying by the source path were each tried against ``hooks/list`` before
+    this shape was kept: the first survives only while the plugin is unchanged,
+    the others leave the hook ``modified`` or ``untrusted``.
+
+    Only hooks Codex currently lists for this plugin are written, and only
+    the ones not already trusted. Returns the keys trusted now.
+    """
+    runtime = runtime_status(home) if runtime is None else runtime
+    if not runtime.get("available"):
+        return []
+    wanted = []
+    for entry in runtime.get("entries", []):
+        declaration, separator, content = str(entry.get("currentHash", "")).partition("/")
+        if (entry.get("pluginId") == PLUGIN_ID and entry.get("key") and separator
+                and entry.get("trustStatus") != "trusted"):
+            wanted.append((str(entry["key"]), declaration, content))
+    if not wanted:
+        return []
+    path = config_path(home)
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
+    headers = {f"[hooks.state.'{key}']" for key, _, _ in wanted} | {f'[hooks.state."{key}"]' for key, _, _ in wanted}
+    kept, skip = [], False
+    for line in lines:
+        if line.lstrip().startswith("["):
+            skip = line.strip() in headers
+        if not skip:
+            kept.append(line)
+    # Rebuilt from a single trailing newline so a rewrite is byte-identical
+    # to the first write instead of accumulating blank lines.
+    base = "".join(kept).rstrip("\n")
+    text = (base + "\n" if base else "") + "".join(
+        f"\n[hooks.state.'{key}']\ntrusted_hash = \"{declaration}\"\n"
+        f"trusted_content_hash = \"{content}\"\n" for key, declaration, content in wanted)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return [key for key, _, _ in wanted]
+
+
+def plugin_hook_trust(runtime: dict) -> dict[str, int]:
+    """``{trustStatus: hook count}`` for the plugin's hooks Codex lists."""
+    counts: dict[str, int] = {}
+    for entry in (runtime or {}).get("entries", []):
+        if entry.get("pluginId") == PLUGIN_ID:
+            status = str(entry.get("trustStatus", ""))
+            counts[status] = counts.get(status, 0) + 1
+    return counts
 
 
 def _load(path: Path) -> dict:
@@ -839,7 +906,10 @@ def _auto_sync(vault: Path) -> None:
     # CREATE_NO_WINDOW, so the flag that was supposed to prevent the window never
     # took effect. CREATE_NO_WINDOW alone gives the child a hidden console and
     # keeps it out of the parent's job, which is all a background worker needs.
-    worker = [sys.executable, "-m", "obsidian_wiki.codex_hooks", "sync-worker", "--vault", str(vault)]
+    # `reexec`: under the Codex plugin this hook runs on the base interpreter,
+    # where `-m obsidian_wiki.codex_hooks` cannot import the package — the
+    # worker died silently and the sync outcome stayed `running`.
+    worker = reexec("codex_hooks", "sync-worker", "--vault", str(vault))
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW

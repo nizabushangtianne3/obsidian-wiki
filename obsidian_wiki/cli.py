@@ -185,6 +185,10 @@ def install_skills(
     quiet: bool = False,
 ) -> int:
     """Install bundled skills into *target_dir*. Returns the count installed."""
+    if _codex_plugin_serves(target_dir):
+        if not quiet:
+            print(f"↷  {label}: served by the obsidian-wiki Codex plugin; loose copies stay out so nothing loads twice")
+        return 0
     src_root = skills_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
     global _SYMLINK_FALLBACK
@@ -232,6 +236,27 @@ def install_skills(
     if not quiet:
         print(f"✅  Installed {installed} skills → {label}")
     return installed
+
+
+def _codex_plugin_serves(target_dir: Path) -> bool:
+    """Whether the enabled Codex plugin carries the skills for *target_dir*.
+
+    Codex scans `~/.codex/skills` and `~/.agents/skills` (project-local ones
+    too). While the plugin is enabled a loose copy in either appears beside the
+    plugin's `obsidian-wiki:<name>` entry and the agent sees two of each, so
+    setup, the stale-skills refresh and project installs all leave them alone.
+    """
+    from obsidian_wiki import codex_plugin
+
+    try:
+        if not codex_plugin.is_codex_scanned(target_dir):
+            return False
+        # `HOME`, not `Path.home()`: the test suite pins this module's `HOME`
+        # to a temp dir, and a developer's real enabled plugin must not make
+        # the suite skip installs it expects to happen.
+        return codex_plugin.enabled(None if os.environ.get("CODEX_HOME") else HOME / ".codex")
+    except (OSError, ValueError):
+        return False
 
 
 # Agents whose skills directory lives under $HOME. (path-under-home, label,
@@ -1385,6 +1410,12 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
     bundled_set = set(bundled)
     for rel, label, _subset in GLOBAL_AGENT_DIRS:
         agent_dir = HOME / rel
+        if _codex_plugin_serves(agent_dir):
+            # The plugin carries the skills for this directory; counting the
+            # missing loose copies would send the owner back to `setup`.
+            agent_summaries.append(f"{label}: served by plugin")
+            full_agents += 1
+            continue
         if not agent_dir.is_dir():
             continue
         installed = {p.name for p in agent_dir.iterdir() if (p.is_dir() or p.is_symlink())}
@@ -4256,13 +4287,18 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
     try:
         if args.plugin_action == "install":
             outcome = plugin.install(vault=args.vault or "", replace_loose=not args.keep_loose,
-                                     register=not args.no_register)
+                                     register=not args.no_register, trust_hooks=args.trust_hooks)
             lines = [f"plugin: {outcome['root']}"]
+            if outcome.get("version"):
+                lines.append(f"  version: {outcome['version']}")
             lines.append(f"  skills: {len(outcome['skills'])} bundled")
             lines.append(f"  vault:  {outcome['vault'] or '(resolved from the global config at run time)'}")
             removed = outcome["removed"]
             if removed["skills"]:
                 lines.append(f"  - removed {len(removed['skills'])} loose skill(s) from ~/.codex/skills")
+            if removed.get("shared_skills"):
+                lines.append(f"  - removed {len(removed['shared_skills'])} loose skill(s) from ~/.agents/skills "
+                             "(Codex scans it; OpenCode/Aider/Pi lose these copies until `setup` is re-run)")
             if removed["hooks"]:
                 lines.append(f"  - removed loose hook(s): {', '.join(removed['hooks'])}")
             if removed["mcp"]:
@@ -4276,7 +4312,22 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 lines.append(f"  NOT registered: {registered['detail']}")
                 if registered.get("hint"):
                     lines.append(f"  run: {registered['hint']}")
-            lines.append("  hooks in a plugin still need review once: open `/hooks` in Codex and trust them")
+            if registered["status"] in {"ok", "skipped"}:
+                trusted, gaps = outcome.get("trusted", []), outcome.get("untrusted", {})
+                if outcome.get("trust_error"):
+                    lines.append(f"  hook trust not checked: {outcome['trust_error']}")
+                elif trusted:
+                    lines.append(f"  trusted {len(trusted)} plugin hook(s) with Codex (--trust-hooks); revoke in `/hooks`")
+                elif outcome.get("already_trusted"):
+                    lines.append(f"  plugin hooks already trusted with Codex "
+                                 f"({outcome['already_trusted']}); revoke in `/hooks`")
+                elif gaps:
+                    listed = ", ".join(f"{count} {status}" for status, count in sorted(gaps.items()))
+                    lines.append(f"  plugin hooks not trusted ({listed}): Codex does not run them until they are — "
+                                 "reinstall with --trust-hooks or review them in `/hooks`")
+                else:
+                    lines.append("  hooks in a plugin still need review once: open `/hooks` in Codex and trust them "
+                                 "(or reinstall with --trust-hooks)")
             payload, rc = outcome, 0 if registered["status"] in {"ok", "skipped"} else 1
         elif args.plugin_action == "uninstall":
             outcome = plugin.uninstall()
@@ -4295,7 +4346,12 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 lines.append(f"  libraries: {outcome['site_packages']}")
             state = "enabled" if outcome["enabled"] else ("disabled" if outcome["registered"] else "not registered with Codex")
             lines.append(f"  Codex:    {state}")
-            payload, rc = outcome, 0
+            running = plugin.installed_version() if outcome["enabled"] else ""
+            if running:
+                stale = "" if running == outcome["version"] else "  — not this render; re-run install with Codex closed"
+                lines.append(f"  runs:     v{running}{stale}")
+            payload = {**outcome, "installed_version": running}
+            rc = 0
     except (plugin.PluginError, FileNotFoundError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -5106,6 +5162,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="leave the loose skills, hooks and config.toml MCP table in place (they would load twice)")
     cp.add_argument("--no-register", action="store_true",
                     help="render the plugin directory but do not run `codex plugin marketplace add` / `add`")
+    cp.add_argument("--trust-hooks", action="store_true",
+                    help="also record trust for the plugin's four hooks, exactly as the `/hooks` review does; "
+                         "use only for hooks you have reviewed")
     cp.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     cp.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     cp.set_defaults(func=cmd_codex_plugin)

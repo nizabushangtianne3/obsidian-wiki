@@ -21,9 +21,28 @@ was supposed to prevent the window never takes effect. See
 from __future__ import annotations
 
 import os
+import sys
 import subprocess
 
 
 def no_window_flags() -> int:
     """`creationflags` that stop a child from getting a visible console."""
     return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+
+#: Set by the Codex plugin's launcher to the interpreter the package is
+#: installed in. Codex starts the plugin on a bare ``python`` that imports the
+#: package only because the launcher put it on ``sys.path`` itself, so a child
+#: started with ``sys.executable`` — the detached sync worker, the git merge
+#: driver — cannot import it at all.
+PYTHON_ENV = "OBSIDIAN_WIKI_PYTHON"
+
+
+def package_python() -> str:
+    """``sys.executable``, or the interpreter the plugin launcher recorded."""
+    return os.environ.get(PYTHON_ENV) or sys.executable
+
+
+def reexec(module: str, *args: str) -> list[str]:
+    """Command line that runs ``obsidian_wiki.<module>`` in a fresh process."""
+    return [package_python(), "-m", f"obsidian_wiki.{module}", *args]

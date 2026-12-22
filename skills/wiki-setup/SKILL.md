@@ -303,20 +303,75 @@ It renders `$CODEX_HOME/plugins/obsidian-wiki-marketplace/` and runs
 `codex plugin marketplace add` + `codex plugin add obsidian-wiki@obsidian-wiki`
 (on 0.179 the marketplace `authentication` policy accepts only `ON_INSTALL` or
 `ON_USE`; `NONE` is rejected). It then removes the loose copies so nothing
-loads twice: bundled skills in `~/.codex/skills`, the four handlers in
-`~/.codex/hooks.json`, and the `[mcp_servers.wiki-memory]` table. Flags:
-`--keep-loose`, `--no-register`. Plugin `.mcp.json`/`hooks.json` may not name
-paths outside the plugin (Codex validates: bare executable or `./`-relative,
-`cwd` `./` or `${PLUGIN_ROOT}`), so both run `python ./scripts/*.py` and the
-script reads `scripts/plugin.local.json` (package dir, venv site-packages,
-vault). The launcher must use `site.addsitedir`, not a bare `sys.path` entry:
+loads twice: bundled skills in every directory Codex scans (`~/.codex/skills`
+and `~/.agents/skills` — the latter is shared with OpenCode/Aider/Pi, which
+lose the copies until `setup` runs again with the plugin disabled), the four
+handlers in `~/.codex/hooks.json`, and the `[mcp_servers.wiki-memory]` table.
+While the plugin is enabled, `setup` and the stale-skills refresh skip both
+directories, and `doctor` reports them "served by plugin". Flags:
+`--keep-loose`, `--no-register`, `--trust-hooks` (records the trust the
+`/hooks` review would: key = the `key` from Codex's `hooks/list`, i.e.
+`<pluginId>:hooks/hooks.json:<event>:<n>:0`; `trusted_hash` = the FIRST
+`sha256:` of its `currentHash` AND `trusted_content_hash` = the second, both
+required. Probed on 0.179 by touching one file at a time in the installed
+copy: the content hash is one digest of the whole plugin tree — any file
+changed, a skill included, and every hook reads `modified`; only the first
+hash stored → `modified` as soon as the content changes; the combined `A/B`
+string in one field → `modified`; a source-path key → `untrusted`; editing
+the marketplace source changes nothing, Codex hashes the cache copy. So every
+upgrade needs `--trust-hooks` again or the hooks stop running). Plugin
+`.mcp.json`/`hooks.json` may not name
+paths outside the plugin (Codex validates its stdio `command`: bare executable
+or `./`-relative; its `cwd`: `./` or `${PLUGIN_ROOT}`), so the MCP entry runs
+`python ./scripts/mcp_server.py` under `cwd: "."`. A hook has no `cwd`: Codex
+runs it in the session's working directory, so `./scripts/hook.py` only works
+in a chat opened inside the plugin and every other chat fails with `can't open
+file ...scripts\hook.py` — on `UserPromptSubmit` that exit code 2 shows as
+"Hook blocked this message". Hook commands therefore start with
+`"${PLUGIN_ROOT}/scripts/hook.py"`, which Codex expands to the installed
+plugin's directory (verified on codex-cli 0.179: `hooks/list` echoes the
+expanded absolute path; the hook process also gets `PLUGIN_ROOT` and
+`CLAUDE_PLUGIN_ROOT` in its environment). Each script reads
+`scripts/plugin.local.json` (package dir, venv site-packages, vault). The
+launcher must use `site.addsitedir`, not a bare `sys.path` entry:
 that is what runs the venv's `.pth` files, without which pywin32's
 `pywintypes` is missing on Windows and the server extra fails to import. It
 also puts the venv site-packages ahead of the base interpreter's own, which may
 carry a different fastapi. Plugin hooks appear in `hooks/list` with
 `source: plugin` and key `<pluginId>:hooks/hooks.json:<event>:<n>:0`;
-`codex-hooks status` recognises them when the loose file has none, and they
-still need the one-time `/hooks` trust review.
+`codex-hooks status` recognises them when the loose file has none; without
+`--trust-hooks` they still need the one-time `/hooks` trust review.
+
+Two plugin-only failure modes, both met on the first real install. (1) The
+hook process runs on the base interpreter, so anything it re-spawns with
+`python -m obsidian_wiki.<module>` cannot import the package: the Stop sync
+worker died silently and the outcome stayed `running`. `_proc.reexec` sends
+children to `python -m obsidian_wiki.<module>` on the interpreter recorded in
+`plugin.local.json` (the launchers export `OBSIDIAN_WIKI_PYTHON`), the same
+command as the loose layout; the git merge driver is built the same way and
+must not name a cache entry, since git keeps it in the vault's config. (2)
+Upgrading in place renames the cache entry, which Windows refuses while a
+running session's MCP server has it as its working directory (`os error 5`),
+so the manifest version carries a digest of the render
+(`<version>+…render.<digest>`) and each render installs beside the live one;
+an unchanged re-render is skipped when Codex reports it runs that version.
+That alone is not enough (met 2026-12-23 00:24: `failed to activate updated
+plugin cache version … while …render.d59e… remains active`, then `failed to
+back up plugin cache entry: os error 5`): Codex still backs the installed
+entry up by renaming it, and whichever entry a live process holds as its
+working directory refuses. Root fix: the MCP launcher `os.chdir`s to the
+system temp dir right after bootstrapping (nothing in the server reads a
+relative path), so the server no longer pins its own cache entry; a session
+started on an older launcher keeps its pin until Codex restarts, and
+`install` reports that with the restart-and-re-run hint. Check which entry
+is pinned by opening each cache dir with `DELETE` access via
+`CreateFileW(..., FILE_FLAG_BACKUP_SEMANTICS)`: error 32 = held.
+
+A third failure showed up on the first night of real use: the hooks were
+rendered with `python ./scripts/hook.py`. That passes a test run from the
+plugin root and blocks every new chat, whose working directory has no
+`scripts/` (see above); `${PLUGIN_ROOT}` is the fix. Because the trust hash
+covers the whole plugin, the fixed render needs `--trust-hooks` once more.
 
 `status` additionally checks `$CODEX_HOME/obsidian-wiki-hook-health.json` for
 the latest outcome. Trusted plus `last=failed` exits nonzero: a valid command
