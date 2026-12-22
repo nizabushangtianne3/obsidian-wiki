@@ -127,6 +127,8 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
     ``clear``, ``compact``, ``fork``). The last one is kept and each is counted:
     Codex dispatches SessionStart again after every compaction, and the count is
     how ``codex-hooks status`` shows that the recap really was re-injected.
+    For Stop capture it is the evidence the gate used (``transcript`` or
+    ``vault``): the gate stands down without blocking, and the record says why.
     """
     try:
         path = _health_path(home)
@@ -886,13 +888,168 @@ def _fit_prompt_lines(lines: list[str]) -> list[str]:
     return kept
 
 
-def _capture(payload: dict, vault: Path) -> dict:
+# The Stop gate asks the session's own transcript whether the turn that is
+# stopping already saved something. codex-cli 0.179 writes one JSON object per
+# line to the rollout and names that file in the Stop payload. Everything is
+# scoped to the turn (`turn_id`), never to the vault alone: two Codex threads
+# share one vault on one machine, and a page another thread wrote while this
+# one only searched is not this agent's capture. Three lines are evidence:
+#   1. `McpToolCall`: wiki-memory `memory_write`/`memory_write_many` completed
+#      without an error — what CAPTURE_REASON asks for.
+#   2. `FileChange`: `apply_patch` touched a page under the vault.
+#   3. A page under the vault changed since the turn began and a command of
+#      the same turn names that file (a script editing a long page in place).
+# No transcript, no turn id, or none of the three: the gate is as it was.
+TRANSCRIPT_SCAN_LIMIT = 16 * 1024 * 1024
+TRANSCRIPT_BLOCK = 1024 * 1024
+TRANSCRIPT_MARKERS = (b'"task_started"', b'"turn_context"', b'"McpToolCall"',
+                      b'"FileChange"', b'"function_call"', b'"custom_tool_call"')
+CAPTURE_SERVER = "wiki-memory"
+CAPTURE_TOOLS = ("memory_write", "memory_write_many")
+# Rebuilt by `memory_sync` after any write, including another thread's.
+SYNC_GENERATED = {"index.md", "hot.md", "log.md"}
+VAULT_SCAN_LIMIT = 20000
+
+
+def _read_block(path: Path, start: int, end: int) -> bytes:
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        return handle.read(end - start)
+
+
+def _tail_lines(path: Path, limit: int):
+    """Complete lines of *path*, newest first, from its last *limit* bytes.
+
+    A rollout grows for the whole thread (125 MB after a week of one session)
+    while a turn is a fraction of it, so the file is read from the end in
+    blocks and the caller stops at the turn boundary.
+    """
+    end = path.stat().st_size
+    carry = b""
+    while end > 0 and limit > 0:
+        start = max(0, end - min(TRANSCRIPT_BLOCK, limit))
+        limit -= end - start
+        pieces = _read_block(path, start, end).split(b"\n")
+        pieces[-1] += carry  # the rest of it lay in the newer block
+        carry = pieces[0]  # its head lies in the older block
+        for line in reversed(pieces[1:]):
+            if line:
+                yield line
+        if start == 0:
+            if carry:
+                yield carry
+            return
+        end = start
+
+
+def _turn_start(event: dict, data: dict) -> Optional[float]:
+    started = data.get("started_at")
+    if isinstance(started, (int, float)) and not isinstance(started, bool):
+        return float(started)
+    try:
+        return datetime.fromisoformat(str(event.get("timestamp") or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _is_vault_page(vault: Optional[Path], path: object) -> bool:
+    if vault is None or not isinstance(path, str) or not path.lower().endswith(".md"):
+        return False
+    if path.replace("/", os.sep).split(os.sep)[-1] in SYNC_GENERATED:
+        return False
+    root = os.path.normcase(os.path.abspath(vault)) + os.sep
+    return os.path.normcase(os.path.abspath(path)).startswith(root)
+
+
+def _item_saved(item: object, vault: Optional[Path]) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if item.get("type") == "McpToolCall":
+        result = item.get("result")
+        return (item.get("server") == CAPTURE_SERVER and item.get("tool") in CAPTURE_TOOLS
+                and item.get("status") == "completed"
+                and not (isinstance(result, dict) and result.get("isError") is True))
+    changes = item.get("changes") if item.get("type") == "FileChange" else None
+    if isinstance(changes, dict):
+        paths = list(changes)
+    elif isinstance(changes, list):
+        paths = [change.get("path") for change in changes if isinstance(change, dict)]
+    else:
+        return False
+    return any(_is_vault_page(vault, path) for path in paths)
+
+
+def _page_named_since(vault: Path, since: float, commands: list) -> bool:
+    """A page changed since the turn began and a command of the turn names it."""
+    scanned = 0
+    for root, directories, files in os.walk(vault):
+        directories[:] = [name for name in directories if not name.startswith(".")]
+        for name in files:
+            scanned += 1
+            if scanned > VAULT_SCAN_LIMIT:
+                return False
+            if not _is_vault_page(vault, str(Path(root) / name)):
+                continue
+            try:
+                if (Path(root) / name).stat().st_mtime < since - 2:
+                    continue
+            except OSError:
+                continue
+            if any(name.encode("utf-8") in command for command in commands):
+                return True
+    return False
+
+
+def _turn_capture(payload: dict, vault: Optional[Path]) -> str:
+    """How the stopping turn already saved: ``transcript``, ``vault`` or ````."""
+    turn_id = str(payload.get("turn_id") or "")
+    transcript = str(payload.get("transcript_path") or "").strip()
+    if not turn_id or not transcript:
+        return ""
+    path = Path(transcript)
+    try:
+        if not path.is_file():
+            return ""
+        started: Optional[float] = None
+        commands: list = []
+        for line in _tail_lines(path, TRANSCRIPT_SCAN_LIMIT):
+            if not any(marker in line for marker in TRANSCRIPT_MARKERS):
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or not isinstance(event.get("payload"), dict):
+                continue
+            data = event["payload"]
+            if event.get("type") == "turn_context" or data.get("type") == "task_started":
+                if data.get("turn_id") != turn_id:
+                    break  # the previous turn begins here; the same id is a compaction
+                started = _turn_start(event, data) or started
+            elif data.get("type") == "item_completed" and data.get("turn_id") in (None, turn_id):
+                if _item_saved(data.get("item"), vault):
+                    return "transcript"
+            elif (event.get("type") == "response_item" and data.get("type") in ("function_call", "custom_tool_call")
+                  and vault is not None and b".md" in line):
+                commands.append(line)
+    except OSError:
+        return ""
+    if started is None or not commands:
+        return ""
+    return "vault" if _page_named_since(vault, started, commands) else ""
+
+
+def _capture(payload: dict, vault: Optional[Path]) -> tuple:
+    """The block request, and the evidence that shows it is not needed."""
     if os.environ.get("WIKI_STOP_CAPTURE", "").strip().lower() in ("0", "false", "off", "no"):
-        return {}
+        return {}, ""
     if payload.get("stop_hook_active") is True:
-        return {}
+        return {}, ""
     if SKIP_RE.search(str(payload.get("last_assistant_message", ""))[-1200:]):
-        return {}
+        return {}, ""
+    saved = _turn_capture(payload, vault)
+    if saved:
+        return {}, saved
     from obsidian_wiki.memory import recap_max_words
 
     recap = _memory(vault).recap(max_words=recap_max_words()).strip()
@@ -904,7 +1061,7 @@ def _capture(payload: dict, vault: Path) -> dict:
     if len(recap) > CAPTURE_RECAP_LIMIT:
         recap = recap[: CAPTURE_RECAP_LIMIT - 1].rstrip() + "…"
     reason = CAPTURE_REASON + (f"\n\nCurrent vault context:\n{recap}" if recap else "")
-    return {"decision": "block", "reason": reason}
+    return {"decision": "block", "reason": reason}, ""
 
 
 def _auto_sync(vault: Path) -> None:
@@ -1007,6 +1164,7 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
         if disabled_by and os.environ.get(disabled_by, "").strip().lower() in ("0", "false", "off", "no"):
             _record_outcome(args.event, args.name, vault, "disabled")
             return 0
+        saved = ""
         if args.event == "SessionStart":
             result = _recap(payload, vault)
         elif args.event == "UserPromptSubmit":
@@ -1015,7 +1173,7 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
             _auto_sync(vault)
             return 0
         else:
-            result = _capture(payload, vault)
+            result, saved = _capture(payload, vault)
         if result:
             stdout.write(json.dumps(result, ensure_ascii=False))
         if args.name != SYNC:
@@ -1024,6 +1182,8 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
             # Codex sends `source` with SessionStart (compact after every
             # compaction); it is the only handler whose origin is worth counting.
             source = str(payload.get("source") or "") if args.event == "SessionStart" else ""
+            if saved:
+                outcome, source = "captured", saved
             _record_outcome(args.event, args.name, vault, outcome, source=source)
         return 0
     except Exception as exc:

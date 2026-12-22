@@ -376,6 +376,212 @@ def test_capture_skip_recognises_the_template_and_refuses_prose(
     assert (result == {}) is skips, f"{label}: {result}"
 
 
+_EPOCH = 1797951007  # `task_started` carries the turn's start as epoch seconds
+
+
+def _rollout(tmp_path: Path, *entries: dict) -> Path:
+    """A rollout as codex-cli 0.179 writes it: one JSON object per line."""
+    path = tmp_path / "rollout.jsonl"
+    path.write_text("".join(
+        json.dumps({"timestamp": "2026-12-22T21:30:07.000Z", **body}, ensure_ascii=False) + "\n"
+        for body in entries), encoding="utf-8")
+    return path
+
+
+def _turn(turn_id: str, *items: dict) -> list[dict]:
+    """`task_started` + `turn_context` + the turn's items, in rollout order."""
+    return [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id, "started_at": _EPOCH}},
+            {"type": "turn_context", "payload": {"turn_id": turn_id}}, *items]
+
+
+def _previous(turn_id: str, *items: dict) -> list[dict]:
+    return [*_turn(turn_id, *items), {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id}}]
+
+
+def _mcp(turn_id: str, tool: str, *, status: str = "completed", server: str = "wiki-memory",
+         error: bool = False) -> dict:
+    return {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {
+        "type": "McpToolCall", "server": server, "tool": tool, "status": status, "result": {"isError": error}}}}
+
+
+def _command(text: str) -> dict:
+    return {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                                                 "arguments": json.dumps({"cmd": text})}}
+
+
+def _patch(turn_id: str, *paths: str) -> dict:
+    return {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {
+        "type": "FileChange", "status": "completed",
+        "changes": {changed: {"type": "update"} for changed in paths}}}}
+
+
+def _stop(transcript: Path, **extra) -> dict:
+    return {"last_assistant_message": "Done.", "turn_id": "turn-new", "transcript_path": str(transcript), **extra}
+
+
+def test_capture_stands_down_when_the_stopping_turn_already_wrote_through_wiki_memory(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The gate blocked every turn once more even after a successful
+    `memory_write`, and each block is a round trip with the whole context. The
+    rollout names the turn's own MCP write. A compaction inside the turn
+    re-emits `turn_context` with the same id; it is not the turn's boundary."""
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+    transcript = _rollout(
+        tmp_path,
+        *_previous("turn-old", _mcp("turn-old", "memory_read")),
+        *_turn("turn-new", _mcp("turn-new", "memory_write"), {"type": "compacted"},
+               {"type": "turn_context", "payload": {"turn_id": "turn-new"}}))
+
+    assert _invoke("Stop", _stop(transcript), vault, "capture")[1] == {}
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record["source"]) == ("captured", "transcript")
+
+
+@pytest.mark.parametrize(
+    "old, new, without, label",
+    [
+        ([_mcp("turn-old", "memory_write")], [], {}, "the previous turn's write"),
+        ([], [_mcp("turn-new", "memory_write", status="failed", error=True)], {}, "a failed write"),
+        ([], [_mcp("turn-new", "memory_write", error=True)], {}, "completed but isError"),
+        ([], [_mcp("turn-new", "memory_write", server="another-wiki")], {}, "another MCP server"),
+        ([], [_mcp("turn-new", "memory_read"), _mcp("turn-new", "memory_sync")], {}, "a read and a sync"),
+        ([], [_mcp("turn-new", "memory_write")], {"transcript_path": ""}, "no transcript in the payload"),
+        ([], [_mcp("turn-new", "memory_write")], {"turn_id": ""}, "no turn id"),
+        ([], [_mcp("turn-new", "memory_write")], {"transcript_path": "<dir>"}, "the transcript path is a directory"),
+    ],
+)
+def test_capture_still_blocks_without_a_write_by_the_stopping_turn(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        old: list, new: list, without: dict, label: str) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+    transcript = _rollout(tmp_path, *_previous("turn-old", *old), *_turn("turn-new", *new))
+    payload = _stop(transcript, **without)
+    if without.get("transcript_path") == "<dir>":
+        payload["transcript_path"] = str(tmp_path)
+
+    assert _invoke("Stop", payload, vault, "capture")[1]["decision"] == "block", label
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record.get("source", "")) == ("ok", ""), label
+
+
+def test_capture_counts_apply_patch_only_to_a_vault_page(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+
+    for path, label in ((tmp_path / "elsewhere.md", "a page outside the vault"),
+                        (vault / "hot.md", "a file memory_sync rebuilds")):
+        transcript = _rollout(tmp_path, *_turn("turn-new", _patch("turn-new", str(path))))
+        assert _invoke("Stop", _stop(transcript), vault, "capture")[1]["decision"] == "block", label
+    transcript = _rollout(tmp_path, *_turn("turn-new", _patch("turn-new", str(vault / "concepts" / "finding.md"))))
+
+    assert _invoke("Stop", _stop(transcript), vault, "capture")[1] == {}
+    assert ch._health(home, vault)["Stop:capture"]["source"] == "transcript"
+
+
+def test_capture_counts_a_page_a_command_of_the_turn_wrote_in_place(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A long page is edited by a script, not by `memory_write`. The page must
+    have changed since the turn began and a command of the turn must name the
+    file: two Codex threads write to one vault, and while one only searched
+    the other saved three pages into it, so the change alone proves nothing."""
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+    page = vault / "concepts" / "finding.md"
+    page.parent.mkdir()
+    page.write_text("---\ntitle: Finding\n---\n", encoding="utf-8")
+    payload = _stop(_rollout(tmp_path, *_turn(
+        "turn-new", _command("$p = 'concepts/finding.md'; Set-Content -LiteralPath $p -Value body"))))
+    fresh, stale = _EPOCH + 30, _EPOCH - 3600
+
+    os.utime(page, (stale, stale))
+    assert _invoke("Stop", payload, vault, "capture")[1]["decision"] == "block", "named, but not written this turn"
+    os.utime(page, (fresh, fresh))
+    assert _invoke("Stop", payload, vault, "capture")[1] == {}
+    assert ch._health(home, vault)["Stop:capture"]["source"] == "vault"
+
+    os.utime(page, (stale, stale))
+    assert _invoke("Stop", payload, vault, "capture")[1]["decision"] == "block", "another thread's page is not named"
+    hot = _stop(_rollout(tmp_path, *_turn("turn-new", _command("Set-Content hot.md takeaways"))))
+    assert _invoke("Stop", hot, vault, "capture")[1]["decision"] == "block", "a rebuilt index is not a capture"
+
+
+def test_capture_reads_the_transcript_from_its_end_within_a_budget(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+    filler = [{"type": "event_msg", "payload": {"type": "token_count", "info": "x" * 90}}] * 400
+    transcript = _rollout(tmp_path, *_turn("turn-new", _mcp("turn-new", "memory_write"), *filler))
+    assert transcript.stat().st_size > 4096
+    sizes: list[int] = []
+    read_block = ch._read_block
+
+    def counted(path: Path, start: int, end: int) -> bytes:
+        sizes.append(end - start)
+        return read_block(path, start, end)
+
+    monkeypatch.setattr(ch, "_read_block", counted)
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 4096)
+
+    # The write sits before the budget: unseen, so the gate is unchanged —
+    # and the file was read from its end only, never whole.
+    assert _invoke("Stop", _stop(transcript), vault, "capture")[1]["decision"] == "block"
+    assert 0 < sum(sizes) <= 4096
+
+
+def test_tail_lines_yield_every_complete_line_newest_first_across_blocks(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = ["短 line 一", "b", "a much longer line with spaces and punctuation .",
+             '{"json":"line"}', "x" * 50, "last"]
+    path = tmp_path / "rollout.jsonl"
+    expected = [line.encode("utf-8") for line in reversed(lines)]
+
+    path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    assert list(ch._tail_lines(path, 100_000)) == expected
+    monkeypatch.setattr(ch, "TRANSCRIPT_BLOCK", 7)  # every boundary falls inside a line
+    assert list(ch._tail_lines(path, 100_000)) == expected
+    path.write_bytes("\n".join(lines).encode("utf-8"))  # no newline after the last line
+    assert list(ch._tail_lines(path, 100_000)) == expected
+
+
+def test_status_counts_a_turn_the_gate_let_through_as_healthy(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    from argparse import Namespace
+
+    from obsidian_wiki.cli import cmd_codex_hooks
+
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    entries = ch.status(home, runtime={"available": False})
+    monkeypatch.setattr(ch, "runtime_status", lambda *args, **kwargs: {
+        "available": True, "entries": [
+            {"key": entry.key, "sourcePath": str(ch.settings_path(home).resolve()),
+             "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}
+            for entry in entries
+        ],
+    })
+    _codex_config(home, "mcp_optional_startup_grace_ms = 0\n" + _WIKI_MCP_TABLE)
+    for entry in entries:
+        name = "" if entry.event != "Stop" else entry.name
+        if name == "capture":
+            ch._record_outcome("Stop", name, vault, "captured", source="transcript", home=home)
+        else:
+            ch._record_outcome(entry.event, name, vault, "ok", home=home)
+
+    assert cmd_codex_hooks(Namespace(hooks_action="status", json=False, pretty=False, vault="")) == 0
+    capture_line = next(line for line in capsys.readouterr().out.splitlines() if "capture" in line)
+    assert capture_line.startswith("ok ") and "last=captured (transcript)" in capture_line
+
+
 def test_outcomes_expose_failures_without_recording_private_content(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))

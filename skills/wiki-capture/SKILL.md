@@ -89,6 +89,9 @@ Trigger when invoked as `/wiki-capture --quick`, by "quick capture" / "capture t
    reads stdin, so long bodies never pass through a command-line
    argument. `--at <path>` writes a complete document at a stable path (the
    tool's `path` argument); `--no-overwrite` is the tool's `upsert=false`.
+   Prefer `--at <path>` to a bare `--title`: the Codex session-end Stop gate
+   recognises a page saved through this door — or edited in place by a script —
+   by the page path in the command, and blocks once more without it.
    Omitting `--tag`/`--from` on an update keeps the page's existing values, same
    as the tool. The index is rebuilt unless `--no-sync`. After a successful
    write, tell the user the MCP server is down and that `obsidian-wiki doctor`

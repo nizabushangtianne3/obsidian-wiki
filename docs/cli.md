@@ -100,7 +100,7 @@ obsidian-wiki codex-hooks uninstall
 
 - **SessionStart** injects the memory recap.
 - **UserPromptSubmit** recalls up to four distilled or `_raw` pages, including Chinese CJK-bigram matches. Every non-empty prompt also reminds the agent to run `memory_search`/`query` actively and read every `should_read` body; automatic clues are not the answer. A miss emits an explicit search reminder.
-- **Stop capture** blocks completion with a `wiki-capture` instruction. Re-entry through `stop_hook_active` and an explicit standalone `SKIP`/`跳过：本次…` line allow completion without looping.
+- **Stop capture** blocks completion with a `wiki-capture` instruction. It stands down when the session's own transcript shows that *this* turn already saved: a completed `wiki-memory` `memory_write`/`memory_write_many`, an `apply_patch` to a page under the vault, or a vault page changed since the turn began whose file a command of the same turn names (a script editing a long page — so name the page path in the command). The verdict is scoped to the turn, because two Codex threads can write to one vault while this one only searches. Re-entry through `stop_hook_active` and an explicit standalone `SKIP`/`跳过：本次…` line also allow completion without looping.
 - **Stop sync** launches a detached worker which uses the same locked, Chinese-detailed-commit sync as the CLI and retries with bounded backoff until the vault is clean and has no commits ahead of its upstream.
 
 The commands pin the installing Python interpreter and, when supplied, the absolute vault path. They require no Node runtime, model, or API key. Install preserves unrelated hooks and a one-time `hooks.json.obsidian-wiki-backup`; it only migrates the four known legacy `codex-*.mjs` shims. Codex command hooks use `timeout` (seconds), not `timeoutSec`.
@@ -271,6 +271,9 @@ A `running` sync older than 15 minutes is reported as `stale` and fails status,
 so a killed worker cannot leave an indefinitely healthy-looking progress state.
 For Stop capture, `ok` means that the handler emitted the capture request;
 it is not evidence that the agent subsequently wrote a knowledge page.
+`captured` means the gate stood down because the transcript showed a save by
+the same turn; its source names the evidence, `transcript` (MCP write or
+`apply_patch`) or `vault` (a page this turn's command named changed).
 Reusable mistakes and verified fixes belong in `wiki-capture`; this mechanism
 does not count errors or automatically turn every transient failure into a note.
 

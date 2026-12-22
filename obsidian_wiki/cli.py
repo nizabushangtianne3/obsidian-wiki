@@ -4259,7 +4259,7 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 outcome = hooks._outcome_display(entry)
                 dead_in_codex = bool(stale and hooks.PLUGIN_ID in entry.key)
                 healthy = (entry.registered and entry.enabled and entry.trust_status == "trusted"
-                           and outcome in {"ok", "skipped", "synced"} and not dead_in_codex)
+                           and outcome in {"ok", "skipped", "synced", "captured"} and not dead_in_codex)
                 detail = entry.trust_status if entry.registered else "NOT registered"
                 if entry.registered and not entry.enabled:
                     detail += ", disabled"
@@ -4297,7 +4297,7 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
             payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)} for entry in entries],
                        "mcp_grace": grace, "open_codex": open_codex, "stale_mcp": stale_server}
             rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted"
-                          and hooks._outcome_display(entry) in {"ok", "skipped", "synced"}
+                          and hooks._outcome_display(entry) in {"ok", "skipped", "synced", "captured"}
                           and not (stale and hooks.PLUGIN_ID in entry.key)
                           for entry in entries) and grace["status"] != "warn" \
                 and not stale_server.get("stale") else 1
