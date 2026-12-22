@@ -641,7 +641,8 @@ def codex_processes() -> list[int]:
                                      encoding="utf-8", errors="replace", timeout=30,
                                      creationflags=no_window_flags()).stdout
             return _pids_in_tasklist(listing)
-        listing = subprocess.run(["pgrep", "-x", "codex"], capture_output=True, text=True, timeout=30)
+        listing = subprocess.run(["pgrep", "-x", "codex"], capture_output=True, text=True, timeout=30,
+                                 creationflags=no_window_flags())
         return [int(pid) for pid in listing.stdout.split()]
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
