@@ -166,8 +166,8 @@ refuses (`os error 5`, "remains active") while a process has the directory as
 its working directory — which the MCP server, started with `cwd: "."` and kept
 for the whole session, used to have. The server now steps out of the plugin
 directory as soon as it has bootstrapped; a session started before that still
-pins its copy, and `install` then says so and asks for a restart and a re-run
-(the render is already in place). Which version Codex runs comes from
+pins its copy, which the deferred activation below waits out as well. Which
+version Codex runs comes from
 `codex plugin list --json`, never from the cache directory — an add that could
 not activate leaves its staged copy there, identical to the render — and
 `codex-plugin status` prints it as `runs:`, flagging a render Codex has not
@@ -179,23 +179,43 @@ same command the loose layout uses — the base interpreter Codex started them
 on cannot import the package at all, and a plugin cache entry is the wrong
 thing to leave in the vault's git config.
 
-`--when-codex-exits` turns that restart-and-re-run into something nobody has
-to be present for. When `plugin add` fails because a running Codex pins the
-installed entry, `install` starts a detached process with no window
-(`python -m obsidian_wiki.codex_plugin_waiter`) that waits until no `codex`
-process is left (the desktop app's `app-server`, CLI chats — by exact image
-name, so the sandbox service does not count) and no cache entry is held (the
-same `DELETE`-access probe, error 32), needs two such polls in a row, and then
-runs the same `install` again with the same flags — `--trust-hooks` included,
-since the hashes belong to the render that ends up installed. It records what
-it is doing in `$CODEX_HOME/obsidian-wiki-plugin-activation.json` and a log of
-the same name beside it; `codex-plugin status` shows a schedule as `pending:`
-and its outcome afterwards as `last:` (`done`, `failed`, `expired` after a
-week, `cancelled`, or `lost` when the waiter died without a word). `uninstall`
+Activating a new copy under a running Codex is never done, pin or no pin. A
+Codex judges the plugin's hooks by the trust it loaded at its own start:
+measured on codex-cli 0.179 against a fresh app-server, the moment the
+installed entry changes, every plugin hook in a Codex that was already open
+fails with `plugin contents changed; hook approval required` until it
+restarts — with an unchanged and with a changed hook declaration, and whatever
+the trust table on disk says. That is how an upgrade can read as installed
+while nothing runs. So whenever a `codex` process is open (the desktop app's
+`app-server`, CLI chats — by exact image name, so the sandbox service does not
+count), `install` renders, removes the loose copies, and instead of
+`codex plugin add` starts a detached process with no window
+(`python -m obsidian_wiki.codex_plugin_waiter`). That waiter blocks on the
+running processes themselves (a Windows process handle signals the moment one
+exits), re-scans every 5 s for a Codex that started meanwhile, also refuses to
+act while a cache entry is held (the `DELETE`-access probe, error 32), needs
+two quiet polls a second apart, and then runs the same `install` again with
+the same flags — `--trust-hooks` included, since the hashes belong to the
+render that ends up installed. It records what it is doing in
+`$CODEX_HOME/obsidian-wiki-plugin-activation.json` and a log of the same name
+beside it; `codex-plugin status` shows a schedule as `pending:` and its
+outcome afterwards as `last:` (`done`, `failed`, `expired` after a week,
+`cancelled`, or `lost` when the waiter died without a word). `uninstall`
 withdraws a pending schedule, and an `install` that activates the render
-itself closes it. Activating by force while Codex runs is never an option: the
-entry about to be renamed is the `${PLUGIN_ROOT}` of every open chat, whose
-next prompt would then be blocked.
+itself closes it. The version Codex already runs is not deferred, so a
+re-render under an open Codex changes nothing. `--activate-while-running`
+takes the dead hooks knowingly, for a `codex.exe` that will not go away;
+`--when-codex-exits` covers the one case the process list cannot — Codex went
+unnoticed but `plugin add` found its entry held — and is otherwise implied.
+
+`codex-plugin status` and `codex-hooks status` recognise what that failure
+looks like from outside: when the installed cache entry was created after the
+earliest running Codex started, both say that the open Codex cannot run the
+plugin's hooks and that only a restart fixes it — `codex-hooks status` fails
+then, even though every hook reads `trusted`. After a compaction Codex
+dispatches SessionStart again with `source: compact`; the handler counts
+that, so `codex-hooks status` shows `last=ok (compact) [startup×1, compact×27]`
+and a re-injected recap is a fact, not an assumption.
 
 What that refusal leaves behind is an empty shell: Codex empties the entry it
 replaces before deleting the directory, and only the delete fails. The shell

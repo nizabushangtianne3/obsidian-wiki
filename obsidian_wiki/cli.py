@@ -4235,22 +4235,37 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
             declared = hooks._declared_vault(hooks._load(hooks.settings_path()))
             vault = hooks._resolve_vault(declared or args.vault or "")
             entries = hooks._with_outcomes(hooks.status(), None, vault)
+            # A plugin hook can be trusted on disk and still never run: the
+            # open Codex judges it by the trust it loaded at its own start.
+            from obsidian_wiki import codex_plugin
+
+            open_codex = codex_plugin.running_codex()
+            stale = open_codex.get("stale")
             lines = []
             for entry in entries:
                 outcome = hooks._outcome_display(entry)
+                dead_in_codex = bool(stale and hooks.PLUGIN_ID in entry.key)
                 healthy = (entry.registered and entry.enabled and entry.trust_status == "trusted"
-                           and outcome in {"ok", "skipped", "synced"})
+                           and outcome in {"ok", "skipped", "synced"} and not dead_in_codex)
                 detail = entry.trust_status if entry.registered else "NOT registered"
                 if entry.registered and not entry.enabled:
                     detail += ", disabled"
                 detail += f", last={outcome}"
+                if entry.outcome_source:
+                    detail += f" ({entry.outcome_source})"
+                if entry.outcome_sources:
+                    detail += " [" + ", ".join(f"{key}×{count}" for key, count in sorted(entry.outcome_sources.items())) + "]"
                 if outcome == "stale":
                     detail += " (sync did not finish within 15 minutes)"
                 if entry.outcome_error:
                     detail += f" ({entry.outcome_error})"
                 if entry.runtime_error and entry.trust_status in {"unverified", "unregistered"}:
                     detail += f" (runtime not checked: {entry.runtime_error})"
+                if dead_in_codex:
+                    detail += " — NOT running in the open Codex"
                 lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
+            if stale:
+                lines.append(f"     fix: {open_codex['detail']}. Quit and reopen Codex; an install cannot fix it")
             # The hooks can all be trusted while the MCP server never joins the
             # session — Codex drops an optional server that is still starting
             # after its shared 1 s grace, and the only symptom is Transport
@@ -4262,11 +4277,11 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 if grace["hint"]:
                     lines.append(f"     fix: {grace['hint']}")
             lines.append("Trust covers declarations; last=failed/stale requires debugging. Unknown/running is not proof of success.")
-            payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)}
-                                for entry in entries],
-                       "mcp_grace": grace}
+            payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)} for entry in entries],
+                       "mcp_grace": grace, "open_codex": open_codex}
             rc = 0 if all(entry.registered and entry.enabled and entry.trust_status == "trusted"
                           and hooks._outcome_display(entry) in {"ok", "skipped", "synced"}
+                          and not (stale and hooks.PLUGIN_ID in entry.key)
                           for entry in entries) and grace["status"] != "warn" else 1
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -4288,7 +4303,8 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
         if args.plugin_action == "install":
             outcome = plugin.install(vault=args.vault or "", replace_loose=not args.keep_loose,
                                      register=not args.no_register, trust_hooks=args.trust_hooks,
-                                     when_codex_exits=args.when_codex_exits)
+                                     when_codex_exits=args.when_codex_exits,
+                                     activate_while_running=args.activate_while_running)
             lines = [f"plugin: {outcome['root']}"]
             if outcome.get("version"):
                 lines.append(f"  version: {outcome['version']}")
@@ -4309,13 +4325,18 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
             registered = outcome["registered"]
             if registered["status"] == "ok":
                 lines.append("  registered with Codex (enabled)")
+                if outcome.get("activated_while_running"):
+                    lines.append(f"  WARNING: activated under a running Codex (pid "
+                                 f"{', '.join(map(str, outcome['activated_while_running']))}): every plugin hook "
+                                 "in it fails with \"plugin contents changed; hook approval required\" "
+                                 "until Codex restarts")
             elif registered["status"] == "skipped":
                 lines.append("  Codex registration skipped (--no-register)")
             elif registered["status"] == "deferred":
-                lines.append("  activation deferred: a running Codex keeps the installed copy pinned")
+                lines.append(f"  activation deferred: {registered['detail']}")
                 who = f"pid {registered['pid']}" if registered.get("pid") else "starting"
-                lines.append(f"  v{outcome['version']} activates by itself once Codex has completely quit "
-                             f"({who}, no window); log: {registered['log']}")
+                lines.append(f"  v{outcome['version']} activates by itself ({who}, no window) "
+                             f"once Codex has completely quit; log: {registered['log']}")
                 lines.append("  the hooks of that render are trusted right after, as --trust-hooks was given"
                              if args.trust_hooks else
                              "  pass --trust-hooks to trust the hooks of that render right after the activation")
@@ -4358,6 +4379,14 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
             state = "enabled" if outcome["enabled"] else ("disabled" if outcome["registered"] else "not registered with Codex")
             lines.append(f"  Codex:    {state}")
             running = plugin.installed_version() if outcome["enabled"] else ""
+            open_codex = outcome.get("running") or {}
+            if open_codex.get("pids"):
+                started = open_codex.get("earliest")
+                lines.append(f"  open:     Codex is running (pid {', '.join(map(str, open_codex['pids']))}"
+                             f"{', started ' + started[:16].replace('T', ' ') if started else ''})")
+                if open_codex.get("stale"):
+                    lines.append(f"  hooks:    NOT running in the open Codex — {open_codex['detail']}. "
+                                 "Quit and reopen Codex; an install cannot fix it")
             if running:
                 if running == outcome["version"]:
                     stale = ""
@@ -5208,8 +5237,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="also record trust for the plugin's four hooks, exactly as the `/hooks` review does; "
                          "use only for hooks you have reviewed")
     cp.add_argument("--when-codex-exits", action="store_true",
-                    help="when a running Codex keeps the installed copy pinned, start a windowless process that "
-                         "activates the new render by itself once Codex has completely quit (same flags)")
+                    help="also defer when Codex went unnoticed but its installed copy turned out pinned: "
+                         "start a windowless process that activates the new render by itself once Codex has "
+                         "completely quit (same flags). While Codex is detected running, that deferral is the default")
+    cp.add_argument("--activate-while-running", action="store_true",
+                    help="run `codex plugin add` even though Codex is open: every plugin hook in that Codex then "
+                         "fails (\"plugin contents changed; hook approval required\") until it restarts")
     cp.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     cp.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     cp.set_defaults(func=cmd_codex_plugin)

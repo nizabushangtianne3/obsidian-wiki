@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,13 @@ LOOSE_CONFIG = (
 @pytest.fixture()
 def home(tmp_path: Path) -> Path:
     return tmp_path / "home with spaces"
+
+
+@pytest.fixture(autouse=True)
+def no_codex_running(monkeypatch) -> None:
+    """Whether a Codex is open decides between activating now and deferring;
+    the suite must not see the machine it runs on."""
+    monkeypatch.setattr(cp, "codex_processes", lambda: [])
 
 
 @pytest.fixture()
@@ -620,9 +628,114 @@ def test_when_codex_exits_turns_the_pinned_failure_into_a_scheduled_activation(h
     assert spawned == [] and blocked["trusted"] == []
     deferred = cp.install(home, vault="/tmp/vault", register=True, trust_hooks=True, when_codex_exits=True)
     assert deferred["registered"]["status"] == "deferred" and deferred["registered"]["pid"] == 4242
-    assert spawned == [(deferred["version"], {"vault": "/tmp/vault", "replace_loose": True, "trust_hooks": True})]
+    assert spawned == [(deferred["version"], {"vault": "/tmp/vault", "replace_loose": True,
+                                              "trust_hooks": True, "why": "pinned"})]
     # Trust is the waiter's step: these hashes would be the old render's.
     assert deferred["trusted"] == [] and deferred["untrusted"] == {}
+
+
+def test_install_defers_while_codex_runs_instead_of_activating_under_it(home: Path, fake_install, monkeypatch) -> None:
+    """Measured on codex-cli 0.179: a Codex that was open when the installed
+    entry changed fails every plugin hook with "plugin contents changed; hook
+    approval required" until it restarts, whatever the trust table on disk
+    says — so an in-place upgrade reads as installed while nothing runs. A
+    running Codex therefore never sees `plugin add`: the render is staged and
+    the waiter scheduled by default, with no flag, and trust waits for it."""
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
+    registered, spawned = [], []
+    monkeypatch.setattr(cp, "_register", lambda *_args: registered.append(1) or {"status": "ok", "commands": []})
+    monkeypatch.setattr(cp, "_spawn_waiter", lambda _home, version, **kwargs: spawned.append((version, kwargs))
+                        or {"status": "deferred", "pid": 4242, "detail": "d", "log": "log", "state": "s",
+                            "why": kwargs.get("why"), "commands": []})
+    outcome = cp.install(home, vault="/tmp/vault", register=True, trust_hooks=True)
+    assert registered == [] and outcome["activated_while_running"] == []
+    assert outcome["registered"]["status"] == "deferred" and outcome["registered"]["why"] == "running"
+    assert spawned == [(outcome["version"], {"vault": "/tmp/vault", "replace_loose": True,
+                                             "trust_hooks": True, "why": "running"})]
+    assert outcome["trusted"] == [] and outcome["untrusted"] == {}
+    assert outcome["dropped"] == []  # the copy Codex runs is exactly where it was
+
+
+def test_install_still_registers_the_running_version_and_when_told_to_activate_anyway(
+        home: Path, fake_install, monkeypatch) -> None:
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
+    staged = cp.install(home, vault="/tmp/vault", register=False)["version"]
+    (home / "config.toml").write_text(f'[plugins."{ch.PLUGIN_ID}"]\nenabled = true\n', encoding="utf-8")
+    calls, spawned = [], []
+    monkeypatch.setattr(cp, "_register", lambda *_args: calls.append(1) or {"status": "ok", "commands": []})
+    monkeypatch.setattr(cp, "_spawn_waiter", lambda *_args, **_kwargs: spawned.append(1) or {"status": "deferred"})
+    # Codex runs this very version: `plugin add` would change nothing.
+    monkeypatch.setattr(cp, "installed_version", lambda: staged)
+    outcome = cp.install(home, vault="/tmp/vault", register=True)
+    assert calls == [1] and spawned == [] and outcome["activated_while_running"] == []
+    # Another version while Codex runs, taken knowingly: activated, and said so.
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    outcome = cp.install(home, vault="/tmp/vault", register=True, activate_while_running=True)
+    assert calls == [1, 1] and spawned == [] and outcome["activated_while_running"] == [17164]
+
+
+def test_running_codex_says_when_its_hooks_cannot_run(home: Path, monkeypatch) -> None:
+    """The installed entry created after the open Codex started: that process
+    loaded the previous copy's trust, and its plugin hooks fail until it
+    restarts. A Codex started after the entry is fine; no Codex, nothing said."""
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17200, 17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.new")
+    entry = cp.cache_root(home) / "0.1+render.new"
+    entry.mkdir(parents=True)
+    created = cp._entry_created(entry)
+    earlier = (created - timedelta(hours=1)).astimezone()
+    later = (created + timedelta(hours=1)).astimezone()
+    monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: earlier, 17200: later})
+    running = cp.running_codex(home)
+    assert running["pids"] == [17164, 17200] and running["stale"] is True
+    assert running["earliest"] == earlier.isoformat() and "pid 17164" in running["detail"]
+    assert "plugin contents changed; hook approval required" in running["detail"]
+    monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: later, 17200: later})
+    assert cp.running_codex(home)["stale"] is False
+    monkeypatch.setattr(cp, "codex_processes", lambda: [])
+    assert cp.status(home)["running"] == {"pids": [], "started": {}, "earliest": None, "entry": "",
+                                          "entry_created": None, "stale": False, "detail": ""}
+
+
+def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install, monkeypatch, capsys) -> None:
+    from obsidian_wiki import cli
+
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
+    monkeypatch.setattr(cp, "_spawn_waiter", lambda *_args, **_kwargs: {
+        "status": "deferred", "pid": 7, "detail": "a Codex is open", "log": "C:/log", "state": "s", "commands": []})
+    registered = []
+    monkeypatch.setattr(cp, "_register", lambda *_args: registered.append(1) or {"status": "ok", "commands": []})
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 0
+    out = capsys.readouterr().out
+    assert registered == [] and "activation deferred: a Codex is open" in out and "pid 7" in out
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault", "--activate-while-running"]) == 0
+    out = capsys.readouterr().out
+    assert registered == [1] and "WARNING: activated under a running Codex (pid 17164)" in out
+    # status names the open Codex and, when it predates the installed entry, says its hooks cannot run.
+    _install(home)
+    (home / "config.toml").write_text(f'[plugins."{ch.PLUGIN_ID}"]\nenabled = true\n', encoding="utf-8")
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.new")
+    entry = cp.cache_root(home) / "0.1+render.new"
+    entry.mkdir(parents=True)
+    earlier = (cp._entry_created(entry) - timedelta(hours=1)).astimezone()
+    monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: earlier})
+    assert cli.main(["codex-plugin", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "open:     Codex is running (pid 17164" in out
+    assert "hooks:    NOT running in the open Codex" in out and "Quit and reopen Codex" in out
+    monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: (earlier + timedelta(days=2)).astimezone()})
+    assert cli.main(["codex-plugin", "status"]) == 0
+    assert "NOT running" not in capsys.readouterr().out
 
 
 def test_spawn_waiter_starts_the_package_interpreter_without_a_window_or_a_pin(home: Path, monkeypatch) -> None:
@@ -654,7 +767,8 @@ def test_spawn_waiter_starts_the_package_interpreter_without_a_window_or_a_pin(h
     record = json.loads(cp.activation_path(home).read_text(encoding="utf-8"))
     assert {key: record[key] for key in record if key not in ("started",)} == {
         "state": "waiting", "pid": 0, "version": "1+render.abc", "vault": "/tmp/vault",
-        "replace_loose": False, "trust_hooks": True, "codex_home": str(home), "deadline": cp.WAITER_TIMEOUT}
+        "replace_loose": False, "trust_hooks": True, "codex_home": str(home), "deadline": cp.WAITER_TIMEOUT,
+        "why": "running"}
     # A second call for the same render does not start a second waiter.
     record["pid"] = os.getpid()
     cp._write_json(cp.activation_path(home), record)

@@ -19,7 +19,7 @@ import time
 import timeit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -106,6 +106,8 @@ class HookStatus:
     outcome: str = "unknown"
     outcome_error: str = ""
     outcome_at: str = ""
+    outcome_source: str = ""
+    outcome_sources: dict = field(default_factory=dict)
 
 
 def _health_path(home: Optional[Path] = None) -> Path:
@@ -118,8 +120,14 @@ def _safe_error(exc: BaseException) -> str:
 
 
 def _record_outcome(event: str, name: str, vault: Path, outcome: str,
-                    error: str = "", *, home: Optional[Path] = None) -> None:
-    """Record handler health without prompts, transcripts, or vault excerpts."""
+                    error: str = "", *, home: Optional[Path] = None, source: str = "") -> None:
+    """Record handler health without prompts, transcripts, or vault excerpts.
+
+    ``source`` is where a SessionStart came from (``startup``, ``resume``,
+    ``clear``, ``compact``, ``fork``). The last one is kept and each is counted:
+    Codex dispatches SessionStart again after every compaction, and the count is
+    how ``codex-hooks status`` shows that the recap really was re-injected.
+    """
     try:
         path = _health_path(home)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,11 +150,22 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
             if not isinstance(entries, dict):
                 entries = {}
                 vaults[vault_key] = {"handlers": entries}
-            entries[f"{event}:{name or 'handler'}"] = {
+            key = f"{event}:{name or 'handler'}"
+            previous = entries.get(key)
+            sources: dict = {}
+            if isinstance(previous, dict) and isinstance(previous.get("sources"), dict):
+                sources = dict(previous["sources"])
+            if source:
+                sources[source] = int(sources.get(source, 0)) + 1
+            entry = {
                 "outcome": outcome,
                 "error": _safe_error(RuntimeError(error)) if error else "",
                 "at": datetime.now(timezone.utc).isoformat(),
             }
+            if sources:
+                entry["source"] = source or str((previous or {}).get("source") or "")
+                entry["sources"] = sources
+            entries[key] = entry
             temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
             temporary.write_text(json.dumps({
                 "schema": schema,
@@ -762,6 +781,9 @@ def _with_outcomes(entries: list[HookStatus], home: Optional[Path], vault: Path)
                 outcome=str(record.get("outcome") or "unknown"),
                 outcome_error=str(record.get("error") or "")[:240],
                 outcome_at=str(record.get("at") or ""),
+                outcome_source=str(record.get("source") or ""),
+                outcome_sources={str(key): int(count) for key, count in (record.get("sources") or {}).items()
+                                 if isinstance(count, int)},
             )
     return entries
 
@@ -999,7 +1021,10 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
         if args.name != SYNC:
             outcome = "skipped" if not result and (
                 args.name == CAPTURE or args.event == "UserPromptSubmit") else "ok"
-            _record_outcome(args.event, args.name, vault, outcome)
+            # Codex sends `source` with SessionStart (compact after every
+            # compaction); it is the only handler whose origin is worth counting.
+            source = str(payload.get("source") or "") if args.event == "SessionStart" else ""
+            _record_outcome(args.event, args.name, vault, outcome, source=source)
         return 0
     except Exception as exc:
         try:

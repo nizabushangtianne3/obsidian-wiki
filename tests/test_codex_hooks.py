@@ -14,6 +14,15 @@ import pytest
 from obsidian_wiki import codex_hooks as ch
 
 
+@pytest.fixture(autouse=True)
+def no_codex_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`codex-hooks status` asks whether the open Codex can run the plugin's
+    hooks; the suite must not see the machine it runs on."""
+    from obsidian_wiki import codex_plugin
+
+    monkeypatch.setattr(codex_plugin, "codex_processes", lambda: [])
+
+
 @pytest.fixture()
 def home(tmp_path: Path) -> Path:
     return tmp_path / "home with spaces"
@@ -738,6 +747,72 @@ def test_cli_subprocess_failed_outcome_returns_nonzero(home: Path, tmp_path: Pat
                   if entry["event"] == "UserPromptSubmit")
     assert record["outcome"] == "failed"
     assert "local retrieval failed" in record["outcome_error"]
+
+
+def test_session_start_records_where_it_came_from_so_reinjection_after_compaction_is_provable(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Codex dispatches SessionStart again after every compaction with
+    `source: compact` (codex-cli 0.179, measured against a fresh app-server).
+    The handler counts each source, so `status` can show that the recap really
+    was re-injected after a compaction — trusted alone proves nothing."""
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+
+    class Memory:
+        def recap(self, max_words: int) -> str:
+            return "recap"
+
+    monkeypatch.setattr(ch, "_memory", lambda _vault: Memory())
+    for source in ("startup", "compact", "compact"):
+        code, result = _invoke("SessionStart", {"source": source}, vault)
+        assert code == 0 and result["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    # A payload without a source keeps what was counted; it is not a new origin.
+    output = io.StringIO()
+    assert ch.run(["SessionStart", "--vault", str(vault)], stdin=io.StringIO("not json"), stdout=output) == 0
+    record = ch._health(home, vault)["SessionStart:handler"]
+    assert record["sources"] == {"startup": 1, "compact": 2} and record["source"] == "compact"
+    entry = next(entry for entry in ch.status(home, runtime={"available": False}) if entry.event == "SessionStart")
+    shown = ch._with_outcomes([entry], home, vault)[0]
+    assert shown.outcome == "ok" and shown.outcome_source == "compact"
+    assert shown.outcome_sources == {"startup": 1, "compact": 2}
+
+
+def test_cli_hooks_status_says_when_the_open_codex_cannot_run_the_plugin_hooks(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    """Trusted on disk, dead in the open Codex: that process judges plugin
+    hooks by the trust it loaded at its own start, and a copy installed later
+    fails there until it restarts. The status line is where the contradiction
+    has to show, and it costs the exit code."""
+    from argparse import Namespace
+
+    from obsidian_wiki import codex_plugin
+    from obsidian_wiki.cli import cmd_codex_hooks
+
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    entries = [replace(entry, key=f"{ch.PLUGIN_ID}:hooks/hooks.json:{entry.event.lower()}:0:0", trust_status="trusted")
+               for entry in ch.status(home, runtime={"available": False})]
+    monkeypatch.setattr(ch, "status", lambda *_args, **_kwargs: entries)
+    for entry in entries:
+        ch._record_outcome(entry.event, "" if entry.event != "Stop" else entry.name, vault, "ok")
+    _codex_config(home, "mcp_optional_startup_grace_ms = 0\n" + _WIKI_MCP_TABLE)
+    stale = {"pids": [17164], "stale": True,
+             "detail": "the open Codex (pid 17164) loaded an earlier copy"}
+    monkeypatch.setattr(codex_plugin, "running_codex", lambda *_args, **_kwargs: stale)
+    args = Namespace(hooks_action="status", json=False, pretty=False, vault="")
+    assert cmd_codex_hooks(args) == 1
+    out = capsys.readouterr().out
+    assert out.count("-- ") == 4 and out.count("NOT running in the open Codex") == 4
+    assert "Quit and reopen Codex" in out
+    json_args = Namespace(hooks_action="status", json=True, pretty=False, vault="")
+    assert cmd_codex_hooks(json_args) == 1
+    assert json.loads(capsys.readouterr().out)["open_codex"] == stale
+    monkeypatch.setattr(codex_plugin, "running_codex", lambda *_args, **_kwargs: {**stale, "stale": False})
+    assert cmd_codex_hooks(args) == 0
+    assert "NOT running" not in capsys.readouterr().out
 
 
 def test_setup_codex_pins_vault_without_installing_claude_hooks(home: Path, tmp_path: Path) -> None:

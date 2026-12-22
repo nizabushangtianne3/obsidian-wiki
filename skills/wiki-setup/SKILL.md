@@ -350,42 +350,39 @@ children to `python -m obsidian_wiki.<module>` on the interpreter recorded in
 `plugin.local.json` (the launchers export `OBSIDIAN_WIKI_PYTHON`), the same
 command as the loose layout; the git merge driver is built the same way and
 must not name a cache entry, since git keeps it in the vault's config. (2)
-Upgrading in place renames the cache entry, which Windows refuses while a
-running session's MCP server has it as its working directory (`os error 5`),
-so the manifest version carries a digest of the render
-(`<version>+…render.<digest>`) and each render installs beside the live one;
-an unchanged re-render is skipped when Codex reports it runs that version.
-That alone is not enough (met 2026-12-23 00:24: `failed to activate updated
-plugin cache version … while …render.d59e… remains active`, then `failed to
-back up plugin cache entry: os error 5`): Codex still backs the installed
-entry up by renaming it, and whichever entry a live process holds as its
-working directory refuses. Root fix: the MCP launcher `os.chdir`s to the
-system temp dir right after bootstrapping (nothing in the server reads a
-relative path), so the server no longer pins its own cache entry; a session
-started on an older launcher keeps its pin until Codex restarts, and
-`install` reports that with the restart-and-re-run hint — or, given
-`--when-codex-exits`, starts `python -m obsidian_wiki.codex_plugin_waiter`
-detached and without a window: it polls every 5 s until no `codex.exe`
-process is left (`tasklist /FO CSV`, exact image name — the sandbox service
-and the computer-use helper do not count) and no cache entry is held, needs
-two such polls in a row, then re-runs `install` with the same flags
-(`--trust-hooks` included, since the hashes belong to the render that ends up
-installed) and records the outcome in `$CODEX_HOME/obsidian-wiki-plugin-activation.json`
-with a log beside it: `codex-plugin status` shows it as `pending:` while it
-waits and as `last:` afterwards; `uninstall` withdraws it. Met on the first
-real upgrade (2026-12-23): the desktop app's app-server (`ChatGPT.exe` →
-`codex.exe app-server` → `python ./scripts/mcp_server.py`) kept the 23:31
-entry as its cwd for as long as the app stayed open, so the 00:24 and 00:33
-installs both failed and the owner was asked to quit Codex — the step nobody
-is at the keyboard for. Check which entry is pinned by opening each cache dir
-with `DELETE` access via `CreateFileW(..., FILE_FLAG_BACKUP_SEMANTICS)`: error
-32 = held. Not every held entry blocks, though: Codex empties the entry it
-replaces before deleting the directory, and only the delete can fail — the
-empty shell it leaves still answers 32 although it serves nobody (02:29 the
-same day: the 23:31 entry was such a shell, held by the app-server's MCP
-server, and `plugin add` went through; a pin only stops the rename of the
-entry Codex actually backs up). `install` drops empty entries once nothing
-holds them, so a shell stops reading like the blocker.
+Never activate a new render under a running Codex. Codex judges the plugin's
+hooks by the trust it loaded at its own start: measured on codex-cli 0.179
+against a fresh app-server, the moment the installed entry changes, every
+plugin hook in a Codex that was already open fails with `plugin contents
+changed; hook approval required` until it restarts — with an unchanged and
+with a changed hook declaration, whatever `trust_plugin_hooks` wrote afterwards.
+That is the real reason an upgrade can read as installed (`codex plugin list`
+shows the version, `hooks/list` says trusted) while no hook runs; hook runs
+recorded by a `codex exec` probe are easily mistaken for the desktop app's. So
+`install` samples `codex_processes()` first and, while any `codex` is open,
+renders and schedules `python -m obsidian_wiki.codex_plugin_waiter` detached
+and without a window instead of running `plugin add`; `--when-codex-exits`
+remains only for the case the process list missed but `plugin add` found the
+entry held, and `--activate-while-running` takes the dead hooks knowingly.
+The waiter blocks on the running processes' handles (`wait_for_processes`,
+`WaitForMultipleObjects`) so it acts the moment Codex is gone, re-scans every
+5 s, needs two quiet polls a second apart, then re-runs `install` with the
+same flags (`--trust-hooks` included, since the hashes belong to the render
+that ends up installed) and records the outcome in
+`$CODEX_HOME/obsidian-wiki-plugin-activation.json` with a log beside it:
+`codex-plugin status` shows it as `pending:` while it waits and as `last:`
+afterwards; `uninstall` withdraws it. The older pin failure (`os error 5`,
+`remains active`) came from Codex renaming the installed entry while a process
+held it as its working directory; the MCP launcher now `os.chdir`s to the
+system temp dir right after bootstrapping, and the waiter still waits out
+entries held by sessions started on an older launcher. Not every held entry
+blocks: Codex empties the entry it replaces before deleting the directory, and
+the empty shell it leaves still answers 32 to the `DELETE` probe although it
+serves nobody; `install` drops empty entries once nothing holds them.
+`running_codex()` names the stale state from outside: an installed entry
+created after the earliest running Codex started means that Codex cannot run
+the plugin's hooks, and both status commands say so — `codex-hooks status`
+fails then even though every hook reads trusted. Only a restart fixes it.
 
 A third failure showed up on the first night of real use: the hooks were
 rendered with `python ./scripts/hook.py`. That passes a test run from the

@@ -88,6 +88,23 @@ def test_waiter_waits_again_when_codex_is_relaunched_before_the_install_lands(tm
     assert record["state"] == "done" and record["attempt"] == 2
 
 
+def test_waiter_blocks_on_the_running_processes_and_keeps_the_quiet_gap_short(tmp_path: Path) -> None:
+    """While Codex runs the waiter waits on the processes themselves — Windows
+    signals a handle the moment one exits — instead of ticking, and the quiet
+    polls are a second apart: a desktop app reopened within seconds must not
+    come back on the old copy because the activation was still sleeping."""
+    state = tmp_path / "activation.json"
+    state.write_text(json.dumps(_record(tmp_path)), encoding="utf-8")
+    world = World([([17164], {}), ([17164], {}), ([], {}), ([], {})])
+    slept, blocked = [], []
+    code = waiter.run(state, processes=world.processes, pinned=world.pinned, sleep=slept.append,
+                      clock=_clock(), install=lambda *_args, **_kwargs: _outcome("ok"),
+                      log=lambda _line: None, block=lambda pids, seconds: blocked.append((pids, seconds)))
+    assert code == 0
+    assert blocked == [([17164], waiter.POLL_SECONDS)] * 2
+    assert slept == [waiter.QUIET_POLL_SECONDS]  # the second quiet poll returns before sleeping
+
+
 def test_waiter_gives_up_at_the_deadline_without_touching_the_plugin(tmp_path: Path) -> None:
     state = tmp_path / "activation.json"
     state.write_text(json.dumps(_record(tmp_path, deadline=5)), encoding="utf-8")

@@ -1,19 +1,21 @@
-"""Finish a plugin upgrade that a running Codex kept from activating.
+"""Activate a plugin render once Codex has completely quit.
 
-``codex plugin add`` backs the installed cache entry up by renaming it, and on
-Windows that rename fails while a process has the directory as its working
-directory — the app-server's MCP server does, for as long as the desktop app
-stays open. Activating by force is worse: the entry about to be renamed is the
-``${PLUGIN_ROOT}`` every open chat resolves its hook commands in, so each next
-prompt would be blocked. The one safe moment is after Codex has completely
-quit, which is usually the moment nobody is at the keyboard to run a command.
+The one safe moment to activate a plugin is after Codex has completely quit,
+which is usually the moment nobody is at the keyboard to run a command.
 
-So ``codex-plugin install --when-codex-exits`` starts this process detached and
-without a window; it waits for that moment and then runs the same install
-again. It keeps no plugin directory as its own working directory, writes what
-it is doing into the JSON record it was started with (``codex-plugin status``
-reads that), and never acts on a schedule that was cancelled or already
-finished while it waited.
+So ``codex-plugin install`` starts this process detached and without a
+window whenever Codex is running; it waits for that moment and then runs the
+same install again. It keeps no plugin directory as its own working directory,
+writes what it is doing into the JSON record it was started with
+(``codex-plugin status`` reads that), and never acts on a schedule that was
+cancelled or already finished while it waited.
+
+Why nothing activates under a running Codex: it judges the plugin's hooks by
+the trust it loaded at its own start, so a copy installed later fails every
+hook there with "plugin contents changed; hook approval required" until it
+restarts (measured on codex-cli 0.179, with an unchanged and with a changed
+hook declaration). The rename of an entry a process holds as its working
+directory, which Windows refuses, is the older reason.
 """
 
 from __future__ import annotations
@@ -30,10 +32,15 @@ from typing import Callable, Optional
 
 from obsidian_wiki import codex_plugin as plugin
 
+# How long one blocking wait on the running processes may last before the
+# waiter looks again for a Codex that started meanwhile.
 POLL_SECONDS = 5.0
+# The gap between the polls that must all be quiet. Short on purpose: a desktop
+# app reopened within a few seconds would otherwise come back on the old copy.
+QUIET_POLL_SECONDS = 1.0
 # Polls in a row with no Codex process and no pinned entry before acting: the
-# app-server goes first and the desktop app a moment later, and the MCP server
-# it started releases its working directory only once its stdin closes.
+# app-server goes first and the desktop app a moment later, and a cache entry
+# is released only once the process holding it is gone.
 QUIET_POLLS = 2
 # Codex may be relaunched in the seconds between quitting and the install
 # reaching `plugin add`; each round then simply waits for the next quit.
@@ -68,11 +75,14 @@ def wait_for_codex_to_quit(record: dict, *, processes: Callable[[], list],
                            sleep: Callable[[float], None], clock: Callable[[], float],
                            report: Callable[[str], None] = lambda _text: None,
                            still_scheduled: Callable[[], bool] = lambda: True,
+                           block: Optional[Callable[[list, float], None]] = None,
                            quiet_polls: int = QUIET_POLLS) -> str:
     """Block until no Codex process is left and no installed entry is pinned.
 
     Returns ``"quit"`` when that moment came, ``"expired"`` at the record's
     deadline, or ``"cancelled"`` when the schedule was withdrawn meanwhile.
+    ``block`` waits on the running processes themselves, so their exit is seen
+    at once; without it the loop sleeps ``POLL_SECONDS`` per round.
     """
     deadline_at = clock() + float(record.get("deadline") or plugin.WAITER_TIMEOUT)
     quiet, last = 0, None
@@ -92,13 +102,17 @@ def wait_for_codex_to_quit(record: dict, *, processes: Callable[[], list],
             report(text)
         if clock() >= deadline_at:
             return "expired"
-        sleep(POLL_SECONDS)
+        if running and block is not None:
+            block(running, POLL_SECONDS)
+        else:
+            sleep(POLL_SECONDS if running else QUIET_POLL_SECONDS)
 
 
 def run(state_path: Path, *, processes: Callable[[], list] = plugin.codex_processes,
         pinned: Callable[[Path], dict] = plugin.pinned_entries,
         sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-        install: Callable[..., dict] = plugin.install, log: Callable[[str], None] = print) -> int:
+        install: Callable[..., dict] = plugin.install, log: Callable[[str], None] = print,
+        block: Optional[Callable[[list, float], None]] = None) -> int:
     """Wait out the running Codex, then install; say how it went in the record."""
     try:
         record = _load(state_path)
@@ -125,7 +139,8 @@ def run(state_path: Path, *, processes: Callable[[], list] = plugin.codex_proces
     log(f"{_stamp()} waiting for Codex to quit before activating v{version}")
     for attempt in range(1, ATTEMPTS + 1):
         reason = wait_for_codex_to_quit(record, processes=processes, pinned=pinned, sleep=sleep,
-                                        clock=clock, report=report, still_scheduled=still_scheduled)
+                                        clock=clock, report=report, still_scheduled=still_scheduled,
+                                        block=block)
         if reason != "quit":
             if reason == "expired":
                 record.update(state="expired", finished=_stamp(),
@@ -177,7 +192,8 @@ def main(argv: Optional[list] = None) -> int:
     # Never hold a plugin directory as the cwd: that is the pin this process waits out.
     os.chdir(tempfile.gettempdir())
     try:
-        return run(Path(arguments.state), log=lambda text: print(text, flush=True))
+        return run(Path(arguments.state), log=lambda text: print(text, flush=True),
+                   block=plugin.wait_for_processes)
     except Exception as exc:
         print(f"{_stamp()} activation crashed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return 1
