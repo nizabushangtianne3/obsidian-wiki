@@ -939,6 +939,108 @@ def stale_mcp(codex_home: Optional[Path] = None) -> dict:
     return running
 
 
+RESTART_HINT = "Quit and reopen Codex; an install cannot fix it"
+
+
+def _failed_handlers(codex_home: Optional[Path], vault: Optional[Path]) -> list[tuple[str, str]]:
+    """``(handler, error)`` for handlers whose last run failed or never finished."""
+    from obsidian_wiki import codex_hooks
+
+    if vault is None:
+        return []
+    failed: list[tuple[str, str]] = []
+    for key, record in codex_hooks._health(codex_home, vault).items():
+        if not isinstance(record, dict):
+            continue
+        outcome = str(record.get("outcome") or "")
+        if outcome == "failed":
+            failed.append((key.replace(":", " "), str(record.get("error") or "")))
+        elif key == "Stop:sync" and outcome == "running":
+            try:
+                started = datetime.fromisoformat(str(record.get("at") or "").replace("Z", "+00:00"))
+                age = (datetime.now(timezone.utc) - started).total_seconds()
+            except ValueError:
+                continue
+            if age > codex_hooks.SYNC_RUNNING_STALE_AFTER:
+                failed.append(("Stop sync", "started and did not finish within 15 minutes"))
+    return failed
+
+
+def doctor_checks(codex_home: Optional[Path] = None, vault: Optional[Path] = None) -> list[dict[str, str]]:
+    """What `doctor` says about the Codex integration as it runs right now.
+
+    Nothing when the plugin is not rendered: a machine that never installed
+    it gains no line, let alone a warning. Otherwise two doctor-shaped lines.
+
+    ``codex-plugin`` — whether the installed plugin's hooks can run: `warn`
+    when it is rendered but not enabled, when the open Codex loaded an earlier
+    copy (``running_codex``), or when a handler's last run failed; `pass`
+    otherwise. A deferred activation is named either way: "installed, waiting
+    for Codex to quit" is what explains hooks that are not running.
+
+    ``codex-plugin-mcp`` — whether the running MCP server answers with the
+    installed package (``stale_mcp``): `warn` when it predates the last write,
+    `pass` otherwise. No listed server while Codex is open is `info`, not
+    `pass`: the process listing is empty wherever the OS will not say (macOS
+    has no ``/proc``), so "absent" and "unknown" look the same from here.
+
+    `codex-plugin status` and `codex-hooks status` said all of this first. On
+    the night of 12-22 both would have, for hours, while `doctor` passed:
+    nobody runs three commands when the first one says the install is healthy.
+    """
+    state = status(codex_home)
+    if not state["rendered"]:
+        return []
+    running: dict = state["running"]
+    problems: list[str] = []
+    hints: list[str] = []
+    if not state["enabled"]:
+        problems.append("rendered but not enabled in Codex's config.toml")
+        hints.append("enable it in /plugins, or reinstall with: "
+                     "obsidian-wiki codex-plugin install --vault <path> --trust-hooks")
+    if running.get("stale"):
+        problems.append(str(running.get("detail") or ""))
+        hints.append(f"{RESTART_HINT} (see: obsidian-wiki codex-plugin status)")
+    failed = _failed_handlers(codex_home, vault)
+    problems += [f"the last {name} run failed: {error}" for name, error in failed]
+    if failed:
+        hints.append("run: obsidian-wiki codex-hooks status")
+
+    entry = str(running.get("entry") or "")
+    if problems:
+        detail = "; ".join(problems)
+    elif running.get("pids"):
+        detail = (f"v{entry} runs in the open Codex" if entry else "the installed copy runs in the open Codex")
+        detail += f" (pid {', '.join(map(str, running['pids']))})"
+    else:
+        detail = f"v{state['version']} is installed; no Codex is open"
+    pending = state.get("pending")
+    if pending:
+        detail += (f"; v{pending.get('version', '')} activates once Codex has completely quit"
+                   f" ({pending.get('waiting_for') or 'waiting'})")
+    plugin_line = {"name": "codex-plugin", "status": "warn" if problems else "pass",
+                   "detail": detail, "hint": " — ".join(dict.fromkeys(hints))}
+
+    server: dict = state["mcp"]
+    if server.get("stale"):
+        mcp_line = {"name": "codex-plugin-mcp", "status": "warn",
+                    "detail": str(server.get("detail") or ""), "hint": RESTART_HINT}
+    elif server.get("pids"):
+        mcp_line = {"name": "codex-plugin-mcp", "status": "pass",
+                    "detail": "the MCP server (pid "
+                              f"{', '.join(map(str, server['pids']))}) answers with the installed package",
+                    "hint": ""}
+    elif running.get("pids"):
+        mcp_line = {"name": "codex-plugin-mcp", "status": "info",
+                    "detail": "Codex is open but no wiki-memory MCP server is listed — it may have been "
+                              "left out of the session, or the OS does not list it",
+                    "hint": "see: obsidian-wiki codex-hooks status"}
+    else:
+        mcp_line = {"name": "codex-plugin-mcp", "status": "pass",
+                    "detail": "no Codex is open; the MCP server starts with it", "hint": ""}
+    return [plugin_line, mcp_line]
+
+
 def wait_for_processes(pids: list[int], seconds: float) -> None:
     """Block until one of these processes exits or ``seconds`` pass.
 

@@ -385,7 +385,9 @@ the plugin's hooks, and both status commands say so — `codex-hooks status`
 fails then even though every hook reads trusted. `stale_mcp()` judges the MCP
 server the same way: it imports the package once, so one started before the
 package was last written answers with the code loaded then (`mcp: … STALE` in
-`codex-plugin status`, a failing `-- MCP stale` line in `codex-hooks status`).
+`codex-plugin status`, a failing `-- MCP stale` line in `codex-hooks status`),
+and `doctor` reports both under `codex-plugin` / `codex-plugin-mcp` — it is
+the command a person runs first, and it used to pass through all of this.
 Only a restart fixes either.
 
 A third failure showed up on the first night of real use: the hooks were

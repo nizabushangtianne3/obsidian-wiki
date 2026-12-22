@@ -1350,6 +1350,23 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
                     hint="run: obsidian-wiki codex-hooks status",
                 )
 
+            # The plugin is the third door into Codex, and the one that can
+            # be installed, enabled and trusted while nothing runs: an open
+            # Codex judges its hooks by the trust it loaded at its own start,
+            # and its MCP server answers with the code it imported then. Both
+            # status commands say so; doctor said `pass` through a night of it.
+            try:
+                from obsidian_wiki import codex_plugin as _cp
+
+                for check in _cp.doctor_checks(vault=vault):
+                    _doctor_add(checks, **check)
+            except Exception as exc:
+                _doctor_add(
+                    checks, name="codex-plugin", status="warn",
+                    detail=f"could not inspect the Codex plugin: {exc}",
+                    hint="run: obsidian-wiki codex-plugin status",
+                )
+
             # What the SessionStart hook costs every session, so a growing
             # profile or thread list shows up before it crowds the context.
             try:

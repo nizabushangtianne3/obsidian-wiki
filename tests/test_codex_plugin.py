@@ -1089,3 +1089,136 @@ def test_children_of_a_launcher_process_reach_the_package(tmp_path: Path) -> Non
     import obsidian_wiki
 
     assert obsidian_wiki.__version__ in version, version
+
+
+def _enabled(home: Path, *, enabled: bool = True) -> None:
+    (home / "config.toml").write_text(
+        f'[plugins."{ch.PLUGIN_ID}"]\nenabled = {str(enabled).lower()}\n', encoding="utf-8")
+
+
+def _running(*, stale: bool = False, pids=(6820,)) -> dict:
+    return {"pids": list(pids), "started": {}, "earliest": None, "entry": "0.1+render.running",
+            "entry_created": None, "stale": stale,
+            "detail": "the open Codex (pid 6820) loaded an earlier copy" if stale else ""}
+
+
+def _server(*, stale: bool = False, pids=(17080,)) -> dict:
+    return {"pids": list(pids), "started": {}, "package_written": None, "stale": stale,
+            "detail": "the MCP server (pid 17080) imported the package before it was last written" if stale else ""}
+
+
+def _quiet(monkeypatch, running: dict, server: dict, health: dict | None = None, pending: dict | None = None) -> None:
+    monkeypatch.setattr(cp, "running_codex", lambda *_args, **_kwargs: running)
+    monkeypatch.setattr(cp, "stale_mcp", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(cp, "activation_state", lambda *_args, **_kwargs: pending)
+    monkeypatch.setattr(ch, "_health", lambda *_args, **_kwargs: health or {})
+
+
+def test_doctor_says_nothing_without_a_rendered_plugin(home: Path) -> None:
+    """A machine that never installed the plugin gains no doctor line at all."""
+    assert cp.doctor_checks(home, vault=None) == []
+
+
+def test_doctor_passes_when_the_plugin_runs_the_installed_copy(home: Path, fake_install, monkeypatch) -> None:
+    _install(home)
+    _enabled(home)
+    _quiet(monkeypatch, _running(), _server())
+
+    plugin, server = cp.doctor_checks(home, vault=None)
+
+    assert plugin == {"name": "codex-plugin", "status": "pass",
+                      "detail": "v0.1+render.running runs in the open Codex (pid 6820)", "hint": ""}
+    assert server["name"] == "codex-plugin-mcp" and server["status"] == "pass" and "pid 17080" in server["detail"]
+
+
+def test_doctor_names_a_deferred_activation_without_calling_it_a_fault(home: Path, fake_install, monkeypatch) -> None:
+    """"Installed, waiting for Codex to quit" explains hooks that are not
+    running; it is not itself a fault."""
+    _install(home)
+    _enabled(home)
+    _quiet(monkeypatch, _running(), _server(),
+           pending={"state": "waiting", "version": "0.1+render.next", "waiting_for": "codex pid 6820"})
+
+    plugin, _ = cp.doctor_checks(home, vault=None)
+
+    assert plugin["status"] == "pass"
+    assert "v0.1+render.next activates once Codex has completely quit (codex pid 6820)" in plugin["detail"]
+
+
+def test_doctor_warns_when_the_open_codex_cannot_run_the_hooks(home: Path, fake_install, monkeypatch) -> None:
+    """The night of 12-22: installed, enabled, trusted, and every plugin hook
+    in the open Codex failing. `codex-hooks status` said so; doctor passed."""
+    _install(home)
+    _enabled(home)
+    _quiet(monkeypatch, _running(stale=True), _server())
+
+    plugin, server = cp.doctor_checks(home, vault=None)
+
+    assert plugin["status"] == "warn" and "loaded an earlier copy" in plugin["detail"]
+    assert plugin["hint"] == f"{cp.RESTART_HINT} (see: obsidian-wiki codex-plugin status)"
+    assert server["status"] == "pass", "one fault is named once"
+
+
+def test_doctor_warns_about_a_stale_mcp_server_and_failed_handlers(
+        home: Path, fake_install, monkeypatch, tmp_path: Path) -> None:
+    from datetime import timezone
+
+    _install(home)
+    _enabled(home)
+    stale_sync = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    _quiet(monkeypatch, _running(), _server(stale=True), health={
+        "Stop:capture": {"outcome": "recorded", "source": "transcript"},
+        "Stop:sync": {"outcome": "running", "at": stale_sync},
+        "UserPromptSubmit:handler": {"outcome": "failed", "error": "local retrieval failed"},
+    })
+
+    plugin, server = cp.doctor_checks(home, vault=tmp_path)  # the handler records are per vault
+
+    assert plugin["status"] == "warn"
+    assert "the last UserPromptSubmit handler run failed: local retrieval failed" in plugin["detail"]
+    assert "the last Stop sync run failed: started and did not finish within 15 minutes" in plugin["detail"]
+    assert "obsidian-wiki codex-hooks status" in plugin["hint"]
+    assert server["status"] == "warn" and server["hint"] == cp.RESTART_HINT
+    assert "imported the package" in server["detail"]
+
+
+def test_doctor_warns_when_the_plugin_is_rendered_but_disabled(home: Path, fake_install, monkeypatch) -> None:
+    _install(home)
+    _enabled(home, enabled=False)
+    _quiet(monkeypatch, _running(pids=()), _server(pids=()))
+
+    plugin, server = cp.doctor_checks(home, vault=None)
+
+    assert plugin["status"] == "warn" and "not enabled" in plugin["detail"] and "/plugins" in plugin["hint"]
+    assert server["status"] == "pass" and "no Codex is open" in server["detail"]
+
+
+def test_doctor_does_not_call_an_unlisted_server_present(home: Path, fake_install, monkeypatch) -> None:
+    """Where the OS will not list processes, "absent" and "unknown" look the
+    same; that is `info`, not a pass and not a warning."""
+    _install(home)
+    _enabled(home)
+    _quiet(monkeypatch, _running(), _server(pids=()))
+
+    _, server = cp.doctor_checks(home, vault=None)
+
+    assert server["status"] == "info" and "no wiki-memory MCP server is listed" in server["detail"]
+
+
+def test_doctor_command_carries_the_plugin_lines(home: Path, monkeypatch, tmp_path: Path) -> None:
+    from obsidian_wiki import cli
+
+    line = {"name": "codex-plugin", "status": "warn", "detail": "hooks are not running", "hint": "restart"}
+    seen = []
+    monkeypatch.setattr(cp, "doctor_checks", lambda **kwargs: seen.append(kwargs) or [line])
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / ".manifest.json").write_text('{"sources": {}}', encoding="utf-8")
+
+    report = cli.run_doctor(vault_override=str(vault))
+
+    # The other lines depend on the machine; this one must be there, about
+    # this vault, and counted by the headline like any other warning.
+    assert line in report["checks"]
+    assert seen == [{"vault": vault}]
+    assert cli._doctor_status(report["checks"]) in {"warn", "fail"}
