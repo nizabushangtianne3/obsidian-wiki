@@ -1567,13 +1567,43 @@ def test_search_result_keeps_every_key_the_builder_emits(client, tmp_path):
     )
     raw = graphrag.query(tmp_path, "gateway routing", top_n=3)
     model = SearchResult.model_validate(raw)
-    assert set(model.model_dump()) == set(raw), (
+    # `explain` is the one key the builder emits only when asked; the server
+    # fills it with null so the reply keeps one shape.
+    assert set(model.model_dump()) == set(raw) | {"explain"}, (
         f"SearchResult drops keys the builder emits: {sorted(set(raw) - set(model.model_dump()))}"
     )
+    explained = graphrag.query(tmp_path, "gateway routing", top_n=3, explain=True)
+    assert set(SearchResult.model_validate(explained).model_dump()) == set(explained)
     # The two fields this test was written for: `graph` must survive when the
     # structural answer exists, and `stats` must survive always.
     assert model.stats == raw["stats"]
     assert model.graph == raw["graph"]
+
+
+def test_search_explains_itself_only_when_asked(client, tmp_path):
+    """`explain` / `explain_page` reach the agent through the HTTP route and the
+    MCP tool alike — the trace of this very search, not a reconstruction.
+    Unasked, the field is null and the reply has the shape it always had."""
+    client.post("/v1/pages", json={
+        "title": "Vector Clocks", "category": "concepts",
+        "summary": "Ordering events without a global clock.", "tags": ["distributed-systems"],
+        "content": "Vector clocks track causality across replicas.",
+    })
+    plain = client.get("/v1/search", params={"q": "vector clocks"}).json()
+    assert plain["explain"] is None
+    assert plain["should_read"] == ["concepts/vector-clocks.md"]
+
+    explained = client.get("/v1/search", params={"q": "vector clocks", "explain": "true"}).json()
+    assert set(explained) == set(plain)
+    assert {k: v for k, v in explained.items() if k != "explain"} == {
+        k: v for k, v in plain.items() if k != "explain"}
+    trace = explained["explain"]
+    assert trace["terms"]["used"] and trace["gates"]["terms_required"] == 2
+    assert [row["page"] for row in trace["ranking"]["rows"]]
+
+    page = client.get("/v1/search", params={"q": "vector clocks", "explain_page": plain["should_read"][0]}).json()
+    assert page["explain"]["page"]["verdict"] == "read"
+    assert page["should_read"] == plain["should_read"], "asking why must not change the answer"
 
 
 def test_search_answer_type_description_names_every_value_the_classifier_returns(client):

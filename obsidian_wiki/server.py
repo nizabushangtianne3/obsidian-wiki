@@ -152,17 +152,35 @@ class SearchResult(BaseModel):
         description="How the search ran: `indexed_pages` and the `query_terms` actually matched. "
                     "Empty `query_terms` means the query tokenised to nothing — rephrase rather than widen.",
     )
+    explain: dict[str, Any] | None = Field(
+        default=None,
+        description="Present only when `explain` or `explain_page` was asked for: the trace of this very "
+                    "search — `terms` actually matched (dropped stop words included), `scope`, `ranking` with "
+                    "each page's per-term hits, score and outcome, the `gates` behind `should_read`, `reading`, "
+                    "and `page` for `explain_page`. Null otherwise.",
+    )
 
 
 def search(
     q: Annotated[str, Field(description="The question or topic. Lexical, so use the words a page would use.")],
     limit: Annotated[int, Field(description="How many candidates to return.")] = 8,
     path_prefix: Annotated[str, Field(description="Restrict to one folder, e.g. `projects/acme`. The reply's `scope.searched` tells you whether anything was there.")] = "",
+    explain: Annotated[bool, Field(
+        description="Also return `explain`, the trace of this very search: the terms actually matched (dropped "
+                    "stop words included), the scope, each page's per-term hits, score and outcome, the gates "
+                    "behind `should_read`, and the reading list. Recorded by the same computation that made the "
+                    "answer. Ask for it when a miss or a rank surprises you — before rewriting a summary or "
+                    "changing structure.")] = False,
+    explain_page: Annotated[str, Field(
+        description="Explain one page instead: why PATH is or is not in `should_read` for this query — not "
+                    "indexed, historical, out of scope, no match, cut, not read or read — in `explain.page`. "
+                    "Implies `explain`.")] = "",
 ) -> SearchResult:
     """Search the wiki, optionally inside one folder; the reply's `scope` says what was searched."""
-    return SearchResult.model_validate(
-        graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix)
-    )
+    raw = graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix,
+                      explain=explain or bool(explain_page), explain_page=explain_page)
+    raw.setdefault("explain", None)  # the one key the builder emits only on request
+    return SearchResult.model_validate(raw)
 
 
 def read_page(path: str) -> dict[str, Any]:
@@ -1066,10 +1084,11 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/v1/search", dependencies=[Depends(require_key)])
-def http_search(q: str, limit: int = 8, path_prefix: str = "") -> dict[str, Any]:
+def http_search(q: str, limit: int = 8, path_prefix: str = "", explain: bool = False,
+                explain_page: str = "") -> dict[str, Any]:
     # `search` returns a model so MCP can publish an output schema; HTTP wants the
     # plain object. Same data, two transports.
-    return search(q, limit, path_prefix).model_dump()
+    return search(q, limit, path_prefix, explain=explain, explain_page=explain_page).model_dump()
 
 
 @app.get("/v1/pages/{path:path}", dependencies=[Depends(require_key)])
