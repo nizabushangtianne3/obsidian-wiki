@@ -179,6 +179,24 @@ same command the loose layout uses — the base interpreter Codex started them
 on cannot import the package at all, and a plugin cache entry is the wrong
 thing to leave in the vault's git config.
 
+`--when-codex-exits` turns that restart-and-re-run into something nobody has
+to be present for. When `plugin add` fails because a running Codex pins the
+installed entry, `install` starts a detached process with no window
+(`python -m obsidian_wiki.codex_plugin_waiter`) that waits until no `codex`
+process is left (the desktop app's `app-server`, CLI chats — by exact image
+name, so the sandbox service does not count) and no cache entry is held (the
+same `DELETE`-access probe, error 32), needs two such polls in a row, and then
+runs the same `install` again with the same flags — `--trust-hooks` included,
+since the hashes belong to the render that ends up installed. It records what
+it is doing in `$CODEX_HOME/obsidian-wiki-plugin-activation.json` and a log of
+the same name beside it; `codex-plugin status` shows a schedule as `pending:`
+and its outcome afterwards as `last:` (`done`, `failed`, `expired` after a
+week, `cancelled`, or `lost` when the waiter died without a word). `uninstall`
+withdraws a pending schedule, and an `install` that activates the render
+itself closes it. Activating by force while Codex runs is never an option: the
+entry about to be renamed is the `${PLUGIN_ROOT}` of every open chat, whose
+next prompt would then be blocked.
+
 Plugin hooks are non-managed hooks: open `/hooks` in Codex once and trust the
 four new entries, exactly as for the loose layout — or pass `--trust-hooks` to
 `install`, which records the same trust the review does (keyed by the `key`

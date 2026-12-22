@@ -32,15 +32,18 @@ rather than fail later with an unrelated import error.
 from __future__ import annotations
 
 import hashlib
+import csv
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from obsidian_wiki._proc import no_window_flags, package_python
+from obsidian_wiki._proc import PYTHON_ENV, no_window_flags, package_python
 from obsidian_wiki.codex_hooks import PLUGIN_ID
 
 PLUGIN_NAME = "obsidian-wiki"
@@ -49,6 +52,14 @@ MARKETPLACE_DIRNAME = f"{MARKETPLACE_NAME}-marketplace"
 MANIFEST_DIR = ".codex-plugin"
 LOCAL_FILENAME = "plugin.local.json"
 MCP_SERVER_NAME = "wiki-memory"
+# What the deferred activation is doing, for `codex-plugin status` to show.
+ACTIVATION_FILENAME = "obsidian-wiki-plugin-activation.json"
+# The module started detached to finish an upgrade a running Codex kept back.
+WAITER_MODULE = "obsidian_wiki.codex_plugin_waiter"
+# How long that process waits for Codex to quit before it gives up.
+WAITER_TIMEOUT = 7 * 24 * 3600
+# What `codex plugin add` says when a process holds the installed copy.
+LOCK_FAILURES = ("remains active", "failed to back up plugin cache entry")
 # The bare executable Codex may start for a plugin. Resolved through PATH, so
 # the launcher checks that this interpreter can load the venv's libraries.
 BARE_PYTHON = "python"
@@ -573,6 +584,187 @@ def installed_version() -> str:
     return ""
 
 
+def activation_path(codex_home: Optional[Path] = None) -> Path:
+    """The record a deferred activation writes and ``codex-plugin status`` reads."""
+    return _home(codex_home) / ACTIVATION_FILENAME
+
+
+def cache_root(codex_home: Optional[Path] = None) -> Path:
+    """Where ``codex plugin add`` keeps the installed copies of the plugin."""
+    return _home(codex_home) / "plugins" / "cache" / MARKETPLACE_NAME / PLUGIN_NAME
+
+
+def pinned_entries(codex_home: Optional[Path] = None) -> dict[str, int]:
+    """Installed cache entries a process holds as its working directory, with the error.
+
+    ``codex plugin add`` backs the installed entry up by renaming it, and
+    Windows refuses to rename a directory that is a running process's cwd.
+    Opening the directory asking for ``DELETE`` access puts the same question
+    to the OS: error 32 (sharing violation) is that refusal. Elsewhere a cwd
+    pins nothing, so the answer is empty.
+    """
+    root = cache_root(codex_home)
+    if os.name != "nt" or not root.is_dir():
+        return {}
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    invalid = wintypes.HANDLE(-1).value
+    delete, share_all, open_existing, backup_semantics = 0x00010000, 0x7, 3, 0x02000000
+    held: dict[str, int] = {}
+    for entry in sorted(root.iterdir()):
+        if not entry.is_dir():
+            continue
+        handle = kernel32.CreateFileW(str(entry), delete, share_all, None, open_existing, backup_semantics, None)
+        if not handle or handle == invalid:
+            held[entry.name] = ctypes.get_last_error()
+        else:
+            kernel32.CloseHandle(handle)
+    return held
+
+
+def codex_processes() -> list[int]:
+    """PIDs of running ``codex`` executables: the desktop app's app-server, CLI chats.
+
+    Empty when the OS cannot say. Names that merely start with ``codex`` (the
+    sandbox service, the computer-use helper) are not Codex and do not count.
+    """
+    try:
+        if os.name == "nt":
+            listing = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace", timeout=30,
+                                     creationflags=no_window_flags()).stdout
+            return _pids_in_tasklist(listing)
+        listing = subprocess.run(["pgrep", "-x", "codex"], capture_output=True, text=True, timeout=30)
+        return [int(pid) for pid in listing.stdout.split()]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+def _pids_in_tasklist(listing: str) -> list[int]:
+    """The ``codex`` rows of ``tasklist /FO CSV /NH`` output, as PIDs."""
+    found = []
+    for line in listing.splitlines():
+        fields = next(csv.reader([line]), [])
+        if len(fields) > 1 and fields[0].lower() in ("codex.exe", "codex"):
+            found.append(int(fields[1]))
+    return found
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this PID exists; ``False`` for 0 or an unknown PID."""
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        # Access denied means it exists and belongs to someone else.
+        return ctypes.get_last_error() == 5
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _age_seconds(stamp: str) -> float:
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        return max(0.0, (datetime.now(timezone.utc) - moment).total_seconds())
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def activation_state(codex_home: Optional[Path] = None) -> Optional[dict]:
+    """The deferred activation's record, with a waiter that died reported as ``lost``."""
+    try:
+        record = json.loads(activation_path(codex_home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    if record.get("state") in ("waiting", "installing"):
+        pid = int(record.get("pid") or 0)
+        # pid 0 is the moment between the record being written and the waiter
+        # reporting itself; that takes a Python start-up, not minutes.
+        if (pid and not pid_alive(pid)) or (not pid and _age_seconds(record.get("started", "")) > 120):
+            record["state"] = "lost"
+    return record
+
+
+def _settle_schedule(home: Path, detail: str) -> None:
+    """Close a schedule an install made unnecessary (it activated the render itself)."""
+    record = activation_state(home)
+    if record and record.get("state") in ("waiting", "installing"):
+        record.update(state="done", finished=datetime.now(timezone.utc).isoformat(), detail=detail)
+        _write_json(activation_path(home), record)
+
+
+def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
+                  trust_hooks: bool) -> dict:
+    """Start the detached process that finishes the upgrade once Codex has quit.
+
+    The record is written before the process starts and names PID 0: the waiter
+    is the one that reports its own PID, so two writers never race over the
+    file. Its working directory is the system temp dir — never a plugin
+    directory, which is the pin it exists to wait out — and it gets no window.
+    """
+    record = activation_state(home)
+    if record and record.get("state") in ("waiting", "installing") and record.get("version") == version:
+        return {"status": "deferred", "commands": [], "pid": record.get("pid"),
+                "state": str(activation_path(home)),
+                "log": str(activation_path(home).with_suffix(".log")),
+                "detail": "a running Codex still uses the installed copy; an activation is already scheduled"}
+    state = activation_path(home)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(state, {
+        "state": "waiting", "pid": 0, "version": version, "codex_home": str(home),
+        "vault": vault, "replace_loose": replace_loose, "trust_hooks": trust_hooks,
+        "started": datetime.now(timezone.utc).isoformat(), "deadline": WAITER_TIMEOUT,
+    })
+    log = state.with_suffix(".log")
+    interpreter = package_python()
+    with log.open("a", encoding="utf-8") as sink:
+        try:
+            process = subprocess.Popen(
+                [interpreter, "-m", WAITER_MODULE, str(state)], stdin=subprocess.DEVNULL,
+                stdout=sink, stderr=subprocess.STDOUT, cwd=tempfile.gettempdir(),
+                env={**os.environ, PYTHON_ENV: interpreter},
+                creationflags=no_window_flags(), close_fds=True)
+        except OSError as exc:
+            _settle_schedule(home, f"the waiter could not be started: {exc}")
+            return {"status": "manual", "commands": [],
+                    "detail": f"could not start the deferred activation: {exc}",
+                    "hint": "quit Codex and run `obsidian-wiki codex-plugin install` again"}
+    return {"status": "deferred", "commands": [], "pid": process.pid,
+            "state": str(state), "log": str(log),
+            "detail": "a running Codex still uses the installed copy; the activation runs by itself "
+                      "once Codex has completely quit"}
+
+
 def _register(home: Path, version: str = "") -> dict:
     """``codex plugin marketplace add`` + ``codex plugin add``; never raises."""
     codex = shutil.which("codex")
@@ -596,18 +788,21 @@ def _register(home: Path, version: str = "") -> dict:
             if "already" in output.lower():
                 continue
             failure = {"status": "manual", "detail": output[-400:], "commands": ran}
-            if "remains active" in output or "failed to back up plugin cache entry" in output:
+            if any(text in output for text in LOCK_FAILURES):
                 # A process still has the installed copy as its working
                 # directory: a session Codex started on a launcher that had
                 # not yet stepped out of it.
+                failure["blocked"] = True
                 failure["hint"] = ("a running Codex still uses the installed copy; quit Codex and run "
-                                   "`obsidian-wiki codex-plugin install` again — the render is already in place")
+                                   "`obsidian-wiki codex-plugin install` again, or add "
+                                   "`--when-codex-exits` to have it activate by itself once Codex has "
+                                   "quit — the render is already in place")
             return failure
     return {"status": "ok", "commands": ran}
 
 
 def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose: bool = True,
-            register: bool = True, trust_hooks: bool = False) -> dict:
+            register: bool = True, trust_hooks: bool = False, when_codex_exits: bool = False) -> dict:
     """Render the plugin and, unless told not to, take the loose pieces out.
 
     Loose and plugin copies of the same skill or hook both load: the skill
@@ -617,6 +812,12 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
     ``trust_hooks`` records trust for the plugin's four hooks the way Codex's
     ``/hooks`` review does, so an install the owner asked for is complete in one
     command. It is opt-in because it is exactly that review, done by script.
+
+    ``when_codex_exits`` turns the one failure an owner cannot fix at the
+    keyboard into a deferred success: when a running Codex keeps the installed
+    copy pinned, a detached waiter activates this render right after Codex has
+    quit, with the same flags. Hook trust is recorded there, for the hooks of
+    the render that ends up installed.
     """
     from obsidian_wiki import codex_hooks
 
@@ -657,6 +858,11 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
     outcome["removed"] = removed
     outcome["registered"] = (_register(home, outcome["version"]) if register
                              else {"status": "skipped", "detail": "--no-register"})
+    if register and outcome["registered"].get("blocked") and when_codex_exits:
+        outcome["registered"] = _spawn_waiter(home, outcome["version"], vault=vault,
+                                              replace_loose=replace_loose, trust_hooks=trust_hooks)
+    elif register and outcome["registered"]["status"] == "ok":
+        _settle_schedule(home, "activated by a later install; the waiter had nothing left to do")
     outcome["trusted"], outcome["already_trusted"], outcome["untrusted"] = [], 0, {}
     outcome["trust_error"] = ""
     if outcome["registered"]["status"] in {"ok", "skipped"}:
@@ -678,10 +884,17 @@ def uninstall(codex_home: Optional[Path] = None) -> dict:
     """Disable the plugin in Codex, then delete the marketplace directory.
 
     Loose pieces the install took out are not restored: ``codex-hooks install``
-    and ``setup --hooks-agent codex`` bring that layout back.
+    and ``setup --hooks-agent codex`` bring that layout back. A deferred
+    activation is withdrawn: the waiter checks its record before it acts.
     """
     home = _home(codex_home)
     outcome: dict = {"root": str(marketplace_root(home)), "removed": False, "codex": ""}
+    record = activation_state(home)
+    if record and record.get("state") in ("waiting", "installing"):
+        record.update(state="cancelled", finished=datetime.now(timezone.utc).isoformat(),
+                      detail="uninstall withdrew the schedule")
+        _write_json(activation_path(home), record)
+        outcome["cancelled"] = record.get("version", "")
     if shutil.which("codex"):
         try:
             for arguments in (["plugin", "remove", f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"],
@@ -698,7 +911,12 @@ def uninstall(codex_home: Optional[Path] = None) -> dict:
 
 
 def status(codex_home: Optional[Path] = None) -> dict:
-    """What is on disk right now, for a person deciding whether to re-render."""
+    """What is on disk right now, for a person deciding whether to re-render.
+
+    ``pending`` is a deferred activation still waiting for Codex to quit, or
+    installing right now; ``activation`` is the last one's outcome (done,
+    failed, expired, cancelled or lost — a waiter that died without a word).
+    """
     home = _home(codex_home)
     root = plugin_root(home)
     local: dict = {}
@@ -716,6 +934,7 @@ def status(codex_home: Optional[Path] = None) -> dict:
             version = ""
     is_registered, is_enabled = _config_state(home)
     skills_on_disk = sorted(p.name for p in (root / "skills").iterdir()) if (root / "skills").is_dir() else []
+    record = activation_state(home)
     return {
         "root": str(root),
         "rendered": manifest_path.is_file(),
@@ -725,4 +944,6 @@ def status(codex_home: Optional[Path] = None) -> dict:
         "skills": skills_on_disk,
         "registered": is_registered,
         "enabled": is_enabled,
+        "pending": record if record and record.get("state") in ("waiting", "installing") else None,
+        "activation": record if record and record.get("state") not in ("waiting", "installing") else None,
     }

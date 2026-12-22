@@ -4287,7 +4287,8 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
     try:
         if args.plugin_action == "install":
             outcome = plugin.install(vault=args.vault or "", replace_loose=not args.keep_loose,
-                                     register=not args.no_register, trust_hooks=args.trust_hooks)
+                                     register=not args.no_register, trust_hooks=args.trust_hooks,
+                                     when_codex_exits=args.when_codex_exits)
             lines = [f"plugin: {outcome['root']}"]
             if outcome.get("version"):
                 lines.append(f"  version: {outcome['version']}")
@@ -4308,6 +4309,14 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 lines.append("  registered with Codex (enabled)")
             elif registered["status"] == "skipped":
                 lines.append("  Codex registration skipped (--no-register)")
+            elif registered["status"] == "deferred":
+                lines.append("  activation deferred: a running Codex keeps the installed copy pinned")
+                who = f"pid {registered['pid']}" if registered.get("pid") else "starting"
+                lines.append(f"  v{outcome['version']} activates by itself once Codex has completely quit "
+                             f"({who}, no window); log: {registered['log']}")
+                lines.append("  the hooks of that render are trusted right after, as --trust-hooks was given"
+                             if args.trust_hooks else
+                             "  pass --trust-hooks to trust the hooks of that render right after the activation")
             else:
                 lines.append(f"  NOT registered: {registered['detail']}")
                 if registered.get("hint"):
@@ -4328,7 +4337,7 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 else:
                     lines.append("  hooks in a plugin still need review once: open `/hooks` in Codex and trust them "
                                  "(or reinstall with --trust-hooks)")
-            payload, rc = outcome, 0 if registered["status"] in {"ok", "skipped"} else 1
+            payload, rc = outcome, 0 if registered["status"] in {"ok", "skipped", "deferred"} else 1
         elif args.plugin_action == "uninstall":
             outcome = plugin.uninstall()
             lines = [f"plugin: {outcome['root']}",
@@ -4348,8 +4357,39 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
             lines.append(f"  Codex:    {state}")
             running = plugin.installed_version() if outcome["enabled"] else ""
             if running:
-                stale = "" if running == outcome["version"] else "  — not this render; re-run install with Codex closed"
+                if running == outcome["version"]:
+                    stale = ""
+                elif outcome.get("pending"):
+                    stale = "  — not this render; its activation is pending"
+                else:
+                    stale = "  — not this render; re-run install with Codex closed or pass --when-codex-exits"
                 lines.append(f"  runs:     v{running}{stale}")
+            pending = outcome.get("pending")
+            if pending:
+                who = f"pid {pending['pid']}" if pending.get("pid") else "starting"
+                if pending.get("state") == "installing":
+                    lines.append(f"  pending:  v{pending.get('version')} is being installed right now "
+                                 f"({who}, since {pending.get('installing_at')})")
+                else:
+                    lines.append(f"  pending:  v{pending.get('version')} activates once Codex has completely quit "
+                                 f"({who}, since {pending.get('started')})")
+                if pending.get("waiting_for") and pending.get("state") != "installing":
+                    lines.append(f"  waiting for: {pending['waiting_for']}")
+            activation = outcome.get("activation")
+            if activation:
+                version, when = activation.get("version"), activation.get("finished") or activation.get("started")
+                kind = activation.get("state")
+                if kind == "done":
+                    lines.append(f"  last:     v{version} activated {when}; {activation.get('trusted', 0)} hook(s) trusted")
+                elif kind == "failed":
+                    lines.append(f"  last:     activation of v{version} FAILED {when}: {activation.get('detail', '')}")
+                elif kind == "expired":
+                    lines.append(f"  last:     gave up waiting for Codex to quit {when} — re-run install")
+                elif kind == "cancelled":
+                    lines.append(f"  last:     activation of v{version} cancelled {when}")
+                else:
+                    lines.append(f"  last:     the scheduled activation of v{version} is no longer running "
+                                 f"— re-run install")
             payload = {**outcome, "installed_version": running}
             rc = 0
     except (plugin.PluginError, FileNotFoundError, RuntimeError) as exc:
@@ -5165,6 +5205,9 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--trust-hooks", action="store_true",
                     help="also record trust for the plugin's four hooks, exactly as the `/hooks` review does; "
                          "use only for hooks you have reviewed")
+    cp.add_argument("--when-codex-exits", action="store_true",
+                    help="when a running Codex keeps the installed copy pinned, start a windowless process that "
+                         "activates the new render by itself once Codex has completely quit (same flags)")
     cp.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     cp.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     cp.set_defaults(func=cmd_codex_plugin)

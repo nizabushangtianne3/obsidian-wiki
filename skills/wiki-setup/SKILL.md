@@ -363,9 +363,23 @@ working directory refuses. Root fix: the MCP launcher `os.chdir`s to the
 system temp dir right after bootstrapping (nothing in the server reads a
 relative path), so the server no longer pins its own cache entry; a session
 started on an older launcher keeps its pin until Codex restarts, and
-`install` reports that with the restart-and-re-run hint. Check which entry
-is pinned by opening each cache dir with `DELETE` access via
-`CreateFileW(..., FILE_FLAG_BACKUP_SEMANTICS)`: error 32 = held.
+`install` reports that with the restart-and-re-run hint — or, given
+`--when-codex-exits`, starts `python -m obsidian_wiki.codex_plugin_waiter`
+detached and without a window: it polls every 5 s until no `codex.exe`
+process is left (`tasklist /FO CSV`, exact image name — the sandbox service
+and the computer-use helper do not count) and no cache entry is held, needs
+two such polls in a row, then re-runs `install` with the same flags
+(`--trust-hooks` included, since the hashes belong to the render that ends up
+installed) and records the outcome in `$CODEX_HOME/obsidian-wiki-plugin-activation.json`
+with a log beside it: `codex-plugin status` shows it as `pending:` while it
+waits and as `last:` afterwards; `uninstall` withdraws it. Met on the first
+real upgrade (2026-12-23): the desktop app's app-server (`ChatGPT.exe` →
+`codex.exe app-server` → `python ./scripts/mcp_server.py`) kept the 23:31
+entry as its cwd for as long as the app stayed open, so the 00:24 and 00:33
+installs both failed and the owner was asked to quit Codex — the step nobody
+is at the keyboard for. Check which entry is pinned by opening each cache dir
+with `DELETE` access via `CreateFileW(..., FILE_FLAG_BACKUP_SEMANTICS)`: error
+32 = held.
 
 A third failure showed up on the first night of real use: the hooks were
 rendered with `python ./scripts/hook.py`. That passes a test run from the

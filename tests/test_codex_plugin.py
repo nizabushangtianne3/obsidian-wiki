@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -229,6 +230,31 @@ def test_cli_reports_registration_failure_as_exit_one(home: Path, fake_install, 
     assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 1
 
 
+def test_cli_says_the_activation_is_deferred_and_exits_zero(home: Path, fake_install, monkeypatch, capsys) -> None:
+    from obsidian_wiki import cli
+
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    monkeypatch.setattr(cp, "_register", lambda *_args, **_kwargs: {
+        "status": "manual", "blocked": True, "detail": "pinned", "hint": "quit Codex", "commands": []})
+    monkeypatch.setattr(cp, "_spawn_waiter", lambda *_args, **_kwargs: {
+        "status": "deferred", "pid": 7, "detail": "d", "log": "C:/log", "state": "s", "commands": []})
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault", "--when-codex-exits",
+                     "--trust-hooks"]) == 0
+    out = capsys.readouterr().out
+    assert "activation deferred" in out and "pid 7" in out and "as --trust-hooks was given" in out
+    # status shows the schedule under the render Codex still runs.
+    cp._write_json(cp.activation_path(home), {"state": "waiting", "pid": os.getpid(), "version": "1+render.next",
+                                             "started": "2026-12-23T00:00:00+00:00",
+                                             "waiting_for": "codex pid 17164"})
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    (home / "config.toml").write_text(f'[plugins."{ch.PLUGIN_ID}"]\nenabled = true\n', encoding="utf-8")
+    assert cli.main(["codex-plugin", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "pending:  v1+render.next activates once Codex has completely quit" in out
+    assert "waiting for: codex pid 17164" in out and "its activation is pending" in out
+
+
 def test_register_without_codex_on_path_says_how_to_do_it_by_hand(home: Path, fake_install, monkeypatch) -> None:
     monkeypatch.setattr(cp.shutil, "which", lambda _name: None)
     outcome = cp.install(home, vault="/tmp/vault")
@@ -385,7 +411,7 @@ def test_docs_name_the_command_its_flags_and_the_trust_step() -> None:
     still need the one-time `/hooks` review — the step people forget."""
     cli_doc = (Path(__file__).resolve().parents[1] / "docs" / "cli.md").read_text(encoding="utf-8")
     section = cli_doc.split("### Codex plugin", 1)[1].split("\n### ", 1)[0]
-    for flag in ("--keep-loose", "--no-register", "--trust-hooks"):
+    for flag in ("--keep-loose", "--no-register", "--trust-hooks", "--when-codex-exits"):
         assert flag in section, flag
     for command in ("codex-plugin install", "codex-plugin status", "codex-plugin uninstall"):
         assert command in section, command
@@ -572,6 +598,158 @@ def test_register_names_the_running_copy_that_blocks_an_upgrade(home: Path, fake
         monkeypatch.setattr(cp, "_run_codex", lambda _arguments, output=output: (1, output))
         failure = cp._register(home, "b")
         assert failure["status"] == "manual" and "quit Codex" in failure["hint"], output
+
+
+def test_when_codex_exits_turns_the_pinned_failure_into_a_scheduled_activation(home: Path, fake_install, monkeypatch) -> None:
+    """Nobody is at the keyboard when Codex finally quits, so the owner cannot
+    "re-run install with Codex closed". Asked to, the command starts a waiter
+    for that moment instead of failing; it keeps the flags it was given, and
+    hook trust waits for the activation (the hashes belong to the render that
+    ends up installed). Without the flag the failure stays manual, and the
+    hint names the flag."""
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "_run_codex", lambda _arguments: (1, "Error: failed to back up plugin cache entry: 拒绝访问。 (os error 5)"))
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    spawned = []
+    monkeypatch.setattr(cp, "_spawn_waiter", lambda _home, version, **kwargs: spawned.append((version, kwargs))
+                        or {"status": "deferred", "pid": 4242, "detail": "d", "log": "log", "state": "s", "commands": []})
+    monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
+    blocked = cp.install(home, vault="/tmp/vault", register=True, trust_hooks=True)
+    assert blocked["registered"]["status"] == "manual" and blocked["registered"]["blocked"] is True
+    assert "--when-codex-exits" in blocked["registered"]["hint"]
+    assert spawned == [] and blocked["trusted"] == []
+    deferred = cp.install(home, vault="/tmp/vault", register=True, trust_hooks=True, when_codex_exits=True)
+    assert deferred["registered"]["status"] == "deferred" and deferred["registered"]["pid"] == 4242
+    assert spawned == [(deferred["version"], {"vault": "/tmp/vault", "replace_loose": True, "trust_hooks": True})]
+    # Trust is the waiter's step: these hashes would be the old render's.
+    assert deferred["trusted"] == [] and deferred["untrusted"] == {}
+
+
+def test_spawn_waiter_starts_the_package_interpreter_without_a_window_or_a_pin(home: Path, monkeypatch) -> None:
+    """The waiter runs the package's own interpreter on its record, with no
+    console, and from the temp dir: a cwd inside the plugin would be the very
+    pin it waits out. The record names PID 0 until the waiter reports itself,
+    so the two never race over the file."""
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    launched = {}
+
+    class Process:
+        pid = 4242
+
+    def popen(command, **kwargs):
+        launched["command"] = command
+        launched.update(kwargs)
+        return Process()
+
+    monkeypatch.setattr(cp.subprocess, "Popen", popen)
+    deferred = cp._spawn_waiter(home, "1+render.abc", vault="/tmp/vault", replace_loose=False, trust_hooks=True)
+    assert deferred["status"] == "deferred" and deferred["pid"] == 4242
+    assert launched["command"][1:] == ["-m", cp.WAITER_MODULE, str(cp.activation_path(home))]
+    assert launched["command"][0] == cp.package_python()
+    assert launched["creationflags"] == cp.no_window_flags()
+    assert launched["stdin"] == cp.subprocess.DEVNULL and launched["stderr"] == cp.subprocess.STDOUT
+    assert not Path(launched["cwd"]).is_relative_to(cp.marketplace_root(home))
+    assert launched["env"][cp.PYTHON_ENV] == cp.package_python()
+    record = json.loads(cp.activation_path(home).read_text(encoding="utf-8"))
+    assert {key: record[key] for key in record if key not in ("started",)} == {
+        "state": "waiting", "pid": 0, "version": "1+render.abc", "vault": "/tmp/vault",
+        "replace_loose": False, "trust_hooks": True, "codex_home": str(home), "deadline": cp.WAITER_TIMEOUT}
+    # A second call for the same render does not start a second waiter.
+    record["pid"] = os.getpid()
+    cp._write_json(cp.activation_path(home), record)
+    again = cp._spawn_waiter(home, "1+render.abc", vault="/tmp/vault", replace_loose=False, trust_hooks=True)
+    assert again["status"] == "deferred" and again["pid"] == os.getpid() and "already scheduled" in again["detail"]
+
+
+def test_spawn_waiter_reports_a_waiter_it_could_not_start(home: Path, monkeypatch) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+
+    def popen(*_args, **_kwargs):
+        raise OSError("python is gone")
+
+    monkeypatch.setattr(cp.subprocess, "Popen", popen)
+    outcome = cp._spawn_waiter(home, "1+render.abc", vault="", replace_loose=True, trust_hooks=False)
+    assert outcome["status"] == "manual" and "python is gone" in outcome["detail"]
+    assert cp.activation_state(home)["state"] == "done"
+
+
+def test_status_reports_a_pending_activation_and_the_last_outcome(home: Path) -> None:
+    home.mkdir(parents=True)
+    assert cp.status(home)["pending"] is None and cp.status(home)["activation"] is None
+    record = {"state": "waiting", "pid": os.getpid(), "version": "1+render.new",
+              "started": "2026-12-23T00:00:00+00:00", "waiting_for": "codex pid 17164"}
+    cp._write_json(cp.activation_path(home), record)
+    assert cp.status(home)["pending"]["waiting_for"] == "codex pid 17164"
+    # A waiter that died without a word is not a pending activation.
+    cp._write_json(cp.activation_path(home), {**record, "pid": 0x7FFFFFFF})
+    state = cp.status(home)
+    assert state["pending"] is None and state["activation"]["state"] == "lost"
+    # PID 0 is the instant before the waiter reports itself; minutes of it is not.
+    cp._write_json(cp.activation_path(home), {**record, "pid": 0, "started": "2026-01-01T00:00:00+00:00"})
+    assert cp.status(home)["activation"]["state"] == "lost"
+    # Mid-activation counts as pending too: the waiter is alive and installing.
+    cp._write_json(cp.activation_path(home), {**record, "state": "installing"})
+    assert cp.status(home)["pending"]["state"] == "installing" and cp.status(home)["activation"] is None
+    cp._write_json(cp.activation_path(home), {"state": "failed", "version": "1+render.new", "detail": "pinned"})
+    outcome = cp.status(home)
+    assert outcome["pending"] is None and outcome["activation"]["detail"] == "pinned"
+
+
+def test_uninstall_withdraws_a_scheduled_activation(home: Path, fake_install, monkeypatch) -> None:
+    """Otherwise the waiter would reinstall what was just uninstalled."""
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    _install(home)
+    cp._write_json(cp.activation_path(home), {"state": "waiting", "pid": os.getpid(), "version": "x"})
+    outcome = cp.uninstall()
+    assert outcome["cancelled"] == "x" and cp.activation_state(home)["state"] == "cancelled"
+
+
+def test_an_install_that_activates_the_render_itself_settles_the_schedule(home: Path, fake_install, monkeypatch) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    cp._write_json(cp.activation_path(home), {"state": "waiting", "pid": os.getpid(), "version": "x"})
+    monkeypatch.setattr(cp, "_register", lambda *_args: {"status": "ok", "commands": []})
+    monkeypatch.setattr(ch, "runtime_status", lambda _home: {"available": True, "hooks": []})
+    cp.install(home, vault="/tmp/vault", register=True)
+    assert cp.activation_state(home)["state"] == "done"
+
+
+def test_codex_pids_come_from_the_exact_executable_name() -> None:
+    """`tasklist` lists the sandbox service and the computer-use helper too;
+    neither is Codex, and waiting for them would be waiting forever."""
+    listing = ('"codex-windows-sandbox-service.exe","6740","Services","0","25,700 K"\n'
+               '"codex.exe","17164","Console","1","221,020 K"\n'
+               '"ChatGPT.exe","2528","Console","1","800,000 K"\n'
+               '"codex-computer-use-swift.exe","18168","Console","1","29,920 K"\n')
+    assert cp._pids_in_tasklist(listing) == [17164]
+    assert cp._pids_in_tasklist("INFO: No tasks are running which match the specified criteria.") == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a cwd pins a directory only on Windows")
+def test_pinned_entries_see_the_directory_a_process_runs_in(tmp_path: Path) -> None:
+    """Opening the entry for DELETE access asks the OS the same question the
+    rename in `plugin add` does: error 32 while a process has it as its cwd."""
+    home = tmp_path / "home"
+    entries = cp.cache_root(home)
+    live, free = entries / "0.1+render.live", entries / "0.1+render.free"
+    live.mkdir(parents=True)
+    free.mkdir()
+    assert cp.pinned_entries(home) == {}
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=live,
+                              creationflags=cp.no_window_flags())
+    try:
+        # The child opens its working directory as it starts, a beat after Popen returns.
+        for _ in range(100):
+            held = cp.pinned_entries(home)
+            if held:
+                break
+            time.sleep(0.05)
+        assert held == {live.name: 32}
+    finally:
+        holder.terminate()
+        holder.wait(timeout=30)
+    assert cp.pinned_entries(home) == {}
 
 
 def test_render_versions_the_plugin_by_its_content(home: Path, fake_install, tmp_path) -> None:
