@@ -1,0 +1,50 @@
+name: Tests (macOS)
+
+# macOS on its own. GitHub's macOS runners are scarce: of the 40 pushes
+# before 2026-12-23 the arm64 job queued for the platform's 15 minutes and
+# was cancelled 29 times, and the Intel image met the same queue on 3 of its
+# first 4 tries. In the shared run each of those cancellations failed the
+# whole workflow, and twice a cancelled job hid a real macOS failure. Here a
+# cancelled run says one thing — this commit was not verified on macOS — and
+# the Linux and Windows result stays intact. "Re-run failed jobs" retries
+# this job alone once a runner is free.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest (macos-15-intel, 3.12)
+    # Intel, not `macos-latest` (arm64): the arm64 pool was cancelled 29 times
+    # in 40 runs; the Intel image has been acquired in 6 seconds and in 10
+    # minutes, and once it runs, the suite takes about 8.
+    runs-on: macos-15-intel
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.12
+
+      - name: Install pytest
+        # The same step as on the other runners, so the environments do not drift.
+        run: python -m pip install --upgrade pip pytest tzdata
+
+      - name: Configure git identity
+        # Some tests build throwaway git repos and commit to them.
+        shell: bash
+        run: |
+          git config --global user.email "test@example.com"
+          git config --global user.name "Wiki Tester"
+          git config --global init.defaultBranch main
+
+      - name: Run test suite
+        run: python -m pytest tests/ -q
