@@ -794,6 +794,8 @@ def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(hom
     assert running["earliest"] == earlier.isoformat()
     assert "ran UserPromptSubmit:handler" in running["detail"] and "re-read the trust" in running["detail"]
     assert "plugin contents changed" not in running["detail"]
+    # The health record is a UTC stamp; the line a person reads is local time.
+    assert f"at {newer.astimezone():%H:%M} after" in running["detail"]
     assert [item["handler"] for item in ch.outcomes_after(appeared, home)] == ["UserPromptSubmit:handler"]
     assert ch.outcomes_after(appeared, home)[-1]["ancestors"] == [17164]
     assert ch.outcomes_after(appeared, home)[-1]["plugin"] is True
