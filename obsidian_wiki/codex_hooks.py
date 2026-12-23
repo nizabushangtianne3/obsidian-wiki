@@ -108,6 +108,10 @@ class HookStatus:
     outcome_at: str = ""
     outcome_source: str = ""
     outcome_sources: dict = field(default_factory=dict)
+    # The processes above the hook that wrote the last outcome: which Codex
+    # ran it, for `status` to say — a probe's record and the desktop's look
+    # the same without it.
+    outcome_pids: list = field(default_factory=list)
 
 
 def _health_path(home: Optional[Path] = None) -> Path:
@@ -897,6 +901,7 @@ def _with_outcomes(entries: list[HookStatus], home: Optional[Path], vault: Path)
                 outcome_source=str(record.get("source") or ""),
                 outcome_sources={str(key): int(count) for key, count in (record.get("sources") or {}).items()
                                  if isinstance(count, int)},
+                outcome_pids=[int(pid) for pid in (record.get("ancestors") or []) if str(pid).isdigit()],
             )
     return entries
 

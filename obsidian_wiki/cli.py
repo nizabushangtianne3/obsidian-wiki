@@ -4297,6 +4297,9 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 detail += f", last={outcome}"
                 if entry.outcome_at:
                     detail += f" {_clock(entry.outcome_at)}"
+                under = [pid for pid in entry.outcome_pids if str(pid) in open_codex.get("started", {})]
+                if under:
+                    detail += f" under pid {under[0]}"
                 if entry.outcome_source:
                     detail += f" ({entry.outcome_source})"
                 if entry.outcome_sources:

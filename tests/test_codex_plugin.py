@@ -959,6 +959,7 @@ def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install
     out = capsys.readouterr().out
     assert "note: Stop:capture ran under the open Codex (pid 17164) at" in out
     assert "re-approved the hooks, so they run" in out and "NOT running" not in out
+    assert "last=recorded" in out and "under pid 17164" in out  # which Codex ran it, at a glance
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: (earlier + timedelta(days=2)).astimezone()})
     assert cli.main(["codex-plugin", "status"]) == 0
     assert "NOT running" not in capsys.readouterr().out

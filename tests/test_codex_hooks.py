@@ -755,6 +755,8 @@ def test_health_records_name_the_processes_above_the_hook_and_whose_hook_it_is(
     assert stored["UserPromptSubmit:handler"]["ancestors"] == [4242, 17164]
     assert stored["UserPromptSubmit:handler"]["plugin"] is True
     assert stored["Stop:capture"]["plugin"] is False
+    shown = ch._with_outcomes([ch.HookStatus("UserPromptSubmit", "handler", True, True, "trusted")], home, vault)[0]
+    assert shown.outcome == "ok" and shown.outcome_pids == [4242, 17164]
     found = ch.outcomes_after(before - timedelta(seconds=1), home)
     assert [(item["handler"], item["outcome"], item["plugin"], item["ancestors"]) for item in found] == [
         ("UserPromptSubmit:handler", "ok", True, [4242, 17164]),
