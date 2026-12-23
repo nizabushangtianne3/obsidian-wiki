@@ -738,6 +738,23 @@ def test_health_records_name_the_processes_above_the_hook_and_whose_hook_it_is(
     assert ch.outcomes_after(datetime.now(timezone.utc) + timedelta(seconds=5), home) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the Windows branch asks the kernel directly")
+def test_parent_pid_falls_back_to_ps_where_there_is_no_proc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS has no /proc: the first parent is Python's own answer, the ones
+    above come from `ps`. Without it a hook record there never names the Codex
+    that ran it, and a trust re-approved in the client could not be proven."""
+    seen = []
+
+    def fake_run(arguments, **_kwargs):
+        seen.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0, stdout=" 4242\n", stderr="")
+
+    monkeypatch.setattr(ch.subprocess, "run", fake_run)
+    assert ch._parent_pid(999_999_999) == 4242  # no /proc entry: `ps` answers
+    assert seen == [["ps", "-o", "ppid=", "-p", "999999999"]]
+    assert ch._parent_pid(os.getpid()) == os.getppid() and seen == [["ps", "-o", "ppid=", "-p", "999999999"]]
+
+
 def _auto(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
     monkeypatch.setenv("WIKI_STOP_CAPTURE", "auto")

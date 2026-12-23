@@ -150,6 +150,14 @@ def _parent_pid(pid: int) -> int:
     try:  # Linux: /proc/<pid>/stat, the field after the state is the parent
         return int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1])
     except (OSError, ValueError, IndexError):
+        pass
+    if pid == os.getpid():
+        return os.getppid()  # macOS and anywhere without /proc: Python asked the OS for this one
+    try:  # the ones above: `ps` knows a parent wherever it exists
+        output = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True,
+                                timeout=2, check=False).stdout
+        return int(output.strip() or 0)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return 0
 
 
