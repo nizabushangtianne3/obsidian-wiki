@@ -184,6 +184,21 @@ def _process_ancestors(limit: int = 4) -> list[int]:
     return ancestors
 
 
+def _safe_ancestors() -> list[int]:
+    """`_process_ancestors()` that cannot take the record down with it.
+
+    The ancestry is a diagnostic — which Codex ran this hook — and a hook
+    record lost to a diagnostic is the wrong trade. Measured on the macOS CI:
+    there the `ps` fallback runs, it met a test's stubbed `subprocess.Popen`,
+    and the exception fell through `_record_outcome`'s last `except`, so the
+    `Stop:sync` record was never written.
+    """
+    try:
+        return _process_ancestors()
+    except Exception:
+        return []
+
+
 def outcomes_after(moment: datetime, home: Optional[Path] = None) -> list[dict]:
     """Health records written at or after ``moment``, oldest first.
 
@@ -271,7 +286,7 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                 # whether it is the plugin's: `codex-plugin status` reads "the
                 # open Codex ran a hook after the newer entry appeared" from
                 # here, and a loose hook must not vouch for the plugin's.
-                "ancestors": _process_ancestors(),
+                "ancestors": _safe_ancestors(),
                 "plugin": bool(os.environ.get("PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")),
             }
             if sources:

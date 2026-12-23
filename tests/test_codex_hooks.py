@@ -803,6 +803,23 @@ def test_parent_pid_falls_back_to_ps_where_there_is_no_proc(monkeypatch: pytest.
     assert ch._parent_pid(os.getpid()) == os.getppid() and seen == [["ps", "-o", "ppid=", "-p", "999999999"]]
 
 
+def test_a_broken_ancestry_lookup_does_not_take_the_record_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ancestry is a diagnostic. On the macOS CI the `ps` fallback met a
+    test's stubbed `subprocess.Popen`; the exception fell through
+    `_record_outcome`'s last `except` and the `Stop:sync` record was never
+    written. A record lost to a diagnostic is the wrong trade."""
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+
+    def broken(limit: int = 4) -> list[int]:
+        raise RuntimeError("ps broke")
+
+    monkeypatch.setattr(ch, "_process_ancestors", broken)
+    ch._record_outcome("Stop", ch.SYNC, vault, "running")
+    record = ch._health(home, vault)["Stop:sync"]
+    assert record["outcome"] == "running" and record["ancestors"] == []
+
+
 def _auto(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
     monkeypatch.setenv("WIKI_STOP_CAPTURE", "auto")
