@@ -167,7 +167,12 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                 "at": datetime.now(timezone.utc).isoformat(),
             }
             if sources:
-                entry["source"] = source or str((previous or {}).get("source") or "")
+                # The label belongs to the turn that produced it: a later
+                # outcome with no evidence of its own must not inherit the
+                # previous one's ("skipped (transcript)" was read as "the
+                # transcript was consulted" when nothing had been). Only a
+                # SessionStart without a `source` keeps the last one it had.
+                entry["source"] = source or (str((previous or {}).get("source") or "") if event == "SessionStart" else "")
                 entry["sources"] = sources
             entries[key] = entry
             temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -1453,7 +1458,10 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
     if mode == "off":
         return {}, "disabled", "", ""
     if payload.get("stop_hook_active") is True:
-        return {}, "skipped", "", ""
+        # Codex's second Stop for a turn whose first one already ran (after a
+        # block, from this hook or any other). Nothing to do and nothing to
+        # record: it used to overwrite the turn's real outcome with "skipped".
+        return {}, None, "", ""
     turn = _read_turn(payload, vault)
     if mode == AUTO:
         if vault is None:
@@ -1614,6 +1622,8 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
         if result:
             stdout.write(json.dumps(result, ensure_ascii=False))
         if args.name != SYNC:
+            if outcome is None:  # stood down: the turn's first Stop is on record
+                return 0
             if not outcome:
                 outcome = "skipped" if not result and (
                     args.name == CAPTURE or args.event == "UserPromptSubmit") else "ok"

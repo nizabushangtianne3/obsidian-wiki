@@ -1009,6 +1009,45 @@ def test_backfill_failure_never_costs_the_stopping_turn_its_record(
     assert ch._health(home, vault)["Stop:capture"]["error"] == "backfilled 1 turn(s)"
 
 
+def test_the_second_stop_of_a_turn_leaves_its_first_outcome_on_record(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Codex sends Stop again for a turn whose first Stop already ran — after
+    a block, from this hook or from any other. Standing down is right;
+    recording it was not. A parallel thread's second Stop overwrote a real
+    `recorded` with `skipped`, which reads as "capture did not happen"."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_turn("turn-new", _user("这一轮的提问")))
+
+    assert _invoke("Stop", _stop(transcript), vault, "capture") == (0, {})
+    first = dict(ch._health(home, vault)["Stop:capture"])
+    assert _invoke("Stop", _stop(transcript, stop_hook_active=True), vault, "capture") == (0, {})
+
+    assert ch._health(home, vault)["Stop:capture"] == first
+    assert first["outcome"] == "recorded"
+
+
+def test_the_evidence_label_belongs_to_the_turn_that_produced_it(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """`last=recorded (transcript)` means the stopping turn's own transcript
+    showed a save. A turn with no such evidence used to inherit the label of
+    the one before it."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()  # two threads' worth of rollout: one file each
+    saved = _rollout(tmp_path / "a", *_turn("turn-one", _user("存了结论的提问"), _mcp("turn-one", "memory_write")))
+    plain = _rollout(tmp_path / "b", *_turn("turn-two", _user("只是聊聊的提问")))
+
+    assert _invoke("Stop", _stop(saved, turn_id="turn-one"), vault, "capture") == (0, {})
+    assert ch._health(home, vault)["Stop:capture"]["source"] == "transcript"
+    assert _invoke("Stop", _stop(plain, turn_id="turn-two"), vault, "capture") == (0, {})
+
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record["source"]) == ("recorded", "")
+    assert record["sources"] == {"transcript": 1}
+
+
 def test_off_mode_records_nothing(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
     monkeypatch.setenv("WIKI_STOP_CAPTURE", "off")

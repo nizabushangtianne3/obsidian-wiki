@@ -278,7 +278,12 @@ the same turn; its source names the evidence, `transcript` (MCP write or
 the evidence that the agent had also saved when there was one, and its note
 says how many earlier turns that Stop backfilled (`backfilled 3 turn(s)`). A
 `failed` record names the error and where the turn was spooled for the next
-Stop.
+Stop. A source label belongs to the turn that produced it and is never
+inherited from the one before. Codex sends Stop a second time for a turn whose
+first Stop already ran (`stop_hook_active`, after a block from this hook or from
+any other): the handler stands down and records nothing, so that cannot hide the
+turn's real outcome — a parallel thread's second Stop used to turn a `recorded`
+into `skipped`.
 Reusable mistakes and verified fixes belong in `wiki-capture`; this mechanism
 does not count errors or automatically turn every transient failure into a note.
 
