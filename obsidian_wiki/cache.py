@@ -115,6 +115,11 @@ def advisory_lock(
     monotonic = clock or time.monotonic
     deadline = monotonic() + timeout
     fd = None
+    # Short and doubling, capped at 100 ms. A fixed 100 ms retry cost every
+    # waiter the better part of a tenth of a second however briefly the lock
+    # was held: 32 health records took over 2 s on a slow macOS runner, past
+    # their own budget, and five were given up on.
+    delay = 0.001
     while True:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -127,7 +132,6 @@ def advisory_lock(
                 raise
             if monotonic() >= deadline:
                 raise error_cls(f"could not acquire {lock} within {timeout}s ({exc})") from exc
-            time.sleep(0.01)
         except FileExistsError:
             try:
                 age = time.time() - lock.stat().st_mtime
@@ -146,7 +150,8 @@ def advisory_lock(
                     f"could not acquire {lock} within {timeout}s "
                     f"(held for {age:.1f}s; stale after {stale_after}s)"
                 )
-            time.sleep(0.1)
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
     try:
         os.write(fd, str(os.getpid()).encode())
         os.close(fd)

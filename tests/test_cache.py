@@ -569,3 +569,33 @@ def test_advisory_lock_gives_up_on_persistent_windows_eacces(tmp_path, monkeypat
     with pytest.raises(cache.AdvisoryLockTimeout):
         with cache.advisory_lock(tmp_path / ".l", timeout=0.05):
             pass
+
+
+def test_advisory_lock_waits_briefly_then_doubles_up_to_100ms(tmp_path, monkeypatch):
+    """A brief hold must not cost the next waiter a fixed 100 ms.
+
+    At that fixed interval 32 health records took over 2 s on a slow macOS
+    runner. The wait starts at 1 ms and doubles, capped at 100 ms.
+    """
+    from obsidian_wiki import cache
+
+    (tmp_path / ".l").write_text("held", encoding="utf-8")
+    now, sleeps = [0.0], []
+
+    def fake_sleep(delay):
+        sleeps.append(delay)
+        now[0] += delay
+
+    monkeypatch.setattr(cache.time, "sleep", fake_sleep)
+    with pytest.raises(cache.AdvisoryLockTimeout):
+        with cache.advisory_lock(tmp_path / ".l", timeout=0.0125, clock=lambda: now[0]):
+            pass
+    assert sleeps == [0.001, 0.002, 0.004, 0.008]
+
+    sleeps.clear()
+    now[0] = 0.0
+    with pytest.raises(cache.AdvisoryLockTimeout):
+        with cache.advisory_lock(tmp_path / ".l", timeout=0.6, clock=lambda: now[0]):
+            pass
+    assert sleeps[:7] == [0.001, 0.002, 0.004, 0.008, 0.016, 0.032, 0.064]
+    assert sleeps[7:] == [0.1] * 5

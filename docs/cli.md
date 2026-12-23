@@ -113,6 +113,9 @@ reports `last=ok`, `skipped`, `disabled`, `running`, `stale`, `synced`, `failed`
 `$CODEX_HOME/obsidian-wiki-hook-health.json`. A failed execution makes the
 command exit nonzero even when the declaration is trusted; `running` and
 `unknown` are reported as unconfirmed rather than falsely claimed successful.
+A record is never dropped because the health file's lock was busy: a writer
+that cannot take it within two seconds parks its record beside the file and the
+next hook merges it, and `status` notes how many are parked.
 
 ### Codex plugin: everything in one unit
 

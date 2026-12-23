@@ -1296,8 +1296,68 @@ def test_health_updates_keep_all_handlers_under_concurrency(
             range(32),
         ))
     records = ch._health(home, vault)
-    assert len(records) == 32
+
+    # Nothing is lost. On a fast disk all 32 land in the file; on a slow one
+    # (a macOS CI runner took 2 s for them) the rest wait beside it.
+    assert len(records) + ch._pending_count(home) == 32
     assert all(record["outcome"] == "ok" for record in records.values())
+    ch._record_outcome("Stop", ch.SYNC, vault, "synced")
+    assert len(ch._health(home, vault)) == 33 and ch._pending_count(home) == 0
+
+
+def test_health_record_is_parked_not_lost_while_the_lock_stays_busy(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A record must not vanish because the lock was busy.
+
+    Thirty-two writers once outran the 2 s budget on a slow macOS runner and
+    five of their records never reached the file. Past the budget the record
+    waits beside the file; whoever takes the lock next merges it, sources too.
+    """
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    monkeypatch.setattr(ch, "HEALTH_LOCK_TIMEOUT", 0.01)
+    vault = _vault(tmp_path)
+    lock = ch._health_path(home).with_suffix(".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("held by another hook", encoding="utf-8")
+
+    ch._record_outcome("Stop", ch.CAPTURE, vault, "recorded", source="transcript")
+
+    assert ch._health(home, vault) == {}
+    assert ch._pending_count(home) == 1
+
+    lock.unlink()
+    ch._record_outcome("Stop", ch.SYNC, vault, "synced")
+
+    records = ch._health(home, vault)
+    assert records["Stop:capture"]["outcome"] == "recorded"
+    assert records["Stop:capture"]["sources"] == {"transcript": 1}
+    assert records["Stop:sync"]["outcome"] == "synced"
+    assert ch._pending_count(home) == 0
+
+
+def test_a_parked_record_merged_late_does_not_override_a_newer_outcome(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The parked record is the older one: the newer outcome stands, its counts add up."""
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    lock = ch._health_path(home).with_suffix(".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("held by another hook", encoding="utf-8")
+    monkeypatch.setattr(ch, "HEALTH_LOCK_TIMEOUT", 0.01)
+    ch._record_outcome("Stop", ch.CAPTURE, vault, "failed", "first try", source="transcript")
+    lock.unlink()
+
+    drain = ch._drain_pending
+    monkeypatch.setattr(ch, "_drain_pending", lambda path: [])
+    ch._record_outcome("Stop", ch.CAPTURE, vault, "recorded")
+    monkeypatch.setattr(ch, "_drain_pending", drain)
+    assert ch._pending_count(home) == 1
+
+    ch._record_outcome("Stop", ch.SYNC, vault, "synced")
+
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record["error"]) == ("recorded", "")
+    assert record["sources"] == {"transcript": 1}
 
 
 def test_health_preserves_independent_vaults_and_migrates_legacy_records(
@@ -1573,6 +1633,45 @@ def test_status_surfaces_the_mcp_grace_and_fails_on_warn(
     assert cmd_codex_hooks(args) == 0
     out = capsys.readouterr().out
     assert "ok MCP" in out and "-- " not in out
+
+
+def test_cli_status_says_how_many_health_records_are_parked(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        capsys: pytest.CaptureFixture) -> None:
+    """A parked record is not a failure, but the health file is behind, and
+    status is where a person looks for that."""
+    from argparse import Namespace
+
+    from obsidian_wiki.cli import cmd_codex_hooks
+
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    ch.install(home, vault=str(vault))
+    entries = ch.status(home, runtime={"available": False})
+    monkeypatch.setattr(ch, "runtime_status", lambda *args, **kwargs: {
+        "available": True, "entries": [
+            {"key": entry.key, "sourcePath": str(ch.settings_path(home).resolve()),
+             "enabled": True, "trustStatus": "trusted", "currentHash": "sha256:current"}
+            for entry in entries
+        ],
+    })
+    for entry in entries:
+        ch._record_outcome(entry.event, "" if entry.event != "Stop" else entry.name, vault, "ok")
+    _codex_config(home, "mcp_optional_startup_grace_ms = 0\n" + _WIKI_MCP_TABLE)
+    lock = ch._health_path(home).with_suffix(".lock")
+    lock.write_text("held by another hook", encoding="utf-8")
+    monkeypatch.setattr(ch, "HEALTH_LOCK_TIMEOUT", 0.01)
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok")
+    args = Namespace(hooks_action="status", json=False, pretty=False, vault="")
+
+    assert cmd_codex_hooks(args) == 0
+    out = capsys.readouterr().out
+    assert "1 health record(s) parked" in out and "-- " not in out
+
+    lock.unlink()
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok")
+    assert cmd_codex_hooks(args) == 0
+    assert "parked" not in capsys.readouterr().out
 
 
 def test_cli_status_separates_trusted_declarations_from_failed_execution(

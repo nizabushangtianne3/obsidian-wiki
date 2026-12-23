@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from obsidian_wiki._proc import no_window_flags, reexec
 
@@ -40,6 +40,9 @@ RUNTIME_TIMEOUT = 15
 SYNC_RUNNING_STALE_AFTER = 900
 HEALTH_SCHEMA = 2
 HEALTH_FILENAME = "obsidian-wiki-hook-health.json"
+HEALTH_PENDING = "obsidian-wiki-hook-health.pending"
+#: How long one health update waits for the lock before it parks its record.
+HEALTH_LOCK_TIMEOUT = 2.0
 LEGACY_SCRIPTS = {
     ("SessionStart", ""): "codex-session-recap.mjs",
     ("UserPromptSubmit", ""): "codex-prompt-recall.mjs",
@@ -236,6 +239,102 @@ def outcomes_after(moment: datetime, home: Optional[Path] = None) -> list[dict]:
     return found
 
 
+def _pending_count(home: Optional[Path] = None) -> int:
+    """Health records parked by a writer that could not get the lock in time."""
+    try:
+        return sum(1 for path in (_health_path(home).parent / HEALTH_PENDING).iterdir() if path.suffix == ".json")
+    except OSError:
+        return 0
+
+
+def _drain_pending(path: Path) -> list[dict]:
+    """Parked records, oldest first; each file is removed once it has been read."""
+    found: list[dict] = []
+    try:
+        parked = sorted(child for child in (path.parent / HEALTH_PENDING).iterdir() if child.suffix == ".json")
+    except OSError:
+        return found
+    for child in parked:
+        try:
+            found.append(json.loads(child.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            continue
+        finally:
+            try:
+                child.unlink()
+            except OSError:
+                pass
+    return found
+
+
+def _read_health(path: Path) -> dict:
+    """The ``vaults`` mapping of the health file; the schema-1 shape is widened."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError, TypeError):
+        data = {}
+    if data.get("schema") == HEALTH_SCHEMA and isinstance(data.get("vaults"), dict):
+        return data["vaults"]
+    if data.get("schema") == 1 and isinstance(data.get("vault"), str):
+        return {data["vault"]: {"handlers": data.get("handlers", {})}}
+    return {}
+
+
+def _moment(value: Any) -> datetime:
+    """An ``at`` stamp as a UTC datetime; one that does not parse sorts first."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _apply(vaults: dict, pending: dict) -> None:
+    """Fold one record into ``vaults``: the newest outcome wins, sources are counted."""
+    vault_key, key, event, source = pending["vault"], pending["key"], pending["event"], pending["source"]
+    entry = dict(pending["entry"])
+    record = vaults.get(vault_key)
+    entries = record.get("handlers") if isinstance(record, dict) else None
+    if not isinstance(entries, dict):
+        entries = {}
+        vaults[vault_key] = {"handlers": entries}
+    previous = entries.get(key)
+    sources: dict = {}
+    if isinstance(previous, dict) and isinstance(previous.get("sources"), dict):
+        sources = dict(previous["sources"])
+    if source:
+        sources[source] = int(sources.get(source, 0)) + 1
+    if isinstance(previous, dict) and _moment(previous.get("at")) > _moment(entry.get("at")):
+        # Merged out of order: this record was parked while a later one for
+        # the same handler got the lock. The later outcome stands; only the
+        # source counts carry over.
+        entry = dict(previous)
+        if sources:
+            entry["sources"] = sources
+    elif sources:
+        # The label belongs to the turn that produced it: a later
+        # outcome with no evidence of its own must not inherit the
+        # previous one's ("skipped (transcript)" was read as "the
+        # transcript was consulted" when nothing had been). Only a
+        # SessionStart without a `source` keeps the last one it had.
+        entry["source"] = source or (str((previous or {}).get("source") or "") if event == "SessionStart" else "")
+        entry["sources"] = sources
+    entries[key] = entry
+
+
+def _park(path: Path, pending: dict) -> None:
+    """Put one record beside the health file for the next lock holder to merge."""
+    try:
+        directory = path.parent / HEALTH_PENDING
+        directory.mkdir(parents=True, exist_ok=True)
+        name = f"{time.time_ns():022d}-{os.getpid()}-{id(pending):x}.json"
+        (directory / name).write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                     error: str = "", *, home: Optional[Path] = None, source: str = "") -> None:
     """Record handler health without prompts, transcripts, or vault excerpts.
@@ -246,37 +345,22 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
     how ``codex-hooks status`` shows that the recap really was re-injected.
     For Stop capture it is the evidence that the agent had also saved
     (``transcript`` or ``vault``), kept next to the handler's own outcome.
+
+    A record is never dropped for contention. The writer waits at most
+    ``HEALTH_LOCK_TIMEOUT`` for the health lock; past that it parks the record
+    beside the file and the next holder merges it. Thirty-two writers once
+    outran that budget on a slow macOS runner and five of their records never
+    reached ``codex-hooks status``.
     """
     try:
         path = _health_path(home)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with _health_lock(path):
-            schema = HEALTH_SCHEMA
-            vault_key = str(vault.resolve())
-            vaults = {}
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict):
-                    data = {}
-            except (OSError, ValueError, TypeError):
-                data = {}
-            if data.get("schema") == HEALTH_SCHEMA and isinstance(data.get("vaults"), dict):
-                vaults = data["vaults"]
-            elif data.get("schema") == 1 and isinstance(data.get("vault"), str):
-                vaults = {data["vault"]: {"handlers": data.get("handlers", {})}}
-            record = vaults.get(vault_key)
-            entries = record.get("handlers") if isinstance(record, dict) else None
-            if not isinstance(entries, dict):
-                entries = {}
-                vaults[vault_key] = {"handlers": entries}
-            key = f"{event}:{name or 'handler'}"
-            previous = entries.get(key)
-            sources: dict = {}
-            if isinstance(previous, dict) and isinstance(previous.get("sources"), dict):
-                sources = dict(previous["sources"])
-            if source:
-                sources[source] = int(sources.get(source, 0)) + 1
-            entry = {
+        pending = {
+            "vault": str(vault.resolve()),
+            "key": f"{event}:{name or 'handler'}",
+            "event": event,
+            "source": source,
+            "entry": {
                 "outcome": outcome,
                 # already a message: every caller formats its own exception,
                 # and a healthy outcome may carry a note here as well
@@ -288,22 +372,23 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                 # here, and a loose hook must not vouch for the plugin's.
                 "ancestors": _safe_ancestors(),
                 "plugin": bool(os.environ.get("PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")),
-            }
-            if sources:
-                # The label belongs to the turn that produced it: a later
-                # outcome with no evidence of its own must not inherit the
-                # previous one's ("skipped (transcript)" was read as "the
-                # transcript was consulted" when nothing had been). Only a
-                # SessionStart without a `source` keeps the last one it had.
-                entry["source"] = source or (str((previous or {}).get("source") or "") if event == "SessionStart" else "")
-                entry["sources"] = sources
-            entries[key] = entry
-            temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-            temporary.write_text(json.dumps({
-                "schema": schema,
-                "vaults": vaults,
-            }, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(temporary, path)
+            },
+        }
+        try:
+            with _health_lock(path):
+                vaults = _read_health(path)
+                for record in _drain_pending(path) + [pending]:
+                    _apply(vaults, record)
+                temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+                temporary.write_text(json.dumps({
+                    "schema": HEALTH_SCHEMA,
+                    "vaults": vaults,
+                }, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(temporary, path)
+        except (OSError, RuntimeError):
+            # The lock stayed busy past the budget, or the write itself
+            # failed: the record waits beside the file instead of vanishing.
+            _park(path, pending)
     except Exception:
         pass
 
@@ -327,14 +412,15 @@ def _health(home: Optional[Path], vault: Path) -> dict:
 
 @contextmanager
 def _health_lock(path: Path):
-    """Serialize small health updates independently of a worker's retry clock."""
+    """Hold the health lock for at most ``HEALTH_LOCK_TIMEOUT``.
+
+    A timeout raises to the caller, which parks its record: the health file is
+    what `codex-hooks status` reports, so a lost record is a false all-clear.
+    """
     from obsidian_wiki.cache import advisory_lock
 
-    try:
-        with advisory_lock(path.with_suffix(".lock"), timeout=2, clock=timeit.default_timer):
-            yield
-    except (OSError, RuntimeError):
-        return
+    with advisory_lock(path.with_suffix(".lock"), timeout=HEALTH_LOCK_TIMEOUT, clock=timeit.default_timer):
+        yield
 
 
 def codex_home(home: Optional[Path] = None) -> Path:

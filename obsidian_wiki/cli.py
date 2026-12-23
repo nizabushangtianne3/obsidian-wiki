@@ -4362,6 +4362,12 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 lines.append(f"{mark}{'MCP':16} {'grace':10} {grace['detail']}")
                 if grace["hint"]:
                     lines.append(f"     fix: {grace['hint']}")
+            # Parked records are not a failure, but this is where a person
+            # looks: say that the health file is behind, and by how much.
+            parked = hooks._pending_count()
+            if parked:
+                lines.append(f"     note: {parked} health record(s) parked beside the health file (the lock was "
+                             "busy); the next hook merges them")
             lines.append("Trust covers declarations; last=failed/stale requires debugging. Unknown/running is not proof of success.")
             payload = {"hooks": [{**entry.__dict__, "outcome": hooks._outcome_display(entry)} for entry in entries],
                        "mcp_grace": grace, "open_codex": open_codex, "stale_mcp": stale_server}
