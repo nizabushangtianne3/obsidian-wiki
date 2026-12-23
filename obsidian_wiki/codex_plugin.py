@@ -1347,7 +1347,9 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
     else:
         _write_json(marketplace_root(home) / ".agents" / "plugins" / "marketplace.json", marketplace_catalog())
         if staging_root(home).exists():
-            shutil.rmtree(staging_root(home))
+            # An indexer holding a handle on the old staging copy must not fail
+            # an install that otherwise worked; the next one tries again.
+            shutil.rmtree(staging_root(home), ignore_errors=True)
     removed: dict[str, list[str]] = {"skills": [], "shared_skills": [], "hooks": [], "mcp": []}
     if replace_loose:
         for index, skills_dir in enumerate(dict.fromkeys(codex_scanned_skill_dirs(home))):
@@ -1449,8 +1451,8 @@ def uninstall(codex_home: Optional[Path] = None) -> dict:
         outcome["removed"] = True
     staging = staging_root(home)
     if staging.is_dir():
-        shutil.rmtree(staging)
-        outcome["staging_removed"] = True
+        shutil.rmtree(staging, ignore_errors=True)
+        outcome["staging_removed"] = not staging.exists()
     return outcome
 
 

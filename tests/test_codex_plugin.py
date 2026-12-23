@@ -705,6 +705,29 @@ def test_install_with_no_codex_renders_live_and_drops_a_stale_staging_copy(home:
     assert cp.status(home)["version"] == outcome["version"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="an open handle blocks deletion only on Windows")
+def test_install_survives_a_staging_file_someone_holds_open(home: Path, fake_install, monkeypatch) -> None:
+    """An indexer holding a handle on the old staging copy must not fail an
+    install that otherwise worked: that copy stays until the next install
+    finds it loose, and `uninstall` says whether it really went."""
+    held = cp.staging_root(home) / "render" / "held.txt"
+    held.parent.mkdir(parents=True)
+    held.write_text("x", encoding="utf-8")
+    with held.open("rb"):
+        outcome = cp.install(home, vault="/tmp/vault", register=False)
+        assert "staged" not in outcome
+        assert (cp.plugin_root(home) / cp.MANIFEST_DIR / "plugin.json").is_file()
+        assert held.exists()  # still held: left for the next install
+        (cp.staging_root(home) / "render" / "loose.txt").write_text("y", encoding="utf-8")
+        monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+        monkeypatch.setattr(cp, "_run_codex", lambda _arguments: (0, "removed"))
+        removed = cp.uninstall(home)
+        assert removed["staging_removed"] is False and held.exists()
+        assert not (cp.staging_root(home) / "render" / "loose.txt").exists()  # what it could, it took
+    cp.install(home, vault="/tmp/vault", register=False)
+    assert not cp.staging_root(home).exists()
+
+
 def test_install_still_registers_the_running_version_and_when_told_to_activate_anyway(
         home: Path, fake_install, monkeypatch) -> None:
     monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
