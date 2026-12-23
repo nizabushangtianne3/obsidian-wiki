@@ -31,7 +31,11 @@ jobs:
             python-version: "3.9"
           - os: windows-latest
             python-version: "3.12"
-          - os: macos-latest
+          # The arm64 `macos-latest` pool is starved: 29 of the last 40 runs
+          # queued for 15 minutes and were cancelled by the platform, and two
+          # of those cancellations hid a real macOS failure. The Intel image is
+          # acquired within seconds, so macOS stays a real signal.
+          - os: macos-15-intel
             python-version: "3.12"
     steps:
       - name: Check out repository
