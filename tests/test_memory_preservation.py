@@ -240,6 +240,49 @@ def test_memory_commit_preserves_existing_output_permissions(vault):
     assert all((vault / name).stat().st_mode & 0o777 == 0o640 for name in tx.TARGETS)
 
 
+def test_a_page_that_cannot_be_replaced_is_named_and_leaves_no_temp_behind(tmp_path, monkeypatch):
+    """'Which file could not be written?' is the first question anyone asks
+    of this error, so it names the page — not the temp that was meant to
+    replace it — and the temp does not stay behind."""
+    page = tmp_path / "concepts" / "page.md"
+    refused = PermissionError(13, "simulated refusal")
+    replace = os.replace
+
+    def refuse(source, target):
+        raise refused
+
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PermissionError) as raised:
+        tx.atomic_bytes(page, b"after")
+    assert raised.value is not refused and raised.value.__cause__ is refused
+    assert str(page) in str(raised.value) and ".tmp" not in str(raised.value)
+    assert raised.value.filename == str(page)
+    assert list(page.parent.iterdir()) == []
+
+    monkeypatch.setattr(os, "replace", replace)
+    tx.atomic_bytes(page, b"after")
+    assert [entry.name for entry in page.parent.iterdir()] == ["page.md"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to replace a read-only file")
+def test_a_read_only_page_is_the_cannot_write_that_names_itself(tmp_path):
+    """The real thing on the owner's machine: a page made read-only. Before,
+    the error named the temp file (the cleanup's own failure replaced the
+    real one) and a read-only temp was left in the folder on every attempt."""
+    page = tmp_path / "concepts" / "locked.md"
+    page.parent.mkdir()
+    page.write_text("before", encoding="utf-8")
+    page.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError) as raised:
+            tx.atomic_bytes(page, b"after")
+    finally:
+        page.chmod(0o644)
+    assert raised.value.filename == str(page) and ".tmp" not in str(raised.value)
+    assert [entry.name for entry in page.parent.iterdir()] == ["locked.md"]
+    assert page.read_text(encoding="utf-8") == "before"
+
+
 def test_empty_revision_means_none_so_skill_examples_work_on_a_fresh_vault(tmp_path):
     # Skills pass --expect-takeaways-sha256 "$TAKEAWAYS_REVISION"; unset must seed, not error.
     mem.sync_memory(tmp_path, "INIT")

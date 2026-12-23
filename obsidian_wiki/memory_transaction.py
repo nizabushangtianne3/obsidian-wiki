@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 JOURNAL = ".memory-transaction.json"
@@ -35,10 +36,24 @@ def atomic_bytes(path, data):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        try:
+            os.replace(tmp, path)
+        except OSError as exc:
+            # Name the page, not the temp: "which file could not be written" is
+            # the first question anyone asks of this error (on Windows the usual
+            # answer is a page someone made read-only).
+            raise type(exc)(exc.errno, f"{exc.strerror}: {path}", str(path)) from exc
         fsync_directory(path.parent)
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except PermissionError:
+            # The chmod above lent the temp the read-only page's own bit, and on
+            # Windows that bit is what refuses the unlink; the error being
+            # reported must not be replaced by this one, nor the temp left behind.
+            with suppress(OSError):
+                os.chmod(tmp, 0o600)
+                tmp.unlink(missing_ok=True)
 
 
 def _read(path):
