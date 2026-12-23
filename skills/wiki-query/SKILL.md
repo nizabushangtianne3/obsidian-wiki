@@ -35,7 +35,8 @@ By default, **all pages are returned** regardless of visibility tags. This prese
 If the user's query includes phrases like **"public only"**, **"user-facing"**, **"no internal content"**, **"as a user would see it"**, or **"exclude internal"**, activate **filtered mode**:
 
 - Build a **blocked tag set**: `{visibility/internal, visibility/pii}`
-- In the Index Pass (Step 2), skip any candidate whose frontmatter tags contain a blocked tag
+- In the Index Pass (Step 2), add `--public-only` to the index query; the result's
+  `scope.public_only` confirms the filter was applied
 - In Section/Full Read passes (Steps 3–4), do not read or cite any blocked page
 - Synthesize the answer **only from allowed pages** — do not mention that excluded pages exist
 
@@ -146,6 +147,8 @@ Build a candidate set *without opening any page bodies*:
 
 - You've already read `index.md` above — use it as the first filter. It lists every page with a one-line description and tags.
 - Use `Grep` to scan page **frontmatter only** for title, tag, alias, and summary matches. A pattern like `^(title|tags|aliases|summary):` scoped to vault `.md` files is far cheaper than content grep.
+- In filtered mode, prefer `obsidian-wiki query "<question>" --public-only --json` over
+  private-aware grep; check `scope.public_only` before using the result.
 - Collect the top 5–10 candidate page paths ranked by:
   1. Exact title or alias match
   2. Tag match

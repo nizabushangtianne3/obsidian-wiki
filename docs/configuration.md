@@ -380,7 +380,7 @@ Pages can carry a `visibility/` tag marking their intended reach. This is **enti
 | `visibility/internal` | Team-only — excluded in filtered mode |
 | `visibility/pii` | Sensitive — excluded in filtered mode |
 
-**Filtered mode** is opt-in, triggered by phrases like "public only", "user-facing answer", "no internal content", or "as a user would see it" in a query. Default mode shows everything.
+**Filtered mode** is opt-in. `query`, `recall`, and the server `search` tool take `--public-only` / `public_only`; `context-pack` already had the same filter. Default mode shows everything.
 
 `visibility/` tags are **system tags** — they don't count toward the 5-tag limit and are listed separately from domain/type tags in the taxonomy.
 

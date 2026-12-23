@@ -388,7 +388,7 @@ Every route below `/v1` needs `Authorization: Bearer <key>`. `/health` does not.
 | Method | Path | Notes |
 |---|---|---|
 | `GET` | `/health` | Liveness; also reports whether the vault directory exists, and `git_sync_ok` when sync is on |
-| `GET` | `/v1/search?q=&limit=&path_prefix=` | Ranked pages with summaries, (optionally one folder via `path_prefix`) from the same GraphRAG index the `wiki-query` skill uses |
+| `GET` | `/v1/search?q=&limit=&path_prefix=&public_only=` | Ranked pages with summaries, (optionally one folder via `path_prefix` and only public pages via `public_only`) from the same GraphRAG index the `wiki-query` skill uses |
 | `GET` | `/v1/pages/{path}` | One page as markdown, by vault-relative path |
 | `GET` | `/v1/assets/{path}` | One image from the vault (png, jpg, gif, webp, avif, bmp, ico, svg), by vault-relative path. A bare file name (`shot.png`) is found anywhere in the vault, like an Obsidian `![[shot.png]]` embed. Other file types and hidden folders are refused. Available to the read-only key |
 | `POST` | `/v1/pages` | `{title, category, content, tags, sources, summary, upsert, path?}` |

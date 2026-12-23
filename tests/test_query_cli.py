@@ -29,6 +29,24 @@ def _page(vault: Path, name: str, *, title: str, summary: str, links: list[str] 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _private_page(vault: Path, name: str, *, title: str, summary: str, tag: str) -> None:
+    path = vault / f"{name}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "---\n"
+        f"title: {title}\n"
+        "category: concepts\n"
+        f"tags: [{tag}]\n"
+        "sources: [manual]\n"
+        "created: 2026-07-01\n"
+        "updated: 2026-07-01\n"
+        f"summary: {summary}\n"
+        "---\n"
+        f"# {title}\n",
+        encoding="utf-8",
+    )
+
+
 def _run(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["HOME"] = str(home)
@@ -98,6 +116,32 @@ def test_query_cli_searches_raw_notes_by_default_and_can_skip_them(tmp_path: Pat
     assert raw_hit["raw"] is True
 
 
+def test_query_cli_public_only_excludes_internal_and_pii(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _page(vault, "public", title="Transformer Architecture", summary="Self-attention model.")
+    _private_page(vault, "internal", title="Internal launch", summary="Internal launch plan.",
+                  tag="visibility/internal")
+    _private_page(vault, "pii", title="Customer record", summary="Customer record details.",
+                  tag="visibility/pii")
+
+    config_dir = home / ".obsidian-wiki"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config").write_text(f'OBSIDIAN_VAULT_PATH="{vault}"\n', encoding="utf-8")
+
+    by_default = json.loads(_run(home, "query", "launch customer transformer", "--json").stdout)
+    assert {c["page"] for c in by_default["candidates"]} >= {
+        "public.md", "internal.md", "pii.md"
+    }
+
+    public = json.loads(_run(home, "query", "launch customer transformer", "--json", "--public-only").stdout)
+    pages = {c["page"] for c in public["candidates"]}
+    assert "public.md" in pages
+    assert "internal.md" not in pages
+    assert "pii.md" not in pages
+    assert public["scope"]["public_only"] is True
+
+
 def test_recall_cli_searches_raw_notes_by_default_and_can_skip_them(tmp_path: Path) -> None:
     home = tmp_path / "home"
     vault = tmp_path / "vault"
@@ -121,3 +165,24 @@ def test_recall_cli_searches_raw_notes_by_default_and_can_skip_them(tmp_path: Pa
     assert skipped.returncode == 0
     assert "[[_raw/notes]]" not in skipped.stdout
     assert "[[concepts/canonical]]" in skipped.stdout
+
+
+def test_recall_cli_public_only_excludes_internal_notes(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/canonical", title="Transformer Architecture",
+          summary="Self-attention model.")
+    _private_page(vault, "concepts/internal", title="Internal launch", summary="Internal launch plan.",
+                  tag="visibility/internal")
+
+    config_dir = home / ".obsidian-wiki"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "config").write_text(f'OBSIDIAN_VAULT_PATH="{vault}"\n', encoding="utf-8")
+
+    by_default = _run(home, "recall", "internal launch")
+    assert by_default.returncode == 0
+    assert "[[concepts/internal]]" in by_default.stdout
+
+    public = _run(home, "recall", "internal launch", "--public-only")
+    assert public.returncode == 0
+    assert "[[concepts/internal]]" not in public.stdout

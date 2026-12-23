@@ -114,6 +114,7 @@ class SearchScope(BaseModel):
     path_prefix: str | None = Field(None, description="Folder searched, or null for the whole vault.")
     searched: int = Field(description="Pages actually searched. 0 with a path_prefix means the folder was empty, not that the vault lacks the answer.")
     indexed: int = Field(description="Pages in the index before the folder filter.")
+    public_only: bool = Field(description="True when pages tagged `visibility/internal` or `visibility/pii` were left out.")
 
 
 class SearchCandidate(BaseModel):
@@ -175,9 +176,11 @@ def search(
         description="Explain one page instead: why PATH is or is not in `should_read` for this query — not "
                     "indexed, historical, out of scope, no match, cut, not read or read — in `explain.page`. "
                     "Implies `explain`.")] = "",
+    public_only: Annotated[bool, Field(description="Leave out pages tagged `visibility/internal` or `visibility/pii`.")] = False,
 ) -> SearchResult:
     """Search the wiki, optionally inside one folder; the reply's `scope` says what was searched."""
     raw = graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix,
+                      public_only=public_only,
                       explain=explain or bool(explain_page), explain_page=explain_page)
     raw.setdefault("explain", None)  # the one key the builder emits only on request
     return SearchResult.model_validate(raw)
@@ -1089,11 +1092,13 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/v1/search", dependencies=[Depends(require_key)])
-def http_search(q: str, limit: int = 8, path_prefix: str = "", explain: bool = False,
+def http_search(q: str, limit: int = 8, path_prefix: str = "", public_only: bool = False,
+                explain: bool = False,
                 explain_page: str = "") -> dict[str, Any]:
     # `search` returns a model so MCP can publish an output schema; HTTP wants the
     # plain object. Same data, two transports.
-    return search(q, limit, path_prefix, explain=explain, explain_page=explain_page).model_dump()
+    return search(q, limit, path_prefix, public_only=public_only,
+                  explain=explain, explain_page=explain_page).model_dump()
 
 
 @app.get("/v1/pages/{path:path}", dependencies=[Depends(require_key)])

@@ -21,7 +21,7 @@ from obsidian_wiki.vault import (  # noqa: E402
     split_frontmatter,
 )
 from obsidian_wiki import clock  # noqa: E402
-from obsidian_wiki.graphrag import CJK_STOP_BIGRAMS, script_runs  # noqa: E402
+from obsidian_wiki.graphrag import BLOCKED_PUBLIC_TAGS, CJK_STOP_BIGRAMS, script_runs  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
 from obsidian_wiki.temporal import current_entries, is_current, parse_date, superseded_target  # noqa: E402
 
@@ -31,7 +31,6 @@ MIN_BUDGET = 256
 MAX_BUDGET = 100_000
 SKIP_DIRS = VAULT_SKIP_DIRS
 SKIP_FILES = frozenset({"AGENTS.md", "CLAUDE.md", "GEMINI.md", "hot.md", "index.md", "log.md", "_insights.md"})
-BLOCKED_PUBLIC_TAGS = frozenset({"visibility/internal", "visibility/pii"})
 TIER_ORDER = {"core": 0, "supporting": 1, "peripheral": 2}
 _H1_RE = re.compile(r"^[ ]{0,3}#\s+(.+?)\s*$", re.MULTILINE)
 _SECTION_HEADING_RE = re.compile(r"^[ ]{0,3}(#{1,})\s+(.+?)\s*$")
@@ -813,6 +812,7 @@ def recall_brief(
     max_chars: int = 900,
     min_score: float = 7.0,
     include_raw: bool = True,
+    public_only: bool = False,
     explain: dict | None = None,
 ) -> str:
     """A few vault notes relevant to *prompt*, or "" when nothing clearly is.
@@ -856,9 +856,9 @@ def recall_brief(
     # Knowledge pages first, then the rough `_raw/` notes: an unpromoted note
     # is where the most detailed original evidence still lives, and the
     # same score gate applies, so nothing is listed that would not rank.
-    pages = load_pages(vault)
+    pages = load_pages(vault, public_only=public_only)
     if include_raw:
-        pages += load_raw_pages(vault)
+        pages += load_raw_pages(vault, public_only=public_only)
     for page in pages:
         title = _query_terms(page.title) | _query_terms(" ".join(page.aliases))
         tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)

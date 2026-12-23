@@ -64,6 +64,8 @@ from obsidian_wiki.temporal import current_entries, parse_date, superseded_targe
 __all__ = ["SKIP_DIRS", "SKIP_ROOT_FILES", "build_index", "classify_query",
            "current_pages", "find_path", "query", "rank_candidates"]
 
+BLOCKED_PUBLIC_TAGS = frozenset({"visibility/internal", "visibility/pii"})
+
 
 def _extract_scalar(front: str, key: str) -> str:
     """Extract a YAML scalar frontmatter value, folding block scalars (>, |).
@@ -97,7 +99,9 @@ def _extract_scalar(front: str, key: str) -> str:
     return ""
 
 
-def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
+def build_index(
+    vault: Path, *, include_raw: bool = True, public_only: bool = False
+) -> dict[str, dict]:
     """Build a lightweight index dict from vault frontmatter and wikilinks.
 
     Returns:
@@ -148,7 +152,7 @@ def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
         if m:
             tier = m.group(1).strip()
 
-        pages[slug] = {
+        page = {
             "title": title or page.stem,
             "tags": tags,
             "summary": summary,
@@ -164,6 +168,9 @@ def build_index(vault: Path, *, include_raw: bool = True) -> dict[str, dict]:
             "out_links": [],
             "in_links": [],
         }
+        if public_only and BLOCKED_PUBLIC_TAGS.intersection(page["tags"]):
+            continue
+        pages[slug] = page
 
     # Second pass: extract wikilinks
     known = set(pages.keys())
@@ -912,14 +919,20 @@ def query(
     include_historical: bool = False,
     path_prefix: str = "",
     include_raw: bool = True,
+    public_only: bool = False,
     explain: bool = False,
     explain_page: str = "",
 ) -> dict[str, Any]:
-    index = build_index(vault, include_raw=include_raw)
+    index = build_index(vault, include_raw=include_raw, public_only=public_only)
     prefix = path_prefix.strip().strip("/")
     if not index:
         result: dict[str, Any] = {
-            "scope": {"path_prefix": prefix or None, "searched": 0, "indexed": 0},
+            "scope": {
+                "path_prefix": prefix or None,
+                "searched": 0,
+                "indexed": 0,
+                "public_only": public_only,
+            },
             "answer_type": "direct",
             "candidates": [],
             "path": [],
@@ -1049,7 +1062,12 @@ def query(
 
     result = {
         # What this answer searched, so an agent can tell "nothing there" from "looked in the wrong place".
-        "scope": {"path_prefix": prefix or None, "searched": len(retrievable), "indexed": len(index)},
+        "scope": {
+            "path_prefix": prefix or None,
+            "searched": len(retrievable),
+            "indexed": len(index),
+            "public_only": public_only,
+        },
         "answer_type": answer_type,
         "candidates": [
             {

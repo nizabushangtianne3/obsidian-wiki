@@ -2351,15 +2351,37 @@ def test_search_reports_its_scope_and_can_be_limited_to_a_folder(client, tmp_pat
                       ("projects/acmeish/zebra-other.md", "Zebra Other")):
         _page(tmp_path, rel, f"---\ntitle: {name}\nsummary: zebra stripes\n---\nzebra stripes\n")
     everything = client.get("/v1/search", params={"q": "zebra"}).json()
-    assert everything["scope"] == {"path_prefix": None, "searched": 3, "indexed": 3}
+    assert everything["scope"] == {"path_prefix": None, "searched": 3, "indexed": 3,
+                                   "public_only": False}
     assert len(everything["candidates"]) == 3
 
     scoped = client.get("/v1/search", params={"q": "zebra", "path_prefix": "/projects/acme/"}).json()
-    assert scoped["scope"] == {"path_prefix": "projects/acme", "searched": 1, "indexed": 3}
+    assert scoped["scope"] == {"path_prefix": "projects/acme", "searched": 1, "indexed": 3,
+                               "public_only": False}
     assert [c["page"] for c in scoped["candidates"]] == ["projects/acme/zebra-plan.md"]  # not projects/acmeish
 
     empty = client.get("/v1/search", params={"q": "zebra", "path_prefix": "nowhere"}).json()
     assert empty["candidates"] == [] and empty["scope"]["searched"] == 0
+
+
+def test_search_public_only_excludes_internal_and_pii(client, tmp_path):
+    for rel, tag in (
+        ("concepts/public.md", "security"),
+        ("concepts/internal.md", "visibility/internal"),
+        ("concepts/pii.md", "visibility/pii"),
+    ):
+        _page(tmp_path, rel, f"---\ntitle: {rel.rsplit('/', 1)[-1].removesuffix('.md')}\ntags: [{tag}]\n"
+                             "summary: launch details\n---\nlaunch details\n")
+
+    public = client.get("/v1/search", params={"q": "launch details", "public_only": "true"}).json()
+    assert public["scope"]["public_only"] is True
+    assert [c["page"] for c in public["candidates"]] == ["concepts/public.md"]
+
+    default = client.get("/v1/search", params={"q": "launch details"}).json()
+    assert default["scope"]["public_only"] is False
+    assert {c["page"] for c in default["candidates"]} == {
+        "concepts/public.md", "concepts/internal.md", "concepts/pii.md",
+    }
 
 
 def test_search_includes_chinese_raw_notes_by_default(client, tmp_path):
@@ -2376,7 +2398,8 @@ def test_search_includes_chinese_raw_notes_by_default(client, tmp_path):
         params={"q": "知识库私有仓库同步的完整落地步骤是什么"},
     ).json()
 
-    assert result["scope"] == {"path_prefix": None, "searched": 1, "indexed": 1}
+    assert result["scope"] == {"path_prefix": None, "searched": 1, "indexed": 1,
+                               "public_only": False}
     assert result["candidates"][0]["page"] == "_raw/知识库私有仓库同步.md"
     assert result["candidates"][0]["raw"] is True
 

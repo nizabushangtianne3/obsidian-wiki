@@ -3208,6 +3208,7 @@ def cmd_query(args: argparse.Namespace) -> int:
             include_historical=args.include_historical,
             path_prefix=args.path_prefix,
             include_raw=not args.skip_raw,
+            public_only=args.public_only,
             explain=args.explain or bool(args.page),
             explain_page=args.page or "",
         )
@@ -4600,6 +4601,7 @@ def cmd_recall(args: argparse.Namespace) -> int:
             max_notes=args.max_notes,
             max_chars=args.max_chars,
             include_raw=not args.skip_raw,
+            public_only=args.public_only,
             explain=trace,
         )
     except ContextError as exc:
@@ -5259,6 +5261,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="restrict the search to distilled pages, leaving the rough notes under _raw/ out",
     )
     qq.add_argument(
+        "--public-only",
+        action="store_true",
+        help="exclude visibility/internal and visibility/pii notes",
+    )
+    qq.add_argument(
         "--include-historical",
         action="store_true",
         help="also rank pages whose valid_until has passed",
@@ -5637,6 +5644,11 @@ need quoting: query="how do transformers work".""",
         action="store_true",
         dest="skip_raw",
         help="restrict the search to distilled pages, leaving the rough notes under _raw/ out",
+    )
+    rc.add_argument(
+        "--public-only",
+        action="store_true",
+        help="exclude visibility/internal and visibility/pii notes",
     )
     rc.add_argument(
         "--explain",
