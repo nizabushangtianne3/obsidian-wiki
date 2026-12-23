@@ -1204,6 +1204,7 @@ def test_search_tool_description_tells_the_agent_which_pages_to_read(client):
 
     assert "Read every path in should_read" in tool[2]
     assert "candidates without should_read paths are only clues" in tool[2]
+    assert "public_only=true" in tool[2]
 
 
 @pytest.fixture
