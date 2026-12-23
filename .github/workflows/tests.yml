@@ -46,6 +46,13 @@ jobs:
         # tzdata: Windows ships no IANA zone database, which zoneinfo needs.
         run: python -m pip install --upgrade pip pytest tzdata
 
+      - name: Install the optional server extra
+        # tests/test_server*.py skip themselves without fastapi and mcp, so
+        # the 161 checks of the HTTP + MCP memory server the plugin talks to
+        # never ran here. The core wheel stays dependency-free; one job pays.
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: python -m pip install -e ".[server]"
+
       - name: Configure git identity
         # Some tests build throwaway git repos and commit to them.
         shell: bash
