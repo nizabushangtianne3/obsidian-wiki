@@ -22,6 +22,7 @@ from obsidian_wiki import clock
 
 TEMPORAL_FIELDS = ("valid_from", "valid_until")
 SUPERSEDED_FIELD = "superseded_by"
+YAML_NULLS = frozenset({"null", "~"})
 
 __all__ = [
     "SUPERSEDED_FIELD",
@@ -93,9 +94,10 @@ def superseded_target(raw: str) -> str:
     stripped. Callers apply their own slugging.
 
     The YAML spellings of "nothing" — `null`, `~`, `None`, quoted or not —
-    read as "". A dict serialised into frontmatter writes `null` for a missing
-    pointer, and taken literally that is a page named "null": the candidate
-    payload would advertise it as a replacement that does not exist.
+    read as "". The `_raw/` template writes `superseded_by: null`, and a dict
+    serialised into frontmatter writes `null` for a missing pointer; taken
+    literally that is a page named "null", and the candidate payload would
+    advertise it as a replacement that does not exist.
     """
     target = (raw or "").strip().strip("\"'")
     if target in ("null", "Null", "NULL", "~", "None"):

@@ -23,7 +23,7 @@ from obsidian_wiki.vault import (  # noqa: E402
 from obsidian_wiki import clock  # noqa: E402
 from obsidian_wiki.graphrag import CJK_STOP_BIGRAMS, script_runs  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
-from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
+from obsidian_wiki.temporal import current_entries, is_current, parse_date, superseded_target  # noqa: E402
 
 
 DEFAULT_BUDGET = 8_000
@@ -571,7 +571,7 @@ def _page_block(page: PageRecord, content: str) -> str:
     if page.valid_from or page.valid_until:
         # Event time, so a reader can tell a historical claim from a current one.
         metadata.append(f"Valid: {page.valid_from or '?'} – {page.valid_until or 'present'}")
-    if page.superseded_by:
+    if superseded_target(page.superseded_by):
         metadata.append(f"Superseded by: {page.superseded_by}")
     if page.lifecycle:
         metadata.append(f"Lifecycle: {page.lifecycle}")
@@ -824,6 +824,10 @@ def recall_brief(
     no spaces to split on, so it is matched by character bigrams on both
     sides. Injecting nothing beats injecting noise on every turn.
 
+    A page that no longer holds — superseded, or outside its
+    ``valid_from``/``valid_until`` — is left out even when it matches;
+    ``explain`` names that reason.
+
     ``explain`` (what `recall --explain` reads) is filled in as the brief is
     built: the terms and the words dropped from them, every page that matched
     anything with its points and the gate it failed, and what cut the pages
@@ -870,6 +874,11 @@ def recall_brief(
         # Two distinct prompt words must agree: one shared word is a coincidence.
         terms_hit = sum(1 for hit in hits if hit)
         reasons = []
+        # Stated as fact with no room for a caveat, so only pages that still hold.
+        if superseded_target(page.superseded_by):
+            reasons.append("superseded by another page")
+        elif not is_current(vars(page)):
+            reasons.append("outside its valid_from/valid_until window")
         if score < min_score:
             reasons.append(f"scores {score:g}, below min_score {min_score:g}")
         if terms_hit < 2:

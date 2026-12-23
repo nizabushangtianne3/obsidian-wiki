@@ -211,6 +211,28 @@ def test_recall_explains_the_gate_each_page_met_or_failed(tmp_path: Path) -> Non
     assert trace["listed"] == trace["passed"] == ["concepts/rate-limiting.md"] and trace["cut"] == []
 
 
+def test_recall_explains_why_a_page_that_no_longer_holds_is_left_out(tmp_path: Path) -> None:
+    """`--explain` exists to answer "why wasn't that page recalled". A page dropped
+    before it is scored would vanish from it without a word, knowledge or `_raw/`."""
+    vault = tmp_path / "vault"
+    _note(vault, "concepts/rate-limiting.md", "Rate limiting", "Token bucket rate limiting for APIs.", "[api]")
+    _note(vault, "concepts/old-rate-limiting.md", "Rate limiting (old)", "Leaky bucket rate limiting for APIs.", "[api]")
+    _note(vault, "_raw/expired-rate-limiting.md", "Rate limiting draft", "Token bucket rate limiting for APIs, draft.", "[api]")
+    old = vault / "concepts/old-rate-limiting.md"
+    old.write_text(old.read_text(encoding="utf-8").replace("tags:", 'superseded_by: "[[rate-limiting]]"\ntags:', 1), encoding="utf-8")
+    expired = vault / "_raw/expired-rate-limiting.md"
+    expired.write_text(expired.read_text(encoding="utf-8").replace("tags:", "valid_until: 2020-01-01\ntags:", 1), encoding="utf-8")
+    trace: dict = {}
+
+    brief = recall_brief(vault, "how should we do rate limiting on the api?", explain=trace)
+
+    assert trace["passed"] == ["concepts/rate-limiting.md"]
+    assert "[[concepts/rate-limiting]]" in brief and "old-rate-limiting" not in brief and "expired" not in brief
+    rows = {row["page"]: row for row in trace["pages"]}
+    assert rows["concepts/old-rate-limiting.md"]["reasons"] == ["superseded by another page"]
+    assert rows["_raw/expired-rate-limiting.md"]["reasons"] == ["outside its valid_from/valid_until window"]
+
+
 def test_recall_explains_the_chinese_function_bigrams_it_dropped(tmp_path: Path) -> None:
     """One table serves both paths: what `query --explain` reports as a dropped
     word, `recall --explain` reports as a dropped term. "我要的是完全无提示"
