@@ -119,6 +119,96 @@ def _safe_error(exc: BaseException) -> str:
     return text[:240]
 
 
+def _parent_pid(pid: int) -> int:
+    """The parent of ``pid`` as the OS reports it; 0 when it will not say."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class BasicInformation(ctypes.Structure):
+            _fields_ = [("ExitStatus", ctypes.c_long), ("PebBaseAddress", ctypes.c_void_p),
+                        ("AffinityMask", ctypes.c_void_p), ("BasePriority", ctypes.c_long),
+                        ("UniqueProcessId", ctypes.c_void_p), ("InheritedFromUniqueProcessId", ctypes.c_void_p)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p,
+                                                    wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+        ntdll.NtQueryInformationProcess.restype = wintypes.ULONG
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return 0
+        try:
+            info = BasicInformation()
+            status = ntdll.NtQueryInformationProcess(handle, 0, ctypes.byref(info), ctypes.sizeof(info), None)
+            return int(info.InheritedFromUniqueProcessId or 0) if status == 0 else 0
+        finally:
+            kernel32.CloseHandle(handle)
+    try:  # Linux: /proc/<pid>/stat, the field after the state is the parent
+        return int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _process_ancestors(limit: int = 4) -> list[int]:
+    """The processes above this one, nearest first: a hook names the Codex that ran it.
+
+    `codex-plugin status` reads "the open Codex ran a plugin hook after the
+    newer entry appeared" from this — the fact that its client re-read the
+    trust. A record without such an ancestor proves nothing: a `codex exec`
+    probe under the real CODEX_HOME writes the same health file.
+    """
+    ancestors: list[int] = []
+    pid = os.getpid()
+    for _ in range(limit):
+        parent = _parent_pid(pid)
+        if not parent or parent == pid:
+            break
+        ancestors.append(parent)
+        pid = parent
+    return ancestors
+
+
+def outcomes_after(moment: datetime, home: Optional[Path] = None) -> list[dict]:
+    """Health records written at or after ``moment``, oldest first.
+
+    Each is ``handler`` (``event:name``), ``outcome``, ``at``, ``ancestors``
+    and ``plugin`` (whether the plugin's own hook wrote it).
+    """
+    try:
+        data = json.loads(_health_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    if isinstance(data.get("vaults"), dict):
+        records = list(data["vaults"].values())
+    else:
+        records = [data.get("vault")]
+    found = []
+    for record in records:
+        handlers = record.get("handlers") if isinstance(record, dict) else None
+        for key, entry in (handlers or {}).items() if isinstance(handlers, dict) else []:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                at = datetime.fromisoformat(str(entry.get("at") or "").replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if at < moment:
+                continue
+            found.append({
+                "handler": str(key), "outcome": str(entry.get("outcome") or ""), "at": at,
+                "ancestors": [int(pid) for pid in (entry.get("ancestors") or []) if str(pid).isdigit()],
+                "plugin": bool(entry.get("plugin")),
+            })
+    found.sort(key=lambda item: item["at"])
+    return found
+
+
 def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                     error: str = "", *, home: Optional[Path] = None, source: str = "") -> None:
     """Record handler health without prompts, transcripts, or vault excerpts.
@@ -165,6 +255,12 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                 # and a healthy outcome may carry a note here as well
                 "error": re.sub(r"\s+", " ", str(error)).strip()[:240] if error else "",
                 "at": datetime.now(timezone.utc).isoformat(),
+                # Which Codex ran this hook (the processes above it), and
+                # whether it is the plugin's: `codex-plugin status` reads "the
+                # open Codex ran a hook after the newer entry appeared" from
+                # here, and a loose hook must not vouch for the plugin's.
+                "ancestors": _process_ancestors(),
+                "plugin": bool(os.environ.get("PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")),
             }
             if sources:
                 # The label belongs to the turn that produced it: a later

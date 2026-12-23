@@ -205,10 +205,14 @@ def test_uninstall_removes_the_marketplace_dir(home: Path, fake_install, monkeyp
     seen = []
     monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
     monkeypatch.setattr(cp, "_run_codex", lambda arguments: (seen.append(arguments) or 0, "removed"))
+    # A render waiting for Codex to quit goes with the plugin it belongs to.
+    (cp.staging_root(home) / "render").mkdir(parents=True)
     outcome = cp.uninstall(home)
     assert seen == [["plugin", "remove", ch.PLUGIN_ID], ["plugin", "marketplace", "remove", cp.MARKETPLACE_NAME]]
     assert outcome["removed"] is True and not cp.marketplace_root(home).exists()
+    assert outcome["staging_removed"] is True and not cp.staging_root(home).exists()
     assert cp.uninstall(home)["removed"] is False
+    assert "staging_removed" not in cp.uninstall(home)
 
 
 def test_cli_reports_registration_failure_as_exit_one(home: Path, fake_install, monkeypatch, capsys) -> None:
@@ -657,6 +661,48 @@ def test_install_defers_while_codex_runs_instead_of_activating_under_it(home: Pa
                                              "trust_hooks": True, "why": "running"})]
     assert outcome["trusted"] == [] and outcome["untrusted"] == {}
     assert outcome["dropped"] == []  # the copy Codex runs is exactly where it was
+    # … and so is the marketplace. A local marketplace is live — the open
+    # Codex's next `plugin/list` re-materializes from it whatever version is
+    # written there — so the render waits in staging, where no marketplace looks.
+    assert outcome["staged"] == str(cp.staging_root(home) / "render")
+    assert outcome["root"] == str(cp.plugin_root(home))
+    assert not (cp.plugin_root(home) / cp.MANIFEST_DIR / "plugin.json").exists()
+    assert not (cp.marketplace_root(home) / ".agents" / "plugins" / "marketplace.json").exists()
+    staged = cp.status(home)["staged"]
+    assert staged["version"] == outcome["version"] and staged["path"] == outcome["staged"]
+    assert json.loads((cp.staging_root(home) / "render" / cp.MANIFEST_DIR / "plugin.json")
+                      .read_text(encoding="utf-8"))["version"] == outcome["version"]
+
+
+def test_install_renders_in_place_the_version_codex_runs_and_clears_staging(home: Path, fake_install, monkeypatch) -> None:
+    """The version Codex already runs is rendered into the marketplace even
+    while it runs: identical content, nothing for the refresh to change. A
+    render an earlier deferred install left in staging has nothing left to do
+    then, and goes. `--no-register` stages a different version all the same —
+    the marketplace is no less live for a render nobody registers."""
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    staged = cp.install(home, vault="/tmp/vault", register=False)
+    assert staged["staged"] and not (cp.plugin_root(home) / cp.MANIFEST_DIR / "plugin.json").exists()
+    monkeypatch.setattr(cp, "installed_version", lambda: staged["version"])
+    outcome = cp.install(home, vault="/tmp/vault", register=False)
+    assert "staged" not in outcome and not cp.staging_root(home).exists()
+    assert cp.status(home)["staged"] is None and cp.status(home)["version"] == staged["version"]
+    assert json.loads((cp.plugin_root(home) / cp.MANIFEST_DIR / "plugin.json")
+                      .read_text(encoding="utf-8"))["version"] == staged["version"]
+
+
+def test_install_with_no_codex_renders_live_and_drops_a_stale_staging_copy(home: Path, fake_install, monkeypatch) -> None:
+    """No Codex: straight into the marketplace, and the staging copy an earlier
+    run left while Codex was open does not outlive it."""
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.old")
+    cp.install(home, vault="/tmp/vault", register=False)
+    assert cp.staged_render(home) is not None
+    monkeypatch.setattr(cp, "codex_processes", lambda: [])
+    outcome = cp.install(home, vault="/tmp/vault", register=False)
+    assert "staged" not in outcome and not cp.staging_root(home).exists()
+    assert cp.status(home)["version"] == outcome["version"]
 
 
 def test_install_still_registers_the_running_version_and_when_told_to_activate_anyway(
@@ -699,7 +745,51 @@ def test_running_codex_says_when_its_hooks_cannot_run(home: Path, monkeypatch) -
     assert cp.running_codex(home)["stale"] is False
     monkeypatch.setattr(cp, "codex_processes", lambda: [])
     assert cp.status(home)["running"] == {"pids": [], "started": {}, "earliest": None, "entry": "",
-                                          "entry_created": None, "stale": False, "detail": ""}
+                                          "entry_created": None, "stale": False, "retrusted": None, "detail": ""}
+
+
+def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(home: Path, monkeypatch) -> None:
+    """The entry is newer than the open Codex, and the trust was re-approved in
+    its own client (`/hooks`): that Codex re-read the trust and runs the newer
+    copy's hooks. The health file shows it — a plugin hook written under that
+    Codex after the entry appeared — and status stops saying NOT running, or
+    the owner restarts for nothing. A record whose Codex is gone (a `codex exec`
+    probe), one older than the entry, or a loose hook's, is no such proof."""
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "0.1+render.new")
+    entry = cp.cache_root(home) / "0.1+render.new"
+    entry.mkdir(parents=True)
+    created = cp._entry_created(entry)
+    earlier = (created - timedelta(hours=1)).astimezone()
+    monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: earlier})
+    monkeypatch.delenv("PLUGIN_ROOT", raising=False)
+    vault = home / "vault"
+    assert cp.running_codex(home)["stale"] is True
+    # A probe wrote this one: the Codex above it is not running any more.
+    monkeypatch.setattr(ch, "_process_ancestors", lambda limit=4: [4242])
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok", home=home)
+    assert cp.running_codex(home)["stale"] is True and cp.running_codex(home)["retrusted"] is None
+    # Under the open Codex, but a loose hook's: it does not vouch for the plugin's.
+    monkeypatch.setattr(ch, "_process_ancestors", lambda limit=4: [17164])
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok", home=home)
+    assert cp.running_codex(home)["stale"] is True
+    # The plugin's own hook under the open Codex, but older than the entry: no proof.
+    monkeypatch.setenv("PLUGIN_ROOT", str(entry))
+    ch._record_outcome("Stop", ch.CAPTURE, vault, "recorded", home=home)
+    later = datetime.now().astimezone()  # the entry appears after that record
+    monkeypatch.setattr(cp, "_entry_created", lambda _path: later)
+    assert cp.running_codex(home)["stale"] is True
+    # The plugin's own hook, under the open Codex, after the entry: proof.
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok", home=home)
+    running = cp.running_codex(home)
+    assert running["stale"] is False and running["retrusted"]["pid"] == 17164
+    assert running["retrusted"]["handler"] == "UserPromptSubmit:handler"
+    assert running["earliest"] == earlier.isoformat()
+    assert "ran UserPromptSubmit:handler" in running["detail"] and "re-read the trust" in running["detail"]
+    assert "plugin contents changed" not in running["detail"]
+    assert ch.outcomes_after(later - timedelta(seconds=1), home)[-1]["ancestors"] == [17164]
+    assert ch.outcomes_after(later - timedelta(seconds=1), home)[-1]["plugin"] is True
+    assert cp.status(home)["running"]["retrusted"]["pid"] == 17164
 
 
 def test_stale_mcp_names_a_server_that_predates_the_package(home: Path, monkeypatch) -> None:
@@ -782,9 +872,11 @@ def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install
     assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 0
     out = capsys.readouterr().out
     assert registered == [] and "activation deferred: a Codex is open" in out and "pid 7" in out
+    assert "staged at:" in out and "marketplace is live" in out
     assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault", "--activate-while-running"]) == 0
     out = capsys.readouterr().out
     assert registered == [1] and "WARNING: activated under a running Codex (pid 17164)" in out
+    assert "staged at:" not in out and not cp.staging_root(home).exists()
     # status names the open Codex and, when it predates the installed entry, says its hooks cannot run.
     _install(home)
     (home / "config.toml").write_text(f'[plugins."{ch.PLUGIN_ID}"]\nenabled = true\n', encoding="utf-8")
@@ -800,6 +892,7 @@ def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install
     assert cli.main(["codex-plugin", "status"]) == 0
     out = capsys.readouterr().out
     assert "open:     Codex is running (pid 17164" in out
+    assert "staged:   v" in out and "waiting in" in out  # the `_install` above staged it
     assert "hooks:    NOT running in the open Codex" in out and "Quit and reopen Codex" in out
     assert "mcp:      server pid 17720 — STALE:" in out
     assert "imported the package before it was last written" in out

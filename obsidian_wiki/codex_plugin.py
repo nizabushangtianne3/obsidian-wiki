@@ -596,6 +596,42 @@ def cache_root(codex_home: Optional[Path] = None) -> Path:
     return _home(codex_home) / "plugins" / "cache" / MARKETPLACE_NAME / PLUGIN_NAME
 
 
+STAGING_DIRNAME = "obsidian-wiki-plugin-staging"
+
+
+def staging_root(codex_home: Optional[Path] = None) -> Path:
+    """Where a render waits while Codex runs: outside every marketplace Codex lists.
+
+    A local marketplace directory is live. The app-server's ``plugin/list``
+    starts a cache refresh of the configured plugins whenever the version in
+    that directory differs from the installed one (codex-rs/core-plugins/src/
+    manager.rs, ``maybe_start_plugin_list_background_tasks`` ->
+    ``refresh_non_curated_plugin_cache_with_mode``), and the refresh replaces the
+    cache entry the open Codex is running — from then on every plugin hook in it
+    fails until Codex restarts or its client re-approves the hooks. Measured on
+    this machine (0.179): a render written there at 09:56 while Codex ran became
+    the running copy at 09:57 with no ``plugin add`` anywhere. So a new version
+    is rendered here while Codex runs, and into the marketplace only once
+    nothing runs (or when it is the very version Codex runs, which changes
+    nothing there).
+    """
+    return _home(codex_home) / STAGING_DIRNAME
+
+
+def staged_render(codex_home: Optional[Path] = None) -> Optional[dict]:
+    """The render waiting in ``staging_root`` — version, path, when written; None without one."""
+    root = staging_root(codex_home) / "render"
+    manifest_path = root / MANIFEST_DIR / "plugin.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        version = str(json.loads(manifest_path.read_text(encoding="utf-8")).get("version", ""))
+        written = datetime.fromtimestamp(manifest_path.stat().st_mtime).astimezone().isoformat()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return {"version": version, "path": str(root), "written": written}
+
+
 def pinned_entries(codex_home: Optional[Path] = None) -> dict[str, int]:
     """Installed cache entries a process holds as its working directory, with the error.
 
@@ -771,12 +807,17 @@ def running_codex(codex_home: Optional[Path] = None) -> dict:
     contents changed; hook approval required" — whatever the trust table on
     disk says now. Measured on codex-cli 0.179 against a fresh app-server,
     both with an unchanged and with a changed hook declaration. The fix is
-    never an install; it is a restart, so this is what `status` says.
+    never an install; it is a restart — or the client's own re-approval
+    (`/hooks`), after which that Codex re-reads the trust and runs the hooks
+    of the newer copy. A plugin hook it ran after the entry appeared is the
+    proof of that (``retrusted``), and then ``stale`` stays False: saying
+    "NOT running" about hooks that are recording would send the owner to
+    restart for nothing.
     """
     home = _home(codex_home)
     pids = sorted(codex_processes())
     running: dict = {"pids": pids, "started": {}, "earliest": None, "entry": "",
-                     "entry_created": None, "stale": False, "detail": ""}
+                     "entry_created": None, "stale": False, "retrusted": None, "detail": ""}
     if not pids:
         return running
     started = codex_start_times()
@@ -790,12 +831,43 @@ def running_codex(codex_home: Optional[Path] = None) -> dict:
     first = min(started, key=started.get)
     running["earliest"] = started[first].isoformat()
     if created > started[first]:
+        ran = _ran_under(started, created, home)
+        if ran:
+            running["retrusted"] = {**ran, "at": ran["at"].isoformat()}
+            running["detail"] = (
+                f"the open Codex (pid {ran['pid']}, started {started[ran['pid']]:%Y-%m-%d %H:%M}) loaded an "
+                f"earlier copy, but ran {ran['handler']} at {ran['at']:%H:%M} after v{version} was installed "
+                f"{created:%Y-%m-%d %H:%M}: it re-read the trust when its client re-approved the hooks, "
+                "so they run")
+            return running
         running["stale"] = True
         running["detail"] = (
             f"the open Codex (pid {first}, started {started[first]:%Y-%m-%d %H:%M}) loaded an earlier "
             f"copy; v{version} was installed {created:%Y-%m-%d %H:%M}, so until Codex restarts every "
             "plugin hook in it fails: plugin contents changed; hook approval required")
     return running
+
+
+def _ran_under(started: dict[int, datetime], created: datetime, codex_home: Optional[Path]) -> Optional[dict]:
+    """A plugin hook a running Codex dispatched after ``created``: ``pid``, ``handler``, ``at``.
+
+    The health file is written by the hook process itself and names the
+    processes above it. An ancestor that is a running Codex which started
+    before ``created`` means that Codex ran a hook after the newer entry was
+    installed — only a client re-approval gets it there. A record with no such
+    ancestor proves nothing: a ``codex exec`` probe with the real CODEX_HOME
+    writes the same file.
+    """
+    from obsidian_wiki import codex_hooks
+
+    for record in reversed(codex_hooks.outcomes_after(created, codex_home)):  # the latest is the one to name
+        if not record.get("plugin"):
+            continue
+        for pid in record.get("ancestors") or []:
+            moment = started.get(int(pid))
+            if moment is not None and moment < created:
+                return {"pid": int(pid), "handler": record["handler"], "at": record["at"]}
+    return None
 
 
 def mcp_server_processes() -> list[int]:
@@ -1212,6 +1284,24 @@ def _register(home: Path, version: str = "") -> dict:
     return {"status": "ok", "commands": ran}
 
 
+def _render_for(home: Path, vault: str, *, running: list[int], force_live: bool) -> tuple[dict, bool]:
+    """``(render, staged)``: into the marketplace, or — while Codex runs another version — only into staging.
+
+    Why not the marketplace: see ``staging_root``. The version Codex already
+    runs is rendered in place even while it runs: identical content, nothing
+    for the refresh to change. ``force_live`` is ``--activate-while-running``,
+    which takes the dead hooks knowingly and so needs the marketplace written.
+    """
+    live = plugin_root(home)
+    if not running or force_live:
+        return render(live, vault=vault), False
+    waiting = staging_root(home) / "render"
+    outcome = render(waiting, vault=vault)
+    if installed_version() == outcome["version"]:
+        return render(live, vault=vault), False
+    return outcome, True
+
+
 def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose: bool = True,
             register: bool = True, trust_hooks: bool = False, when_codex_exits: bool = False,
             activate_while_running: bool = False) -> dict:
@@ -1232,10 +1322,12 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
     codex-cli 0.179 with an unchanged and with a changed hook declaration,
     and the reason an in-place upgrade looked installed while nothing ran.
     So while Codex runs, ``install`` renders and schedules the detached
-    waiter (``codex_plugin_waiter``) instead of calling ``plugin add``; the
-    waiter activates this render right after Codex has quit, with the same
-    flags, and records hook trust there for the hooks of the render that ends
-    up installed. ``--activate-while-running`` takes the dead hooks knowingly.
+    waiter (``codex_plugin_waiter``) instead of calling ``plugin add`` — and
+    renders into ``staging_root``, not into the marketplace, which is live
+    (see ``staging_root``); the waiter renders and activates it right after
+    Codex has quit, with the same flags, and records hook trust there for the
+    hooks of the render that ends up installed. ``--activate-while-running``
+    takes the dead hooks knowingly.
 
     ``when_codex_exits`` covers the one case the process list cannot: Codex
     went unnoticed but ``plugin add`` found its entry held. Given it, that
@@ -1244,10 +1336,18 @@ def install(codex_home: Optional[Path] = None, *, vault: str = "", replace_loose
     from obsidian_wiki import codex_hooks
 
     home = _home(codex_home)
-    # Sampled before anything below starts a `codex` of its own.
-    running = sorted(codex_processes()) if register else []
-    outcome = render(plugin_root(home), vault=vault)
-    _write_json(marketplace_root(home) / ".agents" / "plugins" / "marketplace.json", marketplace_catalog())
+    # Sampled before anything below starts a `codex` of its own — with
+    # `--no-register` too: a render in the live marketplace is what the open
+    # Codex's next `plugin/list` activates, registered or not.
+    running = sorted(codex_processes())
+    outcome, staged = _render_for(home, vault, running=running, force_live=activate_while_running)
+    outcome["root"] = str(plugin_root(home))
+    if staged:
+        outcome["staged"] = str(staging_root(home) / "render")
+    else:
+        _write_json(marketplace_root(home) / ".agents" / "plugins" / "marketplace.json", marketplace_catalog())
+        if staging_root(home).exists():
+            shutil.rmtree(staging_root(home))
     removed: dict[str, list[str]] = {"skills": [], "shared_skills": [], "hooks": [], "mcp": []}
     if replace_loose:
         for index, skills_dir in enumerate(dict.fromkeys(codex_scanned_skill_dirs(home))):
@@ -1347,6 +1447,10 @@ def uninstall(codex_home: Optional[Path] = None) -> dict:
     if root.is_dir():
         shutil.rmtree(root)
         outcome["removed"] = True
+    staging = staging_root(home)
+    if staging.is_dir():
+        shutil.rmtree(staging)
+        outcome["staging_removed"] = True
     return outcome
 
 
@@ -1386,6 +1490,7 @@ def status(codex_home: Optional[Path] = None) -> dict:
         "enabled": is_enabled,
         "running": running_codex(home),
         "mcp": stale_mcp(home),
+        "staged": staged_render(home),
         "pending": record if record and record.get("state") in ("waiting", "installing") else None,
         "activation": record if record and record.get("state") not in ("waiting", "installing") else None,
     }

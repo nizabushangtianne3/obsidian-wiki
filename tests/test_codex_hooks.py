@@ -690,7 +690,52 @@ def test_status_counts_a_turn_the_gate_let_through_as_healthy(
 
     assert cmd_codex_hooks(Namespace(hooks_action="status", json=False, pretty=False, vault="")) == 0
     capture_line = next(line for line in capsys.readouterr().out.splitlines() if "capture" in line)
-    assert capture_line.startswith("ok ") and f"last={outcome} (transcript)" in capture_line
+    assert capture_line.startswith("ok ") and f"last={outcome}" in capture_line and "(transcript)" in capture_line
+    # When it was written: `last=recorded` on its own reads as alive an hour later.
+    assert re.search(rf"last={outcome} \d\d:\d\d \(transcript\)", capture_line)
+
+
+def test_clock_names_today_by_hour_and_an_older_day_by_its_date() -> None:
+    from datetime import timedelta
+
+    from obsidian_wiki import cli
+
+    now = datetime.now().astimezone()
+    assert cli._clock(now.isoformat()) == now.strftime("%H:%M")
+    old = now - timedelta(days=2)
+    assert cli._clock(old.isoformat()) == old.strftime("%m-%d %H:%M")
+    assert cli._clock("not a time") == ""
+
+
+def test_health_records_name_the_processes_above_the_hook_and_whose_hook_it_is(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`codex-plugin status` reads "the open Codex ran a plugin hook after the
+    newer entry appeared" from the health file, so a record names the processes
+    above the hook and whether the plugin's own hook wrote it; `outcomes_after`
+    hands back the records from a moment on, oldest first. The real ancestry is
+    asked of the OS: the first parent is the one Python reports."""
+    from datetime import timedelta
+
+    home, vault = tmp_path / "home with spaces", tmp_path / "vault"
+    if os.name == "nt" or Path("/proc").exists():
+        assert ch._process_ancestors(limit=1) == [os.getppid()]
+        assert len(ch._process_ancestors(limit=3)) >= 1
+    monkeypatch.setattr(ch, "_process_ancestors", lambda limit=4: [4242, 17164])
+    monkeypatch.setenv("PLUGIN_ROOT", "C:/cache/entry")
+    before = datetime.now(timezone.utc)
+    ch._record_outcome("UserPromptSubmit", "", vault, "ok", home=home)
+    monkeypatch.delenv("PLUGIN_ROOT")
+    ch._record_outcome("Stop", ch.CAPTURE, vault, "recorded", home=home)
+    stored = ch._health(home, vault)
+    assert stored["UserPromptSubmit:handler"]["ancestors"] == [4242, 17164]
+    assert stored["UserPromptSubmit:handler"]["plugin"] is True
+    assert stored["Stop:capture"]["plugin"] is False
+    found = ch.outcomes_after(before - timedelta(seconds=1), home)
+    assert [(item["handler"], item["outcome"], item["plugin"], item["ancestors"]) for item in found] == [
+        ("UserPromptSubmit:handler", "ok", True, [4242, 17164]),
+        ("Stop:capture", "recorded", False, [4242, 17164]),
+    ]
+    assert ch.outcomes_after(datetime.now(timezone.utc) + timedelta(seconds=5), home) == []
 
 
 def _auto(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -440,6 +440,20 @@ def _read_config_value(key: str) -> str:
     return ""
 
 
+def _clock(iso: str) -> str:
+    """When a health record was written: ``HH:MM`` today, ``MM-DD HH:MM`` before.
+
+    `last=recorded` alone reads as alive; with the hour next to it a hook that
+    stopped recording an hour ago is visible in the same glance.
+    """
+    try:
+        moment = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return ""
+    today = datetime.now().astimezone().date()
+    return moment.strftime("%H:%M" if moment.date() == today else "%m-%d %H:%M")
+
+
 def _read_config() -> dict[str, str]:
     if not GLOBAL_CONFIG.is_file():
         return {}
@@ -4281,6 +4295,8 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 if entry.registered and not entry.enabled:
                     detail += ", disabled"
                 detail += f", last={outcome}"
+                if entry.outcome_at:
+                    detail += f" {_clock(entry.outcome_at)}"
                 if entry.outcome_source:
                     detail += f" ({entry.outcome_source})"
                 if entry.outcome_sources:
@@ -4346,6 +4362,10 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
             lines.append(f"  skills: {len(outcome['skills'])} bundled")
             lines.append(f"  vault:  {outcome['vault'] or '(resolved from the global config at run time)'}")
             removed = outcome["removed"]
+            if outcome.get("staged"):
+                lines.append(f"  staged at: {outcome['staged']} — Codex is running another version, and the "
+                             "marketplace is live (its next plugin list would activate what is written there); "
+                             "this render reaches the marketplace once Codex has quit")
             if removed["skills"]:
                 lines.append(f"  - removed {len(removed['skills'])} loose skill(s) from ~/.codex/skills")
             if removed.get("shared_skills"):
@@ -4436,6 +4456,11 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 else:
                     stale = "  — not this render; re-run install with Codex closed or pass --when-codex-exits"
                 lines.append(f"  runs:     v{running}{stale}")
+            staged = outcome.get("staged")
+            if staged:
+                lines.append(f"  staged:   v{staged['version']} ({_clock(staged['written'])}), waiting in "
+                             f"{staged['path']} — the marketplace keeps v{outcome['version'] or '(none)'} "
+                             "until Codex has quit")
             pending = outcome.get("pending")
             if pending:
                 who = f"pid {pending['pid']}" if pending.get("pid") else "starting"
