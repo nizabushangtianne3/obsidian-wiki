@@ -1114,6 +1114,9 @@ class Turn:
     saved: str = ""
     started: Optional[float] = None
     read: bool = False
+    # The scan budget ran out before this turn's own first line: what was
+    # read is its end, and a prompt may sit above the budget.
+    truncated: bool = False
     reply: str = ""
     prompts: list = field(default_factory=list)
     changes: list = field(default_factory=list)
@@ -1295,6 +1298,7 @@ def _scan_turns(payload: dict, vault: Optional[Path], keep_going=None):
     try:
         if not path.is_file():
             return
+        oversized = path.stat().st_size > TRANSCRIPT_SCAN_LIMIT
         def wanted(turn: Turn) -> bool:
             return turn.turn_id == turn_id or keep_going is None or bool(keep_going(turn.turn_id, turn.started))
 
@@ -1347,6 +1351,10 @@ def _scan_turns(payload: dict, vault: Optional[Path], keep_going=None):
     except OSError:
         return
     if turn.turn_id and wanted(turn):
+        if oversized:
+            # Its own `task_started` was never met and the file is larger than
+            # what was read: the beginning of this turn sits above the budget.
+            turn.truncated = True
         yield _settled(turn)
 
 
@@ -1397,7 +1405,13 @@ def _record_section(payload: dict, turn: Turn, *, backfill: bool = False) -> str
         for prompt in turn.prompts:
             lines += [f"**提问**：{_clip(prompt, RECORD_PROMPT_LIMIT)}", ""]
     else:
-        lines += [f"**提问**：{'（目标自动续跑，无新提问）' if turn.read else '（没有会话记录，提问未录到）'}", ""]
+        if turn.truncated:
+            note = "（本轮很长，开头在会话记录的读取预算之外，提问未读到）"
+        elif turn.read:
+            note = "（目标自动续跑，无新提问）"
+        else:
+            note = "（没有会话记录，提问未录到）"
+        lines += [f"**提问**：{note}", ""]
     reply = _clip(payload.get("last_assistant_message"), RECORD_REPLY_LIMIT)
     lines += ["**最终回复**：", "", f"> {reply or '（空）'}", ""]
     if backfill:
@@ -1589,7 +1603,8 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
         session = _record_session(payload)
         turn_key = f"轮次 {str(payload.get('turn_id') or '')[-12:]}"
         rel = _record_rel(vault, payload)
-        prompts = turn.prompts or ["（目标自动续跑）" if turn.read else "（没有会话记录）"]
+        prompts = turn.prompts or [("（提问未读到：本轮超出会话记录读取预算）" if turn.truncated
+                                    else "（目标自动续跑）" if turn.read else "（没有会话记录）")]
         try:
             _append_record(vault, rel, _record_title(payload, rel), session,
                            prompts[0], prompts[-1], turn_key, _record_section(payload, turn))

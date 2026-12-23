@@ -646,6 +646,31 @@ def test_capture_reads_the_transcript_from_its_end_within_a_budget(
     assert 0 < sum(sizes) <= 4096
 
 
+def test_a_turn_longer_than_the_scan_budget_is_recorded_as_truncated_not_as_unprompted(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A turn whose beginning sits above the scan budget is read from its end
+    only. The record must say the prompt was not reached — not claim the turn
+    ran on its own ("目标自动续跑"): that line is a statement about the user, and
+    here it would be false. Within the budget the same turn reads whole."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"sync": lambda self: None})())
+    filler = [{"type": "event_msg", "payload": {"type": "token_count", "info": "x" * 90}}] * 400
+    transcript = _rollout(tmp_path, *_turn("turn-new", _user("写不进去是啥？"), *filler))
+    assert transcript.stat().st_size > 4096
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 4096)
+    turn = ch._read_turn(_stop(transcript), vault)
+    assert turn.truncated is True and turn.prompts == []
+    section = ch._record_section(_stop(transcript), turn)
+    assert "读取预算" in section and "目标自动续跑" not in section
+    assert ch._capture(_stop(transcript), vault)[1] == "recorded"
+    page = (vault / ch._record_rel(vault, _stop(transcript))).read_text(encoding="utf-8")
+    assert "读取预算" in page and "目标自动续跑" not in page
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 10_000_000)
+    turn = ch._read_turn(_stop(transcript), vault)
+    assert turn.truncated is False and turn.prompts == ["写不进去是啥？"]
+
+
 def test_tail_lines_yield_every_complete_line_newest_first_across_blocks(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lines = ["短 line 一", "b", "a much longer line with spaces and punctuation .",
