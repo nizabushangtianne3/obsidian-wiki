@@ -161,7 +161,9 @@ def _record_outcome(event: str, name: str, vault: Path, outcome: str,
                 sources[source] = int(sources.get(source, 0)) + 1
             entry = {
                 "outcome": outcome,
-                "error": _safe_error(RuntimeError(error)) if error else "",
+                # already a message: every caller formats its own exception,
+                # and a healthy outcome may carry a note here as well
+                "error": re.sub(r"\s+", " ", str(error)).strip()[:240] if error else "",
                 "at": datetime.now(timezone.utc).isoformat(),
             }
             if sources:
@@ -917,7 +919,11 @@ def _fit_prompt_lines(lines: list[str]) -> list[str]:
 #       see. A vault that cannot be written (moved, full, locked by a rebase,
 #       a refusing WIKI_WRITE_HOOK) is not a reason to show anything either:
 #       the record is spooled under CODEX_HOME and the next Stop writes it.
-#       `codex-hooks status` is where a failure shows.
+#       `codex-hooks status` is where a failure shows. A turn that never got
+#       a Stop — Codex was closed or restarted while it ran (20 of 666 turns
+#       in one month of this machine's rollouts) — is written by the thread's
+#       next Stop from the transcript, marked 补记, so that "every turn is
+#       recorded" does not depend on the turn having ended politely.
 #   block — the earlier contract: block with the wiki-capture reminder until
 #       the agent saved something or wrote a standalone SKIP. A turn the
 #       transcript shows already saved is let through without a block.
@@ -941,9 +947,11 @@ TRANSCRIPT_SCAN_LIMIT = 16 * 1024 * 1024
 TRANSCRIPT_BLOCK = 1024 * 1024
 # Value markers survive any JSON spacing; the one key marker is spelled both
 # ways, because a rollout is compact and a test fixture need not be.
-TRANSCRIPT_MARKERS = (b'"task_started"', b'"turn_context"', b'"McpToolCall"',
-                      b'"FileChange"', b'"function_call"', b'"custom_tool_call"',
-                      b'"role":"user"', b'"role": "user"')
+TRANSCRIPT_MARKERS = (b'"task_started"', b'"turn_context"', b'"McpToolCall"', b'"FileChange"',
+                      b'"type":"function_call"', b'"type": "function_call"',
+                      b'"type":"custom_tool_call"', b'"type": "custom_tool_call"',
+                      b'"role":"user"', b'"role": "user"',
+                      b'"role":"assistant"', b'"role": "assistant"')
 CAPTURE_SERVER = "wiki-memory"
 CAPTURE_TOOLS = ("memory_write", "memory_write_many")
 # Rebuilt by `memory_sync` after any write, including another thread's.
@@ -964,6 +972,17 @@ RECORD_INTRO = (
     "或用 wiki-capture / wiki-digest 从本页提炼。"
 )
 SPOOL_DIRNAME = "obsidian-wiki-record-spool"
+# A Stop also writes the thread's earlier turns that are on no record page:
+# the ones whose own Stop never ran because Codex was closed or restarted
+# while they ran. Bounded both ways — a turn older than the window is
+# history rather than a gap, and one Stop writes at most so many.
+BACKFILL_WINDOW = 48 * 3600
+BACKFILL_LIMIT = 40
+BACKFILL_MARK = "（补记）"
+BACKFILL_NOTE = (
+    "> 补记：这一轮原本不在实录页上——它结束时 Stop 没能写入（Codex 在它运行时被关闭或重启，"
+    "或钩子当时没在跑），由之后的 Stop 从会话记录补写；「最终回复」是记录里这一轮的最后一条消息，未必是收尾。"
+)
 # What Codex puts in the user's seat that the owner did not type: the goal
 # continuation, the environment block, a hook's block reason fed back as a
 # `<hook_prompt>`, a subagent's report. None of it is the turn's prompt.
@@ -976,10 +995,13 @@ _INJECTED_CONTEXT = re.compile(
 
 @dataclass
 class Turn:
-    """What the session's transcript says about the turn that is stopping."""
+    """What the session's transcript says about one turn: the one that is
+    stopping, or — when it is backfilled — an earlier one that never got a Stop."""
+    turn_id: str = ""
     saved: str = ""
     started: Optional[float] = None
     read: bool = False
+    reply: str = ""
     prompts: list = field(default_factory=list)
     changes: list = field(default_factory=list)
     tools: dict = field(default_factory=dict)
@@ -1088,10 +1110,19 @@ def _stop_mode() -> str:
     return value if value in STOP_MODES else AUTO
 
 
+def _message_text(data: dict) -> str:
+    """The text of a message line, whatever it was split into."""
+    return " ".join(str(part.get("text", "")) for part in (data.get("content") or []) if isinstance(part, dict))
+
+
 def _prompt_text(data: dict) -> str:
     """The owner's words from a user line, without what Codex inserted around them."""
-    text = " ".join(str(part.get("text", "")) for part in (data.get("content") or []) if isinstance(part, dict))
-    return " ".join(_INJECTED_CONTEXT.sub("", text).split())[:RECORD_PROMPT_LIMIT]
+    return " ".join(_INJECTED_CONTEXT.sub("", _message_text(data)).split())[:RECORD_PROMPT_LIMIT]
+
+
+def _now() -> float:
+    """The clock the backfill window is measured against."""
+    return time.time()
 
 
 def _written_paths(result: object) -> list:
@@ -1125,18 +1156,36 @@ def _collect_item(item: object, turn: Turn) -> None:
         turn.changes += [path for path in paths if isinstance(path, str) and path not in turn.changes]
 
 
-def _read_turn(payload: dict, vault: Optional[Path]) -> Turn:
-    """The stopping turn, read backwards from the rollout's end to its boundary."""
-    turn = Turn()
+def _scan_turns(payload: dict, vault: Optional[Path], keep_going=None):
+    """The stopping turn and each earlier one, newest first, read backwards
+    from the rollout's end within the scan budget.
+
+    Read backwards, a turn's body comes before its name does. Its own
+    `task_started` is its oldest line; the lines older than that are the
+    previous turn's body, which is named only when its `turn_context` is
+    met. So a turn closes at its `task_started`, and what is read after
+    that is collected for a nameless turn until a boundary names it —
+    otherwise the previous turn's prompts land on this one (measured: a
+    section listing ten questions, nine of them asked in earlier turns).
+
+    `keep_going(turn_id, started)` is asked when a turn is closed — with
+    the start its own `task_started` gave it, before anything older is
+    read — except for the stopping turn, which is always yielded. Without
+    it the scan ends at the first boundary, which is all the stopping turn
+    needs.
+    """
     turn_id = str(payload.get("turn_id") or "")
     transcript = str(payload.get("transcript_path") or "").strip()
     if not turn_id or not transcript:
-        return turn
+        return
     path = Path(transcript)
     try:
         if not path.is_file():
-            return turn
-        turn.read = True
+            return
+        def wanted(turn: Turn) -> bool:
+            return turn.turn_id == turn_id or keep_going is None or bool(keep_going(turn.turn_id, turn.started))
+
+        turn = Turn(turn_id=turn_id, read=True)
         for line in _tail_lines(path, TRANSCRIPT_SCAN_LIMIT):
             if not any(marker in line for marker in TRANSCRIPT_MARKERS):
                 continue
@@ -1148,10 +1197,26 @@ def _read_turn(payload: dict, vault: Optional[Path]) -> Turn:
                 continue
             data = event["payload"]
             if event.get("type") == "turn_context" or data.get("type") == "task_started":
-                if data.get("turn_id") != turn_id:
-                    break  # the previous turn begins here; the same id is a compaction
-                turn.started = _turn_start(event, data) or turn.started
-            elif data.get("type") == "item_completed" and data.get("turn_id") in (None, turn_id):
+                seen, started = str(data.get("turn_id") or ""), _turn_start(event, data)
+                if seen != turn.turn_id:
+                    # another turn begins here; what was read since is the
+                    # body of the one being closed, which had no name yet
+                    if turn.turn_id:
+                        if not wanted(turn):
+                            return
+                        yield _settled(turn)
+                        turn = Turn(read=True)
+                    turn.turn_id, turn.started = seen, started
+                else:
+                    turn.started = started or turn.started
+                if data.get("type") == "task_started" and turn.turn_id == seen:
+                    # the turn's own first line: everything older is another turn's
+                    if not wanted(turn):
+                        return
+                    yield _settled(turn)
+                    turn = Turn(read=True)
+            elif data.get("type") == "item_completed" and (
+                    not turn.turn_id or data.get("turn_id") in (None, turn.turn_id)):
                 item = data.get("item")
                 if not turn.saved and _item_saved(item, vault):
                     turn.saved = "transcript"
@@ -1160,17 +1225,33 @@ def _read_turn(payload: dict, vault: Optional[Path]) -> Turn:
                 prompt = _prompt_text(data)
                 if prompt:
                     turn.prompts.append(prompt)
+            elif event.get("type") == "response_item" and data.get("role") == "assistant":
+                # read backwards, the first one met is the turn's last word
+                turn.reply = turn.reply or " ".join(_message_text(data).split())
             elif (event.get("type") == "response_item" and data.get("type") in ("function_call", "custom_tool_call")
                   and vault is not None and b".md" in line):
                 turn.commands.append(line)
     except OSError:
-        return Turn()
+        return
+    if turn.turn_id and wanted(turn):
+        yield _settled(turn)
+
+
+def _settled(turn: Turn) -> Turn:
+    """A turn that was read backwards, put back into the order it happened."""
     for listed in (turn.prompts, turn.changes, turn.pages, turn.commands):
         listed.reverse()
-    if not turn.saved and turn.started is not None and turn.commands:
-        if _page_named_since(vault, turn.started, turn.commands):
-            turn.saved = "vault"
     return turn
+
+
+def _read_turn(payload: dict, vault: Optional[Path]) -> Turn:
+    """The stopping turn, read backwards from the rollout's end to its boundary."""
+    for turn in _scan_turns(payload, vault):
+        if not turn.saved and turn.started is not None and turn.commands:
+            if _page_named_since(vault, turn.started, turn.commands):
+                turn.saved = "vault"
+        return turn
+    return Turn()
 
 
 def _turn_capture(payload: dict, vault: Optional[Path]) -> str:
@@ -1188,10 +1269,17 @@ def _short_path(path: str) -> str:
     return path.replace(home, "~") if home and path.startswith(home) else path
 
 
-def _record_section(payload: dict, turn: Turn) -> str:
-    """This turn as one section of its thread's record page."""
+def _record_section(payload: dict, turn: Turn, *, backfill: bool = False) -> str:
+    """This turn as one section of its thread's record page.
+
+    The heading is when the turn began — the same for a section written at
+    its own Stop and for one backfilled later — and a backfilled one says
+    why it is late.
+    """
     turn_key = f"轮次 {str(payload.get('turn_id') or '')[-12:]}"
-    lines = [f"## {datetime.now().astimezone():%H:%M} {turn_key}", ""]
+    moment = (datetime.fromtimestamp(turn.started).astimezone() if turn.started is not None
+              else datetime.now().astimezone())
+    lines = [f"## {moment:%H:%M} {turn_key}{BACKFILL_MARK if backfill else ''}", ""]
     if turn.prompts:
         for prompt in turn.prompts:
             lines += [f"**提问**：{_clip(prompt, RECORD_PROMPT_LIMIT)}", ""]
@@ -1199,6 +1287,8 @@ def _record_section(payload: dict, turn: Turn) -> str:
         lines += [f"**提问**：{'（目标自动续跑，无新提问）' if turn.read else '（没有会话记录，提问未录到）'}", ""]
     reply = _clip(payload.get("last_assistant_message"), RECORD_REPLY_LIMIT)
     lines += ["**最终回复**：", "", f"> {reply or '（空）'}", ""]
+    if backfill:
+        lines += [BACKFILL_NOTE, ""]
     if turn.changes:
         lines.append("**改动文件**：")
         lines += [f"- `{_short_path(change)}`" for change in turn.changes[:RECORD_CHANGES_LIMIT]]
@@ -1312,12 +1402,43 @@ def _drain_spool(vault: Path) -> int:
     return landed
 
 
-def _record_rel(vault: Path, payload: dict) -> str:
-    """The thread's record page: one per Codex thread per vault day."""
+def _backfill(vault: Path, payload: dict) -> str:
+    """Write the thread's earlier turns that are on no record page, oldest
+    first. What it did, for the health record."""
+    session = str(payload.get("session_id") or "")[:8] or "session"
+    now = _now()
+    missing: list = []
+
+    def unrecorded(turn_id: str, started: Optional[float]) -> bool:
+        if not turn_id or started is None or started < now - BACKFILL_WINDOW or len(missing) >= BACKFILL_LIMIT:
+            return False
+        try:
+            page = (vault / _record_rel(vault, payload, started)).read_text(encoding="utf-8")
+        except OSError:
+            return True  # no page for that day: nothing of it was recorded
+        return f"轮次 {turn_id[-12:]}" not in page
+
+    stopping = str(payload.get("turn_id") or "")
+    for turn in _scan_turns(payload, None, keep_going=unrecorded):
+        if turn.turn_id != stopping:
+            missing.append(turn)
+    for turn in reversed(missing):
+        rel = _record_rel(vault, payload, turn.started)
+        section = _record_section({"turn_id": turn.turn_id, "last_assistant_message": turn.reply}, turn, backfill=True)
+        _append_record(vault, rel, _record_title(payload, rel), session,
+                       turn.prompts[0] if turn.prompts else "", turn.prompts[-1] if turn.prompts else "",
+                       f"轮次 {turn.turn_id[-12:]}", section)
+    return f"backfilled {len(missing)} turn(s)" if missing else ""
+
+
+def _record_rel(vault: Path, payload: dict, started: Optional[float] = None) -> str:
+    """The thread's record page: one per Codex thread per vault day — the
+    stopping turn's, or the day a turn being backfilled started."""
     from obsidian_wiki import clock
 
     session = str(payload.get("session_id") or "")[:8] or "session"
-    today = clock.today(clock.wiki_timezone(vault))
+    now = datetime.fromtimestamp(started, timezone.utc) if started is not None else None
+    today = clock.today(clock.wiki_timezone(vault), now=now)
     return f"{RECORD_CATEGORY}/codex-会话-{session}-{today}.md"
 
 
@@ -1345,15 +1466,23 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
         try:
             _append_record(vault, rel, _record_title(payload, rel), session,
                            prompts[0], prompts[-1], turn_key, _record_section(payload, turn))
-            warning = ""
+            notes = []
+            try:
+                # the stopping turn is on its page; a turn still missing is
+                # found again by the next Stop, so this can only add
+                filled = _backfill(vault, payload)
+            except Exception as exc:
+                filled = f"backfill stopped: {_safe_error(exc)}"
+            if filled:
+                notes.append(filled)
             try:
                 _memory(vault).sync()
             except Exception as exc:  # the page is on disk; the next memory_sync indexes it
-                warning = f"index not rebuilt: {_safe_error(exc)}"
+                notes.append(f"index not rebuilt: {_safe_error(exc)}")
         except Exception as exc:
             error = _safe_error(exc)
             return {}, "failed", turn.saved, f"{error}; spooled for the next Stop ({_spool(payload, turn, Path(vault), error)})"
-        return {}, "recorded", turn.saved, warning
+        return {}, "recorded", turn.saved, "; ".join(notes)
     if SKIP_RE.search(str(payload.get("last_assistant_message", ""))[-1200:]):
         return {}, "skipped", "", ""
     if turn.saved:

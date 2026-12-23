@@ -8,7 +8,9 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -429,14 +431,20 @@ def _rollout(tmp_path: Path, *entries: dict) -> Path:
     return path
 
 
-def _turn(turn_id: str, *items: dict) -> list[dict]:
+def _turn(turn_id: str, *items: dict, started: int = _EPOCH) -> list[dict]:
     """`task_started` + `turn_context` + the turn's items, in rollout order."""
-    return [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id, "started_at": _EPOCH}},
+    return [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id, "started_at": started}},
             {"type": "turn_context", "payload": {"turn_id": turn_id}}, *items]
 
 
-def _previous(turn_id: str, *items: dict) -> list[dict]:
-    return [*_turn(turn_id, *items), {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id}}]
+def _previous(turn_id: str, *items: dict, started: int = _EPOCH) -> list[dict]:
+    return [*_turn(turn_id, *items, started=started),
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id}}]
+
+
+def _cut(turn_id: str, *items: dict, started: int = _EPOCH) -> list[dict]:
+    """A turn Codex was closed in the middle of: it begins, and it never ends."""
+    return _turn(turn_id, *items, started=started)
 
 
 def _mcp(turn_id: str, tool: str, *, status: str = "completed", server: str = "wiki-memory",
@@ -559,6 +567,32 @@ def test_capture_counts_a_page_a_command_of_the_turn_wrote_in_place(
     assert _invoke("Stop", hot, vault, "capture")[1]["decision"] == "block", "a rebuilt index is not a capture"
 
 
+def test_the_turn_before_is_not_read_as_part_of_the_stopping_turn(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Read backwards, a turn's body comes before its name: its own
+    `task_started` is its oldest line. A scan that stops at the previous
+    turn's `turn_context` has already read that turn's body — its prompts,
+    and its commands. A real record listed ten questions in one section,
+    nine of them asked in earlier turns; and a command of an earlier turn
+    naming a page another thread then changed passed for this agent's own
+    write, letting the turn through unsaved."""
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
+    vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
+    page = vault / "concepts" / "touched.md"
+    page.parent.mkdir()
+    page.write_text("---\ntitle: Touched\n---\n", encoding="utf-8")
+    os.utime(page, (_EPOCH + 30, _EPOCH + 30))  # changed after the stopping turn began, by someone else
+    transcript = _rollout(tmp_path, *_previous(
+        "turn-old", _user("上一轮的提问"), _assistant("上一轮的回复"),
+        _command("Set-Content concepts/touched.md earlier")), *_turn("turn-new", _user("这一轮的提问")))
+
+    assert _invoke("Stop", _stop(transcript), vault, "capture")[1]["decision"] == "block"
+
+    turn = ch._read_turn(_stop(transcript), vault)
+    assert turn.prompts == ["这一轮的提问"] and turn.commands == [] and turn.started == _EPOCH
+
+
 def test_capture_reads_the_transcript_from_its_end_within_a_budget(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))
@@ -640,6 +674,24 @@ def _user(text: str) -> dict:
             "payload": {"role": "user", "content": [{"type": "input_text", "text": text}]}}
 
 
+def _assistant(text: str) -> dict:
+    return {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                                                 "content": [{"type": "output_text", "text": text}]}}
+
+
+def _backfill_clock(monkeypatch: pytest.MonkeyPatch, now: Optional[float] = None) -> int:
+    """Pin the clock the backfill window is measured against, and return a
+    turn start on the same vault day as the page the test will read.
+
+    A start fixed at one date stops being "today" when the clock passes
+    midnight UTC: with `_EPOCH` (the 22nd, 14:50 UTC) this suite was green
+    at 23:40 and red at 00:03, because the backfilled turn went to the
+    page of its own day."""
+    noon = int(datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0).timestamp())
+    monkeypatch.setattr(ch, "_now", lambda: now if now is not None else noon + 1200)
+    return noon - 600
+
+
 def _record_page(vault: Path, session: str = "01a2786a-07e5-74a3-83d7-d0c91ed20760") -> Path:
     from obsidian_wiki import clock
 
@@ -669,11 +721,12 @@ def test_auto_mode_records_the_turn_and_shows_nothing(
     conversation, and the turn is in the vault. The record keeps what was
     asked, what was answered, what changed and what the agent saved itself;
     what Codex puts in the user's seat (a hook's own reminder) is not a
-    prompt."""
+    prompt. The turn before it is three days old and on no page: history,
+    not a gap, so it is left alone."""
     _auto(home, monkeypatch)
     vault = _vault(tmp_path)
     changed = [str(vault / "concepts" / "a.md"), str(tmp_path / "src" / "cli.py")]
-    transcript = _rollout(tmp_path, *_previous("turn-old"), *_turn(
+    transcript = _rollout(tmp_path, *_previous("turn-old", started=_EPOCH - 3 * 86400), *_turn(
         "turn-new",
         _user("重启了，验证下"),
         _user('<hook_prompt hook_run_id="stop:11">结束前必须按 wiki-capture 规则检查并保存</hook_prompt>'),
@@ -790,8 +843,141 @@ def test_auto_mode_spools_a_record_the_vault_refused_and_writes_it_at_the_next_s
 
     text = _record_page(vault).read_text(encoding="utf-8")
     assert text.index("磁盘满时的提问") < text.index("恢复后的提问")
+    assert text.count("轮次 turn-new") == 1 and "（补记）" not in text  # drained, so no longer a gap
     assert list(ch._spool_dir(home).glob("*.json")) == []
     assert ch._health(home, vault)["Stop:capture"]["outcome"] == "recorded"
+
+
+def test_auto_mode_backfills_the_turn_that_never_got_a_stop(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Codex was closed or restarted while a turn ran, so its Stop never
+    fired and nobody wrote it. The thread's next Stop finds it on no page
+    and writes it from the transcript — when it ran, marked 补记, with the
+    last thing said in it — and still shows nothing."""
+    _auto(home, monkeypatch)
+    began = _backfill_clock(monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_cut("turn-cut", _user("被重启打断的提问"), _assistant("被打断前的话"), started=began),
+                          *_turn("turn-new", _user("重启后的提问"), started=began + 300))
+
+    assert _invoke("Stop", _stop(transcript, last_assistant_message="重启后的回答"), vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert re.search(r"^## \d\d:\d\d 轮次 turn-cut（补记）$", text, re.M)
+    assert f"## {datetime.fromtimestamp(began + 300).astimezone():%H:%M} 轮次 turn-new" in text  # headed by when it began
+    assert "**提问**：被重启打断的提问" in text and "> 被打断前的话" in text
+    assert "> 补记：这一轮原本不在实录页上" in text
+    assert text.index("重启后的提问") < text.index("被重启打断的提问")  # the stopping turn is written first
+    stopping, backfilled = text.split("\n## ")[1:]  # each section asks only its own question
+    assert stopping.count("**提问**：") == 1 and "被重启打断的提问" not in stopping
+    assert backfilled.count("**提问**：") == 1 and "重启后的提问" not in backfilled
+    record = ch._health(home, vault)["Stop:capture"]
+    assert (record["outcome"], record["error"]) == ("recorded", "backfilled 1 turn(s)")
+
+    assert _invoke("Stop", _stop(transcript, last_assistant_message="重启后的回答"), vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert text.count("轮次 turn-cut") == 1 and text.count("轮次 turn-new") == 1
+    assert ch._health(home, vault)["Stop:capture"]["error"] == ""
+
+
+def test_backfill_stops_at_the_first_turn_that_is_already_recorded(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Only the gap is written: a turn that is on its page ends the search,
+    so each Stop looks back no further than the turn before it and a page
+    is never rebuilt turn by turn."""
+    _auto(home, monkeypatch)
+    began = _backfill_clock(monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_turn("turn-one", _user("第一个问题"), started=began))
+    assert _invoke("Stop", _stop(transcript, turn_id="turn-one", last_assistant_message="第一个回答"),
+                   vault, "capture") == (0, {})
+    transcript.write_text(transcript.read_text(encoding="utf-8") + "".join(
+        json.dumps(body) + "\n" for body in [
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-one"}},
+            *_cut("turn-mid", _user("没人收尾的提问"), _assistant("没收尾的话"), started=began + 60),
+            *_turn("turn-last", _user("最后的提问"), started=began + 120),
+        ]), encoding="utf-8")
+
+    assert _invoke("Stop", _stop(transcript, turn_id="turn-last", last_assistant_message="最后的回答"),
+                   vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    headings = [re.search(r"轮次 (turn-\w+)", line).group(1) for line in text.splitlines() if line.startswith("## ")]
+    assert headings == ["turn-one", "turn-last", "turn-mid"]
+    assert ch._health(home, vault)["Stop:capture"]["error"] == "backfilled 1 turn(s)"
+
+
+def test_backfill_leaves_a_turn_older_than_its_window_alone(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Three days back an unrecorded turn is history, not a gap: writing it
+    would resurrect pages the owner has long since tidied away."""
+    _auto(home, monkeypatch)
+    began = _backfill_clock(monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_cut("turn-old", _user("三天前的提问"), started=began - 3 * 86400),
+                          *_turn("turn-new", _user("今天的提问"), started=began))
+
+    assert _invoke("Stop", _stop(transcript, last_assistant_message="今天的回答"), vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert "今天的提问" in text and "三天前的提问" not in text
+    assert ch._health(home, vault)["Stop:capture"]["error"] == ""
+
+
+def test_backfill_writes_a_turn_on_the_page_of_its_own_day(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A turn that ran before midnight belongs to that day's page — the
+    vault's day, not the hook's."""
+    _auto(home, monkeypatch)
+    _backfill_clock(monkeypatch, now=_EPOCH + 600)  # ten past on the 22nd, UTC
+    vault = _vault(tmp_path)  # no timezone in its index: the vault runs on UTC
+    eve = int(datetime(2026, 12, 21, 23, 50, tzinfo=timezone.utc).timestamp())
+    transcript = _rollout(tmp_path, *_cut("turn-eve", _user("前一天晚上的提问"), started=eve),
+                          *_turn("turn-new", _user("第二天的提问")))
+
+    assert _invoke("Stop", _stop(transcript, last_assistant_message="第二天的回答"), vault, "capture") == (0, {})
+
+    evening = vault / "_raw" / "codex-会话-01a2786a-2026-12-21.md"
+    assert "**提问**：前一天晚上的提问" in evening.read_text(encoding="utf-8")
+    assert "前一天晚上的提问" not in _record_page(vault).read_text(encoding="utf-8")
+
+
+def test_backfill_failure_never_costs_the_stopping_turn_its_record(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The stopping turn's record is written first and never rolled back. A
+    backfill that fails is named in the health record and spools nothing —
+    the turn is still missing from its page, so the next Stop asks again."""
+    _auto(home, monkeypatch)
+    began = _backfill_clock(monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_cut("turn-cut", _user("被重启打断的提问"), started=began),
+                          *_turn("turn-new", _user("重启后的提问"), started=began + 300))
+    payload = _stop(transcript, last_assistant_message="重启后的回答")
+    write = ch._append_record
+    written = []
+
+    def flaky(vault: Path, rel: str, *args, **kwargs) -> str:
+        written.append(rel)
+        if len(written) == 2:
+            raise OSError("disk full")
+        return write(vault, rel, *args, **kwargs)
+
+    monkeypatch.setattr(ch, "_append_record", flaky)
+    assert _invoke("Stop", payload, vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert "重启后的提问" in text and "被重启打断的提问" not in text
+    record = ch._health(home, vault)["Stop:capture"]
+    assert record["outcome"] == "recorded"
+    assert "backfill stopped" in record["error"] and "disk full" in record["error"]
+    assert list(ch._spool_dir(home).glob("*.json")) == []
+
+    monkeypatch.setattr(ch, "_append_record", write)
+    assert _invoke("Stop", payload, vault, "capture") == (0, {})
+
+    assert "被重启打断的提问" in _record_page(vault).read_text(encoding="utf-8")
+    assert ch._health(home, vault)["Stop:capture"]["error"] == "backfilled 1 turn(s)"
 
 
 def test_off_mode_records_nothing(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
