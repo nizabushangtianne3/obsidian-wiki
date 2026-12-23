@@ -155,7 +155,7 @@ def _parent_pid(pid: int) -> int:
         return os.getppid()  # macOS and anywhere without /proc: Python asked the OS for this one
     try:  # the ones above: `ps` knows a parent wherever it exists
         output = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True,
-                                timeout=2, check=False).stdout
+                                timeout=2, check=False, creationflags=no_window_flags()).stdout
         return int(output.strip() or 0)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return 0
