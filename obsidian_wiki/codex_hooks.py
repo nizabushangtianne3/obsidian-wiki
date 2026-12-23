@@ -1062,6 +1062,10 @@ AUTO = "auto"
 BLOCK = "block"
 STOP_MODES = (AUTO, BLOCK, "off")
 TRANSCRIPT_SCAN_LIMIT = 16 * 1024 * 1024
+# A stopping turn longer than the budget gets one more read, this far back:
+# a three-hour agentic turn can exceed 16 MiB of rollout, and its prompt
+# sits at its start. Past the cap the record says the prompt was not reached.
+TRANSCRIPT_SCAN_CAP = 64 * 1024 * 1024
 TRANSCRIPT_BLOCK = 1024 * 1024
 # Value markers survive any JSON spacing; the one key marker is spelled both
 # ways, because a rollout is compact and a test fixture need not be.
@@ -1281,6 +1285,12 @@ def _scan_turns(payload: dict, vault: Optional[Path], keep_going=None):
     """The stopping turn and each earlier one, newest first, read backwards
     from the rollout's end within the scan budget.
 
+    One pass reads the last ``TRANSCRIPT_SCAN_LIMIT`` bytes. A stopping turn
+    that began above that gets one more pass, as far back as
+    ``TRANSCRIPT_SCAN_CAP``, before its record says the prompt was not
+    reached: a three-hour agentic turn can exceed the budget, and its prompt
+    sits at its start.
+
     Read backwards, a turn's body comes before its name does. Its own
     `task_started` is its oldest line; the lines older than that are the
     previous turn's body, which is named only when its `turn_context` is
@@ -1303,12 +1313,32 @@ def _scan_turns(payload: dict, vault: Optional[Path], keep_going=None):
     try:
         if not path.is_file():
             return
-        oversized = path.stat().st_size > TRANSCRIPT_SCAN_LIMIT
+    except OSError:
+        return
+    first_pass = _scan_within(path, payload, vault, keep_going, TRANSCRIPT_SCAN_LIMIT)
+    first = next(first_pass, None)
+    if first is not None and first.truncated and TRANSCRIPT_SCAN_CAP > TRANSCRIPT_SCAN_LIMIT:
+        wider = _scan_within(path, payload, vault, keep_going, TRANSCRIPT_SCAN_CAP)
+        first = next(wider, None)
+        if first is not None:
+            yield first
+        yield from wider
+        return
+    if first is not None:
+        yield first
+    yield from first_pass
+
+
+def _scan_within(path: Path, payload: dict, vault: Optional[Path], keep_going, limit: int):
+    """One backwards pass over the last ``limit`` bytes of ``path``: see `_scan_turns`."""
+    turn_id = str(payload.get("turn_id") or "")
+    try:
+        oversized = path.stat().st_size > limit
         def wanted(turn: Turn) -> bool:
             return turn.turn_id == turn_id or keep_going is None or bool(keep_going(turn.turn_id, turn.started))
 
         turn = Turn(turn_id=turn_id, read=True)
-        for line in _tail_lines(path, TRANSCRIPT_SCAN_LIMIT):
+        for line in _tail_lines(path, limit):
             if not any(marker in line for marker in TRANSCRIPT_MARKERS):
                 continue
             try:

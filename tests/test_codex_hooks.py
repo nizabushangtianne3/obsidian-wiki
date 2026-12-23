@@ -639,6 +639,7 @@ def test_capture_reads_the_transcript_from_its_end_within_a_budget(
 
     monkeypatch.setattr(ch, "_read_block", counted)
     monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 4096)
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_CAP", 4096)  # the second pass has its own test
 
     # The write sits before the budget: unseen, so the gate is unchanged —
     # and the file was read from its end only, never whole.
@@ -659,6 +660,7 @@ def test_a_turn_longer_than_the_scan_budget_is_recorded_as_truncated_not_as_unpr
     transcript = _rollout(tmp_path, *_turn("turn-new", _user("写不进去是啥？"), *filler))
     assert transcript.stat().st_size > 4096
     monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 4096)
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_CAP", 4096)  # no second pass can reach the start
     turn = ch._read_turn(_stop(transcript), vault)
     assert turn.truncated is True and turn.prompts == []
     section = ch._record_section(_stop(transcript), turn)
@@ -669,6 +671,25 @@ def test_a_turn_longer_than_the_scan_budget_is_recorded_as_truncated_not_as_unpr
     monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 10_000_000)
     turn = ch._read_turn(_stop(transcript), vault)
     assert turn.truncated is False and turn.prompts == ["写不进去是啥？"]
+
+
+def test_a_long_turn_gets_one_more_read_up_to_the_cap_before_it_is_called_truncated(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Between the budget and the cap the turn is simply read: a second pass
+    goes as far back as the cap, meets the turn's own start, and the prompt
+    is recorded. Only past the cap does the record say it was not reached."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    filler = [{"type": "event_msg", "payload": {"type": "token_count", "info": "x" * 90}}] * 60
+    transcript = _rollout(tmp_path, *_turn("turn-new", _user("写不进去是啥？"), *filler))
+    assert 4096 < transcript.stat().st_size < 16384
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_LIMIT", 4096)
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_CAP", 16384)
+    turn = ch._read_turn(_stop(transcript), vault)
+    assert turn.truncated is False and turn.prompts == ["写不进去是啥？"]
+    monkeypatch.setattr(ch, "TRANSCRIPT_SCAN_CAP", 4096)
+    turn = ch._read_turn(_stop(transcript), vault)
+    assert turn.truncated is True and turn.prompts == []
 
 
 def test_tail_lines_yield_every_complete_line_newest_first_across_blocks(
