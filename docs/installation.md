@@ -271,4 +271,6 @@ obsidian-wiki hooks install    # wire them up later if you skipped
 obsidian-wiki codex-hooks status   # Codex equivalent; four handlers
 ```
 
+To get the same four handlers, every bundled skill, and the `wiki-memory` server as **one Codex plugin** — installed from a local marketplace, removed again with a single `codex plugin remove` — run `obsidian-wiki codex-plugin install --vault /path/to/brain --trust-hooks` instead of `setup --hooks-agent codex`. `codex-plugin status` says which copy the open Codex runs, whether a newer render is waiting for Codex to quit, and whether the hooks can run there; see [CLI → Codex plugin](cli.md#codex-plugin-everything-in-one-unit).
+
 Without the hooks the vault, the CLI, and the MCP tools all still work — but nothing is injected when a session starts. `doctor` reports it either way. See [Memory Surface → Session lifecycle](memory.md#session-lifecycle).

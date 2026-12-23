@@ -256,4 +256,6 @@ obsidian-wiki hooks install    # 之前跳过了，之后再接上
 obsidian-wiki codex-hooks status   # Codex 的等价命令；四个 handler
 ```
 
+要把同样的四个 handler、全部内置 skill 和 `wiki-memory` 服务装成**一个 Codex 插件**——从本地市场安装，一条 `codex plugin remove` 整体移除——用 `obsidian-wiki codex-plugin install --vault /path/to/brain --trust-hooks` 代替 `setup --hooks-agent codex`。`codex-plugin status` 会说明开着的 Codex 在跑哪一份、是否有更新的渲染在等它退出、钩子在那里能不能跑；见 [CLI → Codex plugin](cli.md#codex-plugin-everything-in-one-unit)（英文）。
+
 没有 hook，vault、CLI 和 MCP 工具都仍然能用——只是 session 开始时不注入任何东西。两种情况 `doctor` 都会报告。见[记忆表面 → Session 生命周期](memory.md#session-lifecycle)（英文）。
