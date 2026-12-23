@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -764,6 +764,21 @@ def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(hom
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: earlier})
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
     vault = home / "vault"
+    # A clock of our own: the proof is about the order of events, and a
+    # runner's clock need not move between two writes — the CI Windows runner
+    # stamped both records with the same microsecond.
+    noon = datetime(2026, 12, 23, 4, 0, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        ticks = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.ticks += 1
+            moment = noon + timedelta(seconds=cls.ticks)
+            return moment.astimezone(tz) if tz else moment
+
+    monkeypatch.setattr(ch, "datetime", Clock)
     assert cp.running_codex(home)["stale"] is True
     # A probe wrote this one: the Codex above it is not running any more.
     monkeypatch.setattr(ch, "_process_ancestors", lambda limit=4: [4242])
@@ -776,16 +791,15 @@ def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(hom
     # The plugin's own hook under the open Codex, but older than the entry: no proof.
     monkeypatch.setenv("PLUGIN_ROOT", str(entry))
     ch._record_outcome("Stop", ch.CAPTURE, vault, "recorded", home=home)
+    older = datetime.fromisoformat(ch._health(home, vault)["Stop:capture"]["at"])
     # The plugin's own hook, under the open Codex, after the entry: proof.
     ch._record_outcome("UserPromptSubmit", "", vault, "ok", home=home)
-    older = datetime.fromisoformat(ch._health(home, vault)["Stop:capture"]["at"])
     newer = datetime.fromisoformat(ch._health(home, vault)["UserPromptSubmit:handler"]["at"])
-    assert newer > older  # two records, and the clock moved between them
-    # The entry appeared between the two: the Windows clock ticks by about a
-    # millisecond, so a `now()` taken after a write can equal the write's own
-    # stamp — the stamps themselves are the only stable boundary.
+    assert newer > older
+    # Both records older than the entry: no proof.
     monkeypatch.setattr(cp, "_entry_created", lambda _path: newer + timedelta(seconds=1))
-    assert cp.running_codex(home)["stale"] is True  # both records older than the entry
+    assert cp.running_codex(home)["stale"] is True
+    # The entry appeared between the two.
     appeared = older + (newer - older) / 2
     monkeypatch.setattr(cp, "_entry_created", lambda _path: appeared)
     running = cp.running_codex(home)
