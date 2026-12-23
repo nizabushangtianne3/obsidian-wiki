@@ -722,10 +722,9 @@ def _backfill_clock(monkeypatch: pytest.MonkeyPatch, now: Optional[float] = None
 
 
 def _record_page(vault: Path, session: str = "01a2786a-07e5-74a3-83d7-d0c91ed20760") -> Path:
-    from obsidian_wiki import clock
 
-    day = clock.today(clock.wiki_timezone(vault))
-    return vault / "_raw" / f"codex-会话-{session[:8]}-{day}.md"
+    """Today's record page of *session*, named by the rule the hook itself uses."""
+    return vault / ch._record_rel(vault, {"session_id": session})
 
 
 def test_stop_capture_defaults_to_recording_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -967,9 +966,38 @@ def test_backfill_writes_a_turn_on_the_page_of_its_own_day(
 
     assert _invoke("Stop", _stop(transcript, last_assistant_message="第二天的回答"), vault, "capture") == (0, {})
 
-    evening = vault / "_raw" / "codex-会话-01a2786a-2026-12-21.md"
+    evening = vault / "_raw" / "codex-会话-01a2786a-07e5-2026-12-21.md"
     assert "**提问**：前一天晚上的提问" in evening.read_text(encoding="utf-8")
     assert "前一天晚上的提问" not in _record_page(vault).read_text(encoding="utf-8")
+
+
+def test_two_threads_created_in_the_same_minute_do_not_share_a_record_page(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A session id is a UUID v7: its first 48 bits are the creation
+    millisecond. Eight hex digits are 32 of them — a 65-second bucket — so a
+    fork and its sibling, or two probes of one batch, landed on one page (13
+    such pairs in one month of one machine). The page takes twelve."""
+    from obsidian_wiki import clock
+
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first = _stop(_rollout(tmp_path / "a", *_turn("turn-one", _user("第一个线程的提问"))),
+                  session_id="01a279bb-1111-7000-8000-000000000001", turn_id="turn-one")
+    second = _stop(_rollout(tmp_path / "b", *_turn("turn-two", _user("第二个线程的提问"))),
+                   session_id="01a279bb-2222-7000-8000-000000000002", turn_id="turn-two")
+
+    assert _invoke("Stop", first, vault, "capture") == (0, {})
+    assert _invoke("Stop", second, vault, "capture") == (0, {})
+
+    day = clock.today(clock.wiki_timezone(vault))
+    pages = sorted(path.name for path in (vault / "_raw").glob("codex-会话-*.md"))
+    assert pages == [f"codex-会话-01a279bb-1111-{day}.md", f"codex-会话-01a279bb-2222-{day}.md"]
+    one, two = ((vault / "_raw" / name).read_text(encoding="utf-8") for name in pages)
+    assert "第一个线程的提问" in one and "第二个线程的提问" not in one
+    assert "第二个线程的提问" in two and "第一个线程的提问" not in two
+    assert "title: >-\n  Codex 会话实录 01a279bb-1111" in one and "codex-session:01a279bb-1111" in one
 
 
 def test_backfill_failure_never_costs_the_stopping_turn_its_record(

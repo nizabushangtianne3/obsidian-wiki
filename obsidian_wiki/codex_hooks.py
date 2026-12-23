@@ -1366,9 +1366,20 @@ def _spool_dir(home: Optional[Path] = None) -> Path:
     return codex_home(home) / SPOOL_DIRNAME
 
 
+def _record_session(payload: dict) -> str:
+    """The thread a record page belongs to: the first two groups of its
+    session id — a UUID v7's first 12 hex digits, which are its creation
+    millisecond. Eight digits (one group) were a 65-second bucket, so two
+    sessions created in the same minute — a fork and its sibling, two probes
+    of one batch — shared one page: 13 such pairs in one month of one machine."""
+    session = str(payload.get("session_id") or "")
+    groups = session.split("-")
+    return "-".join(groups[:2]) if len(groups) >= 2 else session[:12] or "session"
+
+
 def _spool(payload: dict, turn: Turn, vault: Path, error: str) -> str:
     """Keep a record the vault refused, for the next Stop to write. Returns where."""
-    session = str(payload.get("session_id") or "")[:8] or "session"
+    session = _record_session(payload)
     try:
         folder = _spool_dir()
         folder.mkdir(parents=True, exist_ok=True)
@@ -1414,7 +1425,7 @@ def _drain_spool(vault: Path) -> int:
 def _backfill(vault: Path, payload: dict) -> str:
     """Write the thread's earlier turns that are on no record page, oldest
     first. What it did, for the health record."""
-    session = str(payload.get("session_id") or "")[:8] or "session"
+    session = _record_session(payload)
     now = _now()
     missing: list = []
 
@@ -1445,14 +1456,14 @@ def _record_rel(vault: Path, payload: dict, started: Optional[float] = None) -> 
     stopping turn's, or the day a turn being backfilled started."""
     from obsidian_wiki import clock
 
-    session = str(payload.get("session_id") or "")[:8] or "session"
+    session = _record_session(payload)
     now = datetime.fromtimestamp(started, timezone.utc) if started is not None else None
     today = clock.today(clock.wiki_timezone(vault), now=now)
     return f"{RECORD_CATEGORY}/codex-会话-{session}-{today}.md"
 
 
 def _record_title(payload: dict, rel: str) -> str:
-    session = str(payload.get("session_id") or "")[:8] or "session"
+    session = _record_session(payload)
     return f"Codex 会话实录 {session}（{Path(rel).stem[-10:]}）"
 
 
@@ -1471,7 +1482,7 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
         if vault is None:
             return {}, "skipped", turn.saved, "no vault to record into"
         _drain_spool(vault)
-        session = str(payload.get("session_id") or "")[:8] or "session"
+        session = _record_session(payload)
         turn_key = f"轮次 {str(payload.get('turn_id') or '')[-12:]}"
         rel = _record_rel(vault, payload)
         prompts = turn.prompts or ["（目标自动续跑）" if turn.read else "（没有会话记录）"]
