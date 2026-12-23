@@ -586,6 +586,26 @@ _STOP_WORDS = {
     "para", "por", "en", "sobre",
 }
 
+# The same for the bigrams a CJK run yields. Chinese has no words to drop
+# before bigramming, and the bigrams that carry no topic are function words
+# and the junctions around them ("我要的是" → 我要/要的/的是). No frequency
+# rule finds them — measured at 0–4% of one vault's pages, below the topical
+# words — they are a property of the language, like "the" and "about". Query
+# terms only: a page's own fields are never filtered. Shared with
+# `context_pack.recall_brief`, so both query paths drop the same bigrams.
+CJK_STOP_BIGRAMS = frozenset({
+    "我们", "你们", "他们", "它们", "自己", "大家", "这个", "那个", "这些", "那些", "这里", "那里",
+    "哪个", "哪些", "哪里", "什么", "为什", "怎么", "如何", "多少", "是否", "能否", "能不", "可不",
+    "一样", "一下", "一些", "一点", "一个", "两个", "三个", "不是", "没有", "不能", "不要", "不会", "不用",
+    "可以", "可能", "应该", "需要", "必须", "一定", "确定", "完全", "全部", "所有", "已经", "还是",
+    "就是", "这是", "那是", "但是", "因为", "所以", "如果", "虽然", "然后", "而且", "或者", "以及",
+    "还有", "只是", "只有", "除了", "关于", "对于", "由于", "通过", "进行", "开始", "继续", "出来",
+    "起来", "看着", "觉得", "知道", "主要", "其实", "例如", "比如", "当然", "目前", "现在", "之后",
+    "之前", "以后", "以前", "时候", "情况", "方面", "东西", "地方", "一起", "真的", "我要", "你要",
+    "的话", "是的", "的是", "要的", "就要", "还要", "我就", "你就", "就在", "就有", "就会", "就能",
+    "说是", "来着",
+})
+
 
 def _split_terms(text: str) -> list[str]:
     """Split on whitespace, strip surrounding punctuation, drop empties."""
@@ -690,9 +710,12 @@ def classify_query(
         if grams:
             # A word with CJK in it yields both: bigrams of its CJK runs, and
             # its Latin runs under the Latin rules. Dropping the Latin half
-            # lost "fork" from "fork原仓库…" and "stop" from "stop钩子".
-            kept = list(grams)
-            dropped: list[dict[str, str]] = []
+            # lost "fork" from "fork原仓库…" and "stop" from "stop钩子". The
+            # bigrams that are function words go the way English ones do.
+            kept = [gram for gram in grams if gram not in CJK_STOP_BIGRAMS]
+            dropped: list[dict[str, str]] = [
+                {"word": gram, "why": "a stop word"} for gram in grams if gram in CJK_STOP_BIGRAMS
+            ]
             for cjk, run in script_runs(word):
                 if cjk:
                     continue

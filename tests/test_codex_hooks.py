@@ -293,6 +293,35 @@ def test_prompt_fallback_refuses_noise_that_recall_brief_already_refused(
     assert "noise" not in context
 
 
+def test_prompt_refuses_a_page_that_only_shares_chinese_function_bigrams(tmp_path: Path) -> None:
+    """The clue the owner saw under a message: "我要的是完全无提示+一定沉淀"
+    named a page about a prompt queue, through 我要/的是/完全/一定 — function
+    words and the junctions around them. Both paths read their terms from
+    one table now: the page scored 20 with recall and 10 with the lexical
+    query on five function bigrams, and clears neither gate on its own
+    topic."""
+    vault = _vault(tmp_path)
+    queue = vault / "concepts" / "prompt-queue.md"
+    queue.parent.mkdir()
+    queue.write_text(
+        "---\ntitle: 消息排队\nsummary: 我要的是完全按顺序弹出。\ntags: [queue]\n---\n正文。\n",
+        encoding="utf-8")
+    (vault / "concepts" / "silent-record.md").write_text(
+        "---\ntitle: Stop 钩子无感实录\nsummary: 钩子自己写入，完全无提示、一定沉淀。\ntags: [hooks]\n---\n正文。\n",
+        encoding="utf-8")
+    from obsidian_wiki.graphrag import query
+
+    _, output = _invoke("UserPromptSubmit", {"prompt": "我要的是完全无提示+一定沉淀"}, vault)
+    lines = [line for line in output["hookSpecificOutput"]["additionalContext"].splitlines() if line.startswith("- [[")]
+    # the lexical fallback on its own, above the same 7 the clue path asks for
+    ranked = query(vault, "我要的是完全无提示+一定沉淀", top_n=4, max_should_read=2, explain=True)
+    passing = [str(candidate["page"]) for candidate in ranked["candidates"] if float(candidate["score"]) >= 7.0]
+
+    assert [line[4:].split("]]")[0] for line in lines] == ["concepts/silent-record"]
+    assert passing == ["concepts/silent-record.md"]
+    assert {"word": "我要", "why": "a stop word"} in ranked["explain"]["terms"]["dropped"]
+
+
 def test_prompt_tops_up_a_precise_recall_with_the_lexical_query(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

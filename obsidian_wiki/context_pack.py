@@ -21,7 +21,7 @@ from obsidian_wiki.vault import (  # noqa: E402
     split_frontmatter,
 )
 from obsidian_wiki import clock  # noqa: E402
-from obsidian_wiki.graphrag import script_runs  # noqa: E402
+from obsidian_wiki.graphrag import CJK_STOP_BIGRAMS, script_runs  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
 from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
 
@@ -765,6 +765,7 @@ _RECALL_STOP_WORDS = _STOP_WORDS | frozenset({
     "should", "some", "that", "the", "then", "there", "this", "use", "want", "was", "were",
     "what", "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
 })
+_RECALL_STOP_WORDS = _RECALL_STOP_WORDS | CJK_STOP_BIGRAMS
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 

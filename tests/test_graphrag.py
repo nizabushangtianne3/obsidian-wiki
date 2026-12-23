@@ -306,10 +306,11 @@ class TestClassifyQuery:
 
     def test_unsegmented_chinese_yields_character_bigrams(self):
         # str.split() sees a whole Chinese sentence as one word, which could
-        # never match a title. CJK runs come out as bigrams instead.
+        # never match a title. CJK runs come out as bigrams instead — minus the
+        # ones that are function words: "怎么" asks how, it names nothing.
         qt, terms = classify_query("闲鱼全店下架怎么操作")
         assert qt == "direct"
-        assert terms == ["闲鱼", "鱼全", "全店", "店下", "下架", "架怎", "怎么", "么操", "操作"]
+        assert terms == ["闲鱼", "鱼全", "全店", "店下", "下架", "架怎", "么操", "操作"]
 
     def test_mixed_text_keeps_the_ascii_word_and_bigrams_only_the_cjk_run(self):
         _, terms = classify_query("smart-retry 的活动去重键")
@@ -824,6 +825,24 @@ def test_classify_query_keeps_both_halves_of_a_mixed_script_word() -> None:
     assert report["words"][0] == {"word": "stop钩子", "terms": ["钩子", "stop"]}
     assert report["words"][1] == {"word": "an", "dropped": "a stop word"}
     assert report["words"][3]["dropped_parts"] == [{"word": "by", "why": "shorter than 3 letters"}]
+
+
+def test_classify_query_drops_the_bigrams_that_are_function_words() -> None:
+    """Chinese has no words to drop before bigramming, so "我要的是完全无提示"
+    matched any page on 我要/的是/完全 — function words and the junctions
+    around them. They go the way English stop words do, and the report says
+    so; topical two-character words are not in the table."""
+    from obsidian_wiki import graphrag
+
+    report: dict = {}
+    kind, terms = graphrag.classify_query("我要的是完全无提示", report)
+    assert kind == "direct" and terms == ["是完", "全无", "无提", "提示"]
+    assert report["words"][0]["dropped_parts"] == [
+        {"word": "我要", "why": "a stop word"}, {"word": "要的", "why": "a stop word"},
+        {"word": "的是", "why": "a stop word"}, {"word": "完全", "why": "a stop word"},
+    ]
+    assert graphrag.classify_query("我要的是")[1] == []
+    assert {"钩子", "沉淀", "stop"} <= set(graphrag.classify_query("stop钩子一定沉淀")[1])
 
 
 def test_explain_lists_the_dropped_latin_half_of_a_mixed_word(vault) -> None:

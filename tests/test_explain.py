@@ -211,6 +211,36 @@ def test_recall_explains_the_gate_each_page_met_or_failed(tmp_path: Path) -> Non
     assert trace["listed"] == trace["passed"] == ["concepts/rate-limiting.md"] and trace["cut"] == []
 
 
+def test_recall_explains_the_chinese_function_bigrams_it_dropped(tmp_path: Path) -> None:
+    """One table serves both paths: what `query --explain` reports as a dropped
+    word, `recall --explain` reports as a dropped term. "我要的是完全无提示"
+    used to reach a page through 我要/的是/完全 as well as through its topic."""
+    vault = tmp_path / "vault"
+    _note(vault, "concepts/silent.md", "Stop 钩子无感实录", "钩子自己写入，完全无提示、不出声。", "[hooks]")
+    trace: dict = {}
+
+    assert "[[concepts/silent]]" in recall_brief(vault, "我要的是完全无提示", explain=trace)
+
+    assert set(trace["terms"]["used"]) == {"是完", "全无", "无提", "提示"}
+    dropped = {item["term"]: item["why"] for item in trace["terms"]["dropped"]}
+    assert dropped == {"我要": "a stop word", "要的": "a stop word", "的是": "a stop word", "完全": "a stop word"}
+
+
+def test_a_page_sharing_only_function_bigrams_is_not_a_clue(tmp_path: Path) -> None:
+    """Two pages, one question. The queue page has nothing topical in common
+    with it — only 我要的是, 完全 — and before the table it scored 20 on five
+    function bigrams and was listed second."""
+    vault = tmp_path / "vault"
+    (vault / "concepts").mkdir(parents=True)
+    (vault / "concepts" / "prompt-queue.md").write_text(
+        "---\ntitle: 消息排队\nsummary: 我要的是完全按顺序弹出。\ntags: [queue]\n---\n正文。\n", encoding="utf-8")
+    _note(vault, "concepts/silent.md", "Stop 钩子无感实录", "钩子自己写入，完全无提示、一定沉淀。", "[hooks]")
+
+    brief = recall_brief(vault, "我要的是完全无提示+一定沉淀")
+
+    assert "[[concepts/silent]]" in brief and "prompt-queue" not in brief
+
+
 def test_recall_names_the_pages_the_note_limit_cut(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     for index in range(5):

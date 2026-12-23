@@ -99,7 +99,7 @@ obsidian-wiki codex-hooks uninstall
 ```
 
 - **SessionStart** injects the memory recap.
-- **UserPromptSubmit** recalls up to four distilled or `_raw` pages, including Chinese CJK-bigram matches; a word that mixes scripts without a space (`stop钩子`, `fork原仓库`) is split into its Latin and CJK runs first, so neither half is lost. `recall_brief`'s precise hits come first and the lexical query tops the list up to four at the same 7-point gate, the whole block kept under the hook's output ceiling. Every non-empty prompt also reminds the agent to run `memory_search`/`query` actively and read every `should_read` body; automatic clues are not the answer. A miss emits an explicit search reminder.
+- **UserPromptSubmit** recalls up to four distilled or `_raw` pages, including Chinese CJK-bigram matches; a word that mixes scripts without a space (`stop钩子`, `fork原仓库`) is split into its Latin and CJK runs first, so neither half is lost, and the bigrams that are function words (`我要`, `的是`, `完全`…) are dropped from the question's terms on both paths. `recall_brief`'s precise hits come first and the lexical query tops the list up to four at the same 7-point gate, the whole block kept under the hook's output ceiling. Every non-empty prompt also reminds the agent to run `memory_search`/`query` actively and read every `should_read` body; automatic clues are not the answer. A miss emits an explicit search reminder.
 - **Stop capture** records the turn and shows nothing (`WIKI_STOP_CAPTURE=auto`, the default): it appends what the session's own transcript says about the turn — the prompt, the final reply, the files that changed, the tools that ran, the pages the agent saved — to `_raw/codex-会话-<thread>-<date>.md`, one page per Codex thread per day. That record is what makes "every turn is in the vault" true without a model or a round trip; distilling it into a page stays the agent's job (`wiki-capture`). The rollout is read backwards to the turn's own boundary, so a page another thread wrote meanwhile is never taken for this agent's, and what Codex puts in the user's seat (a hook's reminder, the goal continuation) is not recorded as a prompt. A vault that cannot be written is not shown either: the record waits in `$CODEX_HOME/obsidian-wiki-record-spool/` and the next Stop writes it; `codex-hooks status` is where a failure shows. A turn that never got a Stop — Codex was closed or restarted while it ran — is written by the thread's next Stop from the transcript, headed by when it ran and marked `（补记）`; that search stops at the first turn already on its page, at turns more than 48 hours old, and after 40 turns. `WIKI_STOP_CAPTURE=block` restores the earlier contract — block with the `wiki-capture` reminder until the agent saved or wrote a standalone `SKIP`/`跳过：本次…` line; a turn the transcript shows already saved (a completed `memory_write`, an `apply_patch` to a vault page, or a vault page changed since the turn began that a command of the same turn names) is let through — and `off` disables the handler.
 - **Stop sync** launches a detached worker which uses the same locked, Chinese-detailed-commit sync as the CLI and retries with bounded backoff until the vault is clean and has no commits ahead of its upstream.
 
@@ -658,7 +658,11 @@ redirect, duplicate-body, and budget rules as distilled pages.
 Topic ranking supports unsegmented Chinese questions using CJK bigrams. A word that mixes scripts
 without a space (`MCP检索`, `stop钩子`) is split into its runs first: the Latin run stays a
 word, each CJK run is bigrammed, and nothing is built across the boundary — in `query` and
-`recall` alike.
+`recall` alike. Chinese has no words to drop before bigramming, so the bigrams that are
+function words and the junctions around them (`我要`, `要的`, `的是`, `一定`) are dropped from
+the question's terms afterwards, from one table both paths share, the way English stop words
+are; a page that shares nothing topical with the question is then refused by both. `--explain`
+lists them as dropped. A page's own title, tags and summary are never filtered.
 Excerpt selection prioritizes sections containing evidence for the topic and
 recognizes common Chinese and English decision, implementation, and validation
 headings as tie-breakers rather than above stronger question matches. Headings
