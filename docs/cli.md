@@ -279,11 +279,13 @@ the evidence that the agent had also saved when there was one, and its note
 says how many earlier turns that Stop backfilled (`backfilled 3 turn(s)`). A
 `failed` record names the error and where the turn was spooled for the next
 Stop. A source label belongs to the turn that produced it and is never
-inherited from the one before. Codex sends Stop a second time for a turn whose
-first Stop already ran (`stop_hook_active`, after a block from this hook or from
-any other): the handler stands down and records nothing, so that cannot hide the
-turn's real outcome — a parallel thread's second Stop used to turn a `recorded`
-into `skipped`.
+inherited from the one before. Codex sends Stop with `stop_hook_active` once a
+block happened earlier in the turn. In block mode that is the Stop after our own
+block: the handler stands down and records nothing, so it cannot hide the turn's
+real outcome (a parallel thread's second Stop used to turn a `recorded` into
+`skipped`). In auto mode it records the turn like any other — the flag only says
+that a block happened, and a three-hour turn blocked once at 05:45, while block
+mode was still the default, used to end with the flag set and go unrecorded.
 Reusable mistakes and verified fixes belong in `wiki-capture`; this mechanism
 does not count errors or automatically turn every transient failure into a note.
 

@@ -1009,22 +1009,49 @@ def test_backfill_failure_never_costs_the_stopping_turn_its_record(
     assert ch._health(home, vault)["Stop:capture"]["error"] == "backfilled 1 turn(s)"
 
 
-def test_the_second_stop_of_a_turn_leaves_its_first_outcome_on_record(
+def test_block_mode_stands_down_on_the_stop_after_its_own_block_and_records_nothing(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Codex sends Stop again for a turn whose first Stop already ran — after
-    a block, from this hook or from any other. Standing down is right;
-    recording it was not. A parallel thread's second Stop overwrote a real
-    `recorded` with `skipped`, which reads as "capture did not happen"."""
-    _auto(home, monkeypatch)
+    """Block mode: the first Stop blocked (outcome `ok`), the model saved, and
+    Codex sends Stop again with `stop_hook_active`. Standing down is right;
+    recording it was not — it overwrote the turn's real outcome with
+    `skipped`, which reads as "capture did not happen"."""
+    monkeypatch.setenv(ch.CODEX_HOME_ENV, str(home))  # block is this module's default
     vault = _vault(tmp_path)
+    monkeypatch.setattr(ch, "_memory", lambda _: type("M", (), {"recap": lambda self, **kwargs: "context"})())
     transcript = _rollout(tmp_path, *_turn("turn-new", _user("这一轮的提问")))
 
-    assert _invoke("Stop", _stop(transcript), vault, "capture") == (0, {})
+    assert _invoke("Stop", _stop(transcript), vault, "capture")[1]["decision"] == "block"
     first = dict(ch._health(home, vault)["Stop:capture"])
     assert _invoke("Stop", _stop(transcript, stop_hook_active=True), vault, "capture") == (0, {})
 
     assert ch._health(home, vault)["Stop:capture"] == first
-    assert first["outcome"] == "recorded"
+    assert first["outcome"] == "ok"
+
+
+def test_auto_mode_records_a_turn_whose_earlier_block_set_stop_hook_active(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The flag only says a block happened earlier in this turn. A parallel
+    thread was blocked once at 05:45, while block mode was still the default;
+    the model worked on in the same turn until 08:23, and the final Stop came
+    with `stop_hook_active` — standing down there skipped a three-hour turn."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    transcript = _rollout(tmp_path, *_turn(
+        "turn-long", _user("先问的"), _assistant("中途的话"),
+        _user('<hook_prompt hook_run_id="stop:11">结束前必须按 wiki-capture 规则检查并保存</hook_prompt>'),
+        _user("后来又问的")))
+    payload = _stop(transcript, stop_hook_active=True, last_assistant_message="三小时后的收尾")
+
+    assert _invoke("Stop", payload, vault, "capture") == (0, {})
+
+    page = _record_page(vault)
+    text = page.read_text(encoding="utf-8")
+    assert "**提问**：先问的" in text and "**提问**：后来又问的" in text and "hook_prompt" not in text
+    assert "> 三小时后的收尾" in text
+    assert ch._health(home, vault)["Stop:capture"]["outcome"] == "recorded"
+
+    assert _invoke("Stop", payload, vault, "capture") == (0, {})  # the same Stop again
+    assert _record_page(vault).read_text(encoding="utf-8") == text
 
 
 def test_the_evidence_label_belongs_to_the_turn_that_produced_it(

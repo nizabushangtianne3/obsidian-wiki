@@ -929,6 +929,10 @@ def _fit_prompt_lines(lines: list[str]) -> list[str]:
 #       in one month of this machine's rollouts) — is written by the thread's
 #       next Stop from the transcript, marked 补记, so that "every turn is
 #       recorded" does not depend on the turn having ended politely.
+#       `stop_hook_active` (a block happened earlier in this turn — ours, from
+#       before the mode was auto, or another hook's) is no reason to stand
+#       down here: a three-hour turn that was blocked once at 05:45 ended with
+#       the flag set and went unrecorded. The page keeps one section per turn.
 #   block — the earlier contract: block with the wiki-capture reminder until
 #       the agent saved something or wrote a standalone SKIP. A turn the
 #       transcript shows already saved is let through without a block.
@@ -1457,10 +1461,10 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
     mode = _stop_mode()
     if mode == "off":
         return {}, "disabled", "", ""
-    if payload.get("stop_hook_active") is True:
-        # Codex's second Stop for a turn whose first one already ran (after a
-        # block, from this hook or any other). Nothing to do and nothing to
-        # record: it used to overwrite the turn's real outcome with "skipped".
+    if mode == BLOCK and payload.get("stop_hook_active") is True:
+        # Block mode only: the turn's Stop after our own block, which already
+        # ran. Nothing to do and nothing to record — recording it used to
+        # overwrite the turn's real outcome with "skipped".
         return {}, None, "", ""
     turn = _read_turn(payload, vault)
     if mode == AUTO:
