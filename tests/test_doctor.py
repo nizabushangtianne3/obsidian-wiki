@@ -180,7 +180,6 @@ def test_optional_extra_roots_match_top_level_imports() -> None:
     import importlib.util
     import sys
     import sysconfig
-    import sysconfig
 
     from obsidian_wiki import cli
     import obsidian_wiki
@@ -199,6 +198,13 @@ def test_optional_extra_roots_match_top_level_imports() -> None:
         os.path.normcase(os.path.join(os.path.dirname(stdlib_dir), "DLLs")),
         os.path.normcase(os.path.join(stdlib_dir, "lib-dynload")),
     }
+    # A prefix install — pyenv, the hostedtoolcache Python on a CI runner —
+    # keeps site-packages *inside* its stdlib directory, so location alone
+    # called every installed extra "stdlib" there and the list looked stale.
+    # A module under site-packages is third-party wherever that directory sits.
+    site_roots = {
+        os.path.normcase(sysconfig.get_paths()[name]) for name in ("purelib", "platlib")
+    }
 
     def is_stdlib(root: str) -> bool:
         if root in sys.builtin_module_names:
@@ -210,6 +216,8 @@ def test_optional_extra_roots_match_top_level_imports() -> None:
         if not origin:
             return False
         directory = os.path.normcase(os.path.dirname(origin))
+        if any(directory == site or directory.startswith(site + os.sep) for site in site_roots):
+            return False
         return any(
             directory == candidate or directory.startswith(candidate + os.sep)
             for candidate in stdlib_roots

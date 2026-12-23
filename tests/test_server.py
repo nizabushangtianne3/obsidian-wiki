@@ -1009,7 +1009,7 @@ def test_a_stale_server_process_says_so_on_the_next_call(client, monkeypatch, ca
     server = sys.modules["obsidian_wiki.server"]
     # Pretend this process imported the package a long time ago.
     monkeypatch.setattr(server, "_LOADED_MTIME", 1.0)
-    monkeypatch.setattr(server, "_stale_state", {"checked_at": 0.0, "stale": False})
+    monkeypatch.setattr(server, "_stale_state", {"checked_at": None, "stale": False})
 
     assert server._package_changed_since_load() is True
     server._surface_errors(lambda: "ok")()
@@ -1023,7 +1023,7 @@ def test_a_stale_server_process_says_so_on_the_next_call(client, monkeypatch, ca
 def test_the_stale_check_is_throttled(client, monkeypatch):
     """It stats every module, so it must not run on every call."""
     server = sys.modules["obsidian_wiki.server"]
-    monkeypatch.setattr(server, "_stale_state", {"checked_at": 0.0, "stale": False})
+    monkeypatch.setattr(server, "_stale_state", {"checked_at": None, "stale": False})
     calls = {"n": 0}
     real_scandir = server.os.scandir
 
@@ -1037,6 +1037,23 @@ def test_the_stale_check_is_throttled(client, monkeypatch):
     server._package_changed_since_load()
 
     assert calls["n"] == 1, "three calls within the interval should stat once"
+
+
+def test_the_first_check_runs_on_a_machine_that_just_booted(client, monkeypatch):
+    """`time.monotonic()` starts near zero at boot.
+
+    With "never checked" spelled as 0.0, every call in the first five minutes
+    after boot read as "checked a moment ago": the check never ran, so a stale
+    process went unreported exactly then — on every fresh CI runner, and on
+    anyone's first minutes after a restart.
+    """
+    server = sys.modules["obsidian_wiki.server"]
+    monkeypatch.setattr(server, "_LOADED_MTIME", 1.0)
+    monkeypatch.setattr(server, "_stale_state", {"checked_at": None, "stale": False})
+    monkeypatch.setattr(server.time, "monotonic", lambda: 42.0)  # 42 seconds after boot
+
+    assert server._package_changed_since_load() is True
+    assert server._stale_state["checked_at"] == 42.0
 
 
 def test_mcp_full_markdown_update_preserves_path_and_custom_metadata(tmp_path, monkeypatch):

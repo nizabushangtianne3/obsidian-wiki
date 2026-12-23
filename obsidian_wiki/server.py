@@ -832,7 +832,11 @@ _LOADED_MTIME = max((path.stat().st_mtime for path in _PACKAGE_ROOT.glob("*.py")
 # session, and makes the worst case (the one call that pays for the scan)
 # negligible against the thousands that do not.
 _STALE_CHECK_INTERVAL = 300.0
-_stale_state = {"checked_at": 0.0, "stale": False}
+# `checked_at` is None until the first check. 0.0 is not "never": the
+# monotonic clock starts near zero at boot, so on a machine up for less than
+# one interval every call read as "checked a moment ago" and the first check
+# never ran — a fresh CI runner could not report a stale process at all.
+_stale_state: dict = {"checked_at": None, "stale": False}
 
 
 def _package_changed_since_load() -> bool:
@@ -847,7 +851,8 @@ def _package_changed_since_load() -> bool:
     to one check per interval, so the cost does not scale with call volume.
     """
     now = time.monotonic()
-    if now - _stale_state["checked_at"] < _STALE_CHECK_INTERVAL:
+    checked_at = _stale_state["checked_at"]
+    if checked_at is not None and now - checked_at < _STALE_CHECK_INTERVAL:
         return _stale_state["stale"]
     _stale_state["checked_at"] = now
     try:
