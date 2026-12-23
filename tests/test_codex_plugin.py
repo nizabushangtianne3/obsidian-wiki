@@ -776,19 +776,27 @@ def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(hom
     # The plugin's own hook under the open Codex, but older than the entry: no proof.
     monkeypatch.setenv("PLUGIN_ROOT", str(entry))
     ch._record_outcome("Stop", ch.CAPTURE, vault, "recorded", home=home)
-    later = datetime.now().astimezone()  # the entry appears after that record
-    monkeypatch.setattr(cp, "_entry_created", lambda _path: later)
-    assert cp.running_codex(home)["stale"] is True
     # The plugin's own hook, under the open Codex, after the entry: proof.
     ch._record_outcome("UserPromptSubmit", "", vault, "ok", home=home)
+    older = datetime.fromisoformat(ch._health(home, vault)["Stop:capture"]["at"])
+    newer = datetime.fromisoformat(ch._health(home, vault)["UserPromptSubmit:handler"]["at"])
+    assert newer > older  # two records, and the clock moved between them
+    # The entry appeared between the two: the Windows clock ticks by about a
+    # millisecond, so a `now()` taken after a write can equal the write's own
+    # stamp — the stamps themselves are the only stable boundary.
+    monkeypatch.setattr(cp, "_entry_created", lambda _path: newer + timedelta(seconds=1))
+    assert cp.running_codex(home)["stale"] is True  # both records older than the entry
+    appeared = older + (newer - older) / 2
+    monkeypatch.setattr(cp, "_entry_created", lambda _path: appeared)
     running = cp.running_codex(home)
     assert running["stale"] is False and running["retrusted"]["pid"] == 17164
     assert running["retrusted"]["handler"] == "UserPromptSubmit:handler"
     assert running["earliest"] == earlier.isoformat()
     assert "ran UserPromptSubmit:handler" in running["detail"] and "re-read the trust" in running["detail"]
     assert "plugin contents changed" not in running["detail"]
-    assert ch.outcomes_after(later - timedelta(seconds=1), home)[-1]["ancestors"] == [17164]
-    assert ch.outcomes_after(later - timedelta(seconds=1), home)[-1]["plugin"] is True
+    assert [item["handler"] for item in ch.outcomes_after(appeared, home)] == ["UserPromptSubmit:handler"]
+    assert ch.outcomes_after(appeared, home)[-1]["ancestors"] == [17164]
+    assert ch.outcomes_after(appeared, home)[-1]["plugin"] is True
     assert cp.status(home)["running"]["retrusted"]["pid"] == 17164
 
 
@@ -898,9 +906,46 @@ def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install
     assert "imported the package before it was last written" in out
     assert cli.main(["codex-plugin", "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["mcp"]["stale"] is True
+    # The client re-approved the hooks and the open Codex ran a plugin hook
+    # afterwards: that is proof, and both commands say so instead of red.
+    monkeypatch.setattr(ch, "_process_ancestors", lambda limit=4: [17164])
+    monkeypatch.setenv("PLUGIN_ROOT", str(entry))
+    ch._record_outcome("Stop", ch.CAPTURE, home / "vault", "recorded", home=home)
+    assert cli.main(["codex-plugin", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "hooks:    running in the open Codex" in out and "NOT running" not in out
+    monkeypatch.setattr(ch, "runtime_status", lambda *_args, **_kwargs: {
+        "available": False, "error": "no Codex runtime in this test"})
+    assert cli.main(["codex-hooks", "status", "--vault", str(home / "vault")]) in (0, 1)
+    out = capsys.readouterr().out
+    assert "note: Stop:capture ran under the open Codex (pid 17164) at" in out
+    assert "re-approved the hooks, so they run" in out and "NOT running" not in out
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: (earlier + timedelta(days=2)).astimezone()})
     assert cli.main(["codex-plugin", "status"]) == 0
     assert "NOT running" not in capsys.readouterr().out
+
+
+def test_cli_status_explains_a_first_install_staged_while_codex_runs(home: Path, fake_install, monkeypatch, capsys) -> None:
+    """A first install under an open Codex leaves the marketplace empty by
+    design: the render is staged and the waiter registers it once Codex quits.
+    `status` must not then say "not rendered — run install", which sends the
+    owner to run it again for the same deferred result."""
+    from obsidian_wiki import cli
+
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    monkeypatch.setattr(cp.shutil, "which", lambda _name: "codex")
+    monkeypatch.setattr(cp, "codex_processes", lambda: [17164])
+    monkeypatch.setattr(cp, "installed_version", lambda: "")
+    monkeypatch.setattr(cp, "_spawn_waiter", lambda *_args, **_kwargs: {
+        "status": "deferred", "pid": 7, "detail": "a Codex is open", "log": "C:/log", "state": "s", "commands": []})
+    assert cli.main(["codex-plugin", "install", "--vault", "/tmp/vault"]) == 0
+    assert not (cp.plugin_root(home) / cp.MANIFEST_DIR / "plugin.json").exists()
+    assert cp.staged_render(home) is not None
+    assert cli.main(["codex-plugin", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "marketplace: empty" in out and "is staged and lands there once Codex has quit" in out
+    assert "not rendered" not in out and "staged:   v" in out
 
 
 def test_spawn_waiter_starts_the_package_interpreter_without_a_window_or_a_pin(home: Path, monkeypatch) -> None:

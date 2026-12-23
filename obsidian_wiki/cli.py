@@ -4314,8 +4314,14 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 lines.append(f"-- {'MCP':16} {'stale':10} {stale_server['detail']}")
             if stale:
                 lines.append(f"     fix: {open_codex['detail']}. Quit and reopen Codex; an install cannot fix it")
-            elif stale_server.get("stale"):
-                lines.append("     fix: Quit and reopen Codex; an install cannot fix it")
+            else:
+                proof = open_codex.get("retrusted")
+                if proof:
+                    lines.append(f"     note: {proof['handler']} ran under the open Codex (pid {proof['pid']}) at "
+                                 f"{_clock(proof['at'])}, after the installed entry appeared — its client "
+                                 "re-approved the hooks, so they run")
+                if stale_server.get("stale"):
+                    lines.append("     fix: Quit and reopen Codex; an install cannot fix it")
             # The hooks can all be trusted while the MCP server never joins the
             # session — Codex drops an optional server that is still starting
             # after its shared 1 s grace, and the only symptom is Transport
@@ -4426,7 +4432,11 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
             outcome = plugin.status()
             lines = [f"plugin: {outcome['root']}"]
             if not outcome["rendered"]:
-                lines.append("  not rendered — run `obsidian-wiki codex-plugin install --vault <path>`")
+                if outcome.get("staged"):
+                    lines.append(f"  marketplace: empty — v{outcome['staged']['version']} is staged and lands "
+                                 "there once Codex has quit")
+                else:
+                    lines.append("  not rendered — run `obsidian-wiki codex-plugin install --vault <path>`")
             else:
                 lines.append(f"  rendered: v{outcome['version']}, {len(outcome['skills'])} skill(s)")
                 lines.append(f"  vault:    {outcome['vault'] or '(resolved at run time)'}")
@@ -4442,6 +4452,8 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 if open_codex.get("stale"):
                     lines.append(f"  hooks:    NOT running in the open Codex — {open_codex['detail']}. "
                                  "Quit and reopen Codex; an install cannot fix it")
+                elif open_codex.get("retrusted"):
+                    lines.append(f"  hooks:    running in the open Codex — {open_codex['detail']}")
             server = outcome.get("mcp") or {}
             if server.get("pids"):
                 line = f"  mcp:      server pid {', '.join(map(str, server['pids']))}"

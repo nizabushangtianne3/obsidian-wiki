@@ -195,8 +195,14 @@ from that thread's registry, compares the declaration hash alone, and keeps
 reporting `trusted` — so a restart stays the remedy. That is how an upgrade
 can read as installed while nothing runs. So whenever a `codex` process is
 open (the desktop app's `app-server`, CLI chats — by exact image name, so the
-sandbox service does not count), `install` renders, removes the loose copies,
-and instead of `codex plugin add` starts a detached process with no window
+sandbox service does not count), `install` renders — into
+`$CODEX_HOME/obsidian-wiki-plugin-staging/`, never into the marketplace, which
+is live: the app-server's `plugin/list` re-materializes the configured plugins
+from that directory whenever the version there differs from the installed one,
+and that replaces the cache entry the open Codex is running (measured: a render
+written there at 09:56 became the running copy at 09:57, with no `plugin add`
+anywhere) — removes the loose copies, and instead of `codex plugin add`
+starts a detached process with no window
 (`python -m obsidian_wiki.codex_plugin_waiter`). That waiter blocks on the
 running processes themselves (a Windows process handle signals the moment one
 exits), re-scans every 5 s for a Codex that started meanwhile, also refuses to
@@ -205,11 +211,12 @@ two quiet polls a second apart, and then runs the same `install` again with
 the same flags — `--trust-hooks` included, since the hashes belong to the
 render that ends up installed. It records what it is doing in
 `$CODEX_HOME/obsidian-wiki-plugin-activation.json` and a log of the same name
-beside it; `codex-plugin status` shows a schedule as `pending:` and its
-outcome afterwards as `last:` (`done`, `failed`, `expired` after a week,
+beside it; `codex-plugin status` shows the staged render as `staged:`, a
+schedule as `pending:` and its outcome afterwards as `last:` (`done`, `failed`, `expired` after a week,
 `cancelled`, or `lost` when the waiter died without a word). `uninstall`
-withdraws a pending schedule, and an `install` that activates the render
-itself closes it. The version Codex already runs is not deferred, so a
+withdraws a pending schedule and removes the staged render, and an `install`
+that activates the render itself closes it and drops the staging copy. The
+version Codex already runs is rendered in place and not deferred, so a
 re-render under an open Codex changes nothing. An `install` for another
 render replaces the record, and a waiter of this package then steps aside at
 its next poll; one started by an older package would have run `plugin add`
@@ -224,7 +231,14 @@ unnoticed but `plugin add` found its entry held — and is otherwise implied.
 looks like from outside: when the installed cache entry was created after the
 earliest running Codex started, both say that the open Codex cannot run the
 plugin's hooks and that only a restart fixes it — `codex-hooks status` fails
-then, even though every hook reads `trusted`. After a compaction Codex
+then, even though every hook reads `trusted` — unless the health file shows
+that Codex ran a plugin hook after the entry appeared: every record names the
+processes above the hook, and a running Codex that started before the entry
+dispatching one afterwards means its client re-approved the hooks and it
+re-read the trust. `codex-plugin status` then says the hooks run, and
+`codex-hooks status` stays green. Each line also carries the time of its last
+outcome (`last=recorded 10:54`), so a hook that stopped recording an hour ago
+is visible in the same glance. After a compaction Codex
 dispatches SessionStart again with `source: compact`; the handler counts
 that, so `codex-hooks status` shows `last=ok (compact) [startup×1, compact×27]`
 and a re-injected recap is a fact, not an assumption.
