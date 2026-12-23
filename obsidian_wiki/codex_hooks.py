@@ -1651,29 +1651,64 @@ def _spool(payload: dict, turn: Turn, vault: Path, error: str) -> str:
         return f"not spooled either ({ _safe_error(exc)})"
 
 
-def _drain_spool(vault: Path) -> int:
-    """Write the records earlier Stops could only spool, oldest first. How many landed."""
+def _set_aside(path: Path) -> None:
+    """Move a spool file that can never land out of the queue, keeping it to look at."""
+    try:
+        path.replace(path.with_name(path.name + ".corrupt"))
+    except OSError:
+        pass
+
+
+def _drain_spool(vault: Path) -> tuple:
+    """Write the records earlier Stops could only spool, oldest first.
+
+    Returns ``(landed, waiting, set_aside)``: how many reached the page, how
+    many are still queued because the vault would not take them, and how many
+    damaged files were moved aside. A file damaged beyond writing — a crash
+    mid-write, a field missing — could never land, and left in place it broke
+    the drain at the head of the queue, so every record behind it waited for
+    good while status went on saying ``recorded``.
+    """
     try:
         waiting = sorted(_spool_dir().glob("*.json"))
     except OSError:
-        return 0
-    landed = 0
-    for path in waiting:
+        return 0, 0, 0
+    landed = left = aside = 0
+    for index, path in enumerate(waiting):
         try:
-            item = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(item, dict) or str(item.get("vault") or "") != str(vault):
-                continue  # another vault's record: its own Stop drains it
-            _append_record(vault, str(item["rel"]), str(item["title"]), str(item.get("session") or "session"),
-                           str(item.get("first") or ""), str(item.get("latest") or ""),
-                           str(item["turn_key"]), str(item["section"]))
+            content = path.read_text(encoding="utf-8")
+        except OSError:
+            left = len(waiting) - index  # unreadable right now: the order is kept for the next Stop
+            break
+        try:
+            item = json.loads(content)
+        except ValueError:
+            item = None
+        if not isinstance(item, dict):
+            _set_aside(path)
+            aside += 1
+            continue
+        if str(item.get("vault") or "") != str(vault):
+            continue  # another vault's record: its own Stop drains it
+        try:
+            fields = (vault, str(item["rel"]), str(item["title"]), str(item.get("session") or "session"),
+                      str(item.get("first") or ""), str(item.get("latest") or ""),
+                      str(item["turn_key"]), str(item["section"]))
+        except KeyError:
+            _set_aside(path)
+            aside += 1
+            continue
+        try:
+            _append_record(*fields)
         except Exception:
-            break  # still unwritable: the rest keep their order for the next Stop
+            left = len(waiting) - index  # still unwritable: the rest keep their order for the next Stop
+            break
         try:
             path.unlink()
         except OSError:
             pass
         landed += 1
-    return landed
+    return landed, left, aside
 
 
 def _backfill(vault: Path, payload: dict) -> str:
@@ -1735,7 +1770,7 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
     if mode == AUTO:
         if vault is None:
             return {}, "skipped", turn.saved, "no vault to record into"
-        _drain_spool(vault)
+        _, spool_waiting, spool_aside = _drain_spool(vault)
         session = _record_session(payload)
         turn_key = f"轮次 {str(payload.get('turn_id') or '')[-12:]}"
         rel = _record_rel(vault, payload)
@@ -1745,6 +1780,12 @@ def _capture(payload: dict, vault: Optional[Path]) -> tuple:
             _append_record(vault, rel, _record_title(payload, rel), session,
                            prompts[0], prompts[-1], turn_key, _record_section(payload, turn))
             notes = []
+            # The queue is part of "recorded": a backlog or a damaged file
+            # must show in status, not only in a directory nobody lists.
+            if spool_waiting:
+                notes.append(f"{spool_waiting} spooled record(s) still waiting")
+            if spool_aside:
+                notes.append(f"{spool_aside} damaged spool file(s) set aside as .corrupt")
             try:
                 # the stopping turn is on its page; a turn still missing is
                 # found again by the next Stop, so this can only add

@@ -1003,6 +1003,44 @@ def test_auto_mode_spools_a_record_the_vault_refused_and_writes_it_at_the_next_s
     assert ch._health(home, vault)["Stop:capture"]["outcome"] == "recorded"
 
 
+@pytest.mark.parametrize("damaged", ["half-written", "no-section"])
+def test_a_damaged_spool_file_is_set_aside_and_no_longer_blocks_the_queue(
+        home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, damaged: str) -> None:
+    """A spool file that can never land used to break the drain at the head of
+    the queue: every record behind it waited for good while status went on
+    saying `recorded`. It is set aside as `.corrupt` and status says so."""
+    _auto(home, monkeypatch)
+    vault = _vault(tmp_path)
+    first = _rollout(tmp_path, *_turn("turn-new", _user("磁盘满时的提问")))
+    payload = _stop(first, last_assistant_message="磁盘满时的回答")
+    with monkeypatch.context() as broken:
+        def refuse(*_args, **_kwargs):
+            raise OSError("disk full")
+        broken.setattr(ch, "_append_record", refuse)
+        assert _invoke("Stop", payload, vault, "capture") == (0, {})
+    broken_file = ch._spool_dir(home) / "0000-damaged.json"  # sorts ahead of the real record
+    broken_file.write_text(
+        '{"vault": "/v", "rel": ' if damaged == "half-written"
+        else json.dumps({"vault": str(vault), "rel": "x.md", "title": "t"}),
+        encoding="utf-8",
+    )
+
+    first.write_text(first.read_text(encoding="utf-8") + "".join(
+        json.dumps(body) + "\n" for body in [
+            {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-new"}},
+            *_turn("turn-next", _user("恢复后的提问")),
+        ]), encoding="utf-8")
+    assert _invoke("Stop", _stop(first, turn_id="turn-next", last_assistant_message="恢复后的回答"),
+                   vault, "capture") == (0, {})
+
+    text = _record_page(vault).read_text(encoding="utf-8")
+    assert text.index("磁盘满时的提问") < text.index("恢复后的提问")
+    assert list(ch._spool_dir(home).glob("*.json")) == []
+    assert [path.name for path in ch._spool_dir(home).glob("*.corrupt")] == ["0000-damaged.json.corrupt"]
+    record = ch._health(home, vault)["Stop:capture"]
+    assert record["outcome"] == "recorded" and "1 damaged spool file(s) set aside" in record["error"]
+
+
 def test_auto_mode_backfills_the_turn_that_never_got_a_stop(
         home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Codex was closed or restarted while a turn ran, so its Stop never
