@@ -4321,8 +4321,8 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 proof = open_codex.get("retrusted")
                 if proof:
                     lines.append(f"     note: {proof['handler']} ran under the open Codex (pid {proof['pid']}) at "
-                                 f"{_clock(proof['at'])}, after the installed entry appeared — its client "
-                                 "re-approved the hooks, so they run")
+                                 f"{_clock(proof['at'])}, after the installed entry appeared — so the hooks it "
+                                 "runs are this copy's")
                 if stale_server.get("stale"):
                     lines.append("     fix: Quit and reopen Codex; an install cannot fix it")
             # The hooks can all be trusted while the MCP server never joins the

@@ -835,10 +835,10 @@ def running_codex(codex_home: Optional[Path] = None) -> dict:
         if ran:
             running["retrusted"] = {**ran, "at": ran["at"].isoformat()}
             running["detail"] = (
-                f"the open Codex (pid {ran['pid']}, started {started[ran['pid']]:%Y-%m-%d %H:%M}) loaded an "
-                f"earlier copy, but ran {ran['handler']} at {ran['at'].astimezone():%H:%M} after v{version} was installed "
-                f"{created:%Y-%m-%d %H:%M}: it re-read the trust when its client re-approved the hooks, "
-                "so they run")
+                f"the open Codex (pid {ran['pid']}, started {started[ran['pid']]:%Y-%m-%d %H:%M}) started "
+                f"before v{version} was installed {created:%Y-%m-%d %H:%M}, yet ran {ran['handler']} at "
+                f"{ran['at'].astimezone():%H:%M} afterwards — the hooks it runs are this copy's "
+                "(its client re-approved them, or it loaded its plugins after the install)")
             return running
         running["stale"] = True
         running["detail"] = (

@@ -235,8 +235,10 @@ plugin's hooks and that only a restart fixes it — `codex-hooks status` fails
 then, even though every hook reads `trusted` — unless the health file shows
 that Codex ran a plugin hook after the entry appeared: every record names the
 processes above the hook, and a running Codex that started before the entry
-dispatching one afterwards means its client re-approved the hooks and it
-re-read the trust. `codex-plugin status` then says the hooks run, and
+dispatching one afterwards proves the hooks it runs are this copy's — either
+its client re-approved them, or it loaded its plugins after the install
+(measured: a Codex that started one second before the activation finished ran
+SessionStart on the new copy). `codex-plugin status` then says the hooks run, and
 `codex-hooks status` stays green. Each line also carries the time of its last
 outcome (`last=recorded 10:54`), so a hook that stopped recording an hour ago
 is visible in the same glance. After a compaction Codex

@@ -787,10 +787,12 @@ def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(hom
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: earlier})
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
     vault = home / "vault"
-    # A clock of our own: the proof is about the order of events, and a
-    # runner's clock need not move between two writes — the CI Windows runner
-    # stamped both records with the same microsecond.
-    noon = datetime(2026, 12, 23, 4, 0, tzinfo=timezone.utc)
+    # A clock of our own, anchored on the entry's own creation: the proof is
+    # about the order of events; a runner's clock need not move between two
+    # writes (the CI Windows runner stamped both records with the same
+    # microsecond), and a fixed wall-clock hour stops being "after the entry,
+    # before now" once the day moves past it.
+    noon = created.astimezone(timezone.utc)
 
     class Clock(datetime):
         ticks = 0
@@ -829,7 +831,9 @@ def test_running_codex_takes_a_plugin_hook_it_ran_after_the_entry_as_retrust(hom
     assert running["stale"] is False and running["retrusted"]["pid"] == 17164
     assert running["retrusted"]["handler"] == "UserPromptSubmit:handler"
     assert running["earliest"] == earlier.isoformat()
-    assert "ran UserPromptSubmit:handler" in running["detail"] and "re-read the trust" in running["detail"]
+    assert "ran UserPromptSubmit:handler" in running["detail"]
+    assert "the hooks it runs are this copy" in running["detail"]
+    assert "re-approved" in running["detail"] and "loaded its plugins after the install" in running["detail"]
     assert "plugin contents changed" not in running["detail"]
     # The health record is a UTC stamp; the line a person reads is local time.
     assert f"at {newer.astimezone():%H:%M} after" in running["detail"]
@@ -958,7 +962,7 @@ def test_cli_install_and_status_explain_a_running_codex(home: Path, fake_install
     assert cli.main(["codex-hooks", "status", "--vault", str(home / "vault")]) in (0, 1)
     out = capsys.readouterr().out
     assert "note: Stop:capture ran under the open Codex (pid 17164) at" in out
-    assert "re-approved the hooks, so they run" in out and "NOT running" not in out
+    assert "so the hooks it runs are this copy" in out and "NOT running" not in out
     assert "last=recorded" in out and "under pid 17164" in out  # which Codex ran it, at a glance
     monkeypatch.setattr(cp, "codex_start_times", lambda: {17164: (earlier + timedelta(days=2)).astimezone()})
     assert cli.main(["codex-plugin", "status"]) == 0
