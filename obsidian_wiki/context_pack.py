@@ -400,7 +400,15 @@ Visibility: {visibility}
 """
 
 
-def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
+@functools.lru_cache(maxsize=16)
+def _ranked_sections(body: str, topic: str) -> tuple[tuple[str, float], ...]:
+    """Parse, score and dedup a body's sections once.
+
+    ``build_context_pack`` binary-searches the largest body that fits the pack
+    budget, calling back with a dozen ``max_chars`` values. Only the final packing
+    loop depends on the budget; the expensive part — tokenising every section,
+    scoring it, ranking and deduplicating — does not, so it is cached.
+    """
     terms = set(_terms(topic))
     generic_cjk = {term for word in ("知识库", "知识", "检索", "背景", "修复") for term in _bigrams(word)}
     sections: list[tuple[int, float, str, str, bool]] = []
@@ -479,13 +487,16 @@ def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
             continue
         seen.add(section[3])
         deduplicated.append(item)
+    return tuple((f"{section[2]}\n\n{section[3]}", section[1]) for _index, section in deduplicated)
+
+
+def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
     parts: list[str] = []
-    strongest = max((section[1] for _index, section in deduplicated), default=0)
-    for position, (_index, section) in enumerate(deduplicated):
-        part = f"{section[2]}\n\n{section[3]}"
+    strongest = max((score for _part, score in _ranked_sections(body, topic)), default=0)
+    for position, (part, score) in enumerate(_ranked_sections(body, topic)):
         candidate = "\n\n".join([*parts, part])
-        if section[1] > 0:
-            if parts and section[1] * 2 < strongest:
+        if score > 0:
+            if parts and score * 2 < strongest:
                 continue
             if len(candidate) <= max_chars or not parts:
                 parts.append(part)
