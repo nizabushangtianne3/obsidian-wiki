@@ -147,3 +147,24 @@ on Windows, full suite before 794 s (2214 passed), after 302 s (2219 passed):
 `tests/test_session_viz.py` covers the download, its offline fallback and its
 size floor for the first time, and the suite's `graph.html` check now asserts
 the library is inlined (`<script src=` absent) rather than merely named.
+
+## Hook invocations
+
+`recall --hook` runs before every prompt and `sync --hook` after every turn.
+Both used to pay `cli.main`'s startup nags first — the stale-skills check
+and the PyPI update check — although every hook script sends stderr to
+`/dev/null`, so neither could be read there. On the maintainer's real vault
+(448 pages), in-process:
+
+| Call | Before | After |
+|---|---|---|
+| `recall --hook` | 148 ms | 127 ms |
+
+`_check_stale` alone was 24.5 ms per prompt: it digests the bundled skills to
+compare with the one setup recorded. The update check is 0.2 ms with a
+day-old cache and a real PyPI round trip without one — once a day, in front
+of the prompt, inside the hook's 5 s timeout. A run with `--hook` now skips
+both; the same commands typed by hand still run them. What remains of the
+fixed cost is the interpreter (30 ms), `import obsidian_wiki.cli` (42 ms,
+almost all stdlib) and `build_parser` (23 ms for 51 subcommands), none of
+which is worth a second code path for the two hook commands.
