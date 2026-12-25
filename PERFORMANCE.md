@@ -105,6 +105,7 @@ for one build. On the maintainer's real vault:
 | `memory_search` | 188.6 ms | 31.2 ms |
 | `memory_read` (with backlinks) | 174.9 ms | 22.6 ms |
 | `memory_context_pack` | 173.2 ms | 69.1 ms |
+| `/v1/graph` (viewer) | 220.3 ms | 22.4 ms |
 
 The reuse is conditional: a `public_only` search builds its own index, since
 the cached one was built without the visibility filter. `graphrag.query`
@@ -112,4 +113,7 @@ gained a keyword-only `index` argument for this, and `build_context_pack` a
 `pages` argument fed from the same signature; `current_pages` and
 `rank_candidates` were already read-only over the index, so sharing it is safe.
 The context pack applies the `include_raw` / `public_only` selection itself
-when pages are handed in, matching what the loaders would have returned.
+when pages are handed in, matching what the loaders would have returned. The
+graph endpoint draws from a `_raw`-free index (the same page set and link
+resolution `wiki-status` insights use) plus cached titles and link provenance;
+one signature check serves all of its views.
