@@ -44,6 +44,8 @@ obsidian-wiki setup --vault ~/brain
 
 这一步同时注册两个 session hook：每个新 session 一开始就知道你是谁、有哪些事还没做完，结束时把值得留下的内容沉淀下来。加 `--no-hooks` 可以跳过。
 
+setup 还会把一小段规则写进你机器上各个 agent 的全局指令文件（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 等），让它们主动去 wiki 里查资料，并把做完的工作、决策和修复存进去，不用你每次开口。加 `--no-rules` 可跳过，或之后运行 `obsidian-wiki rules remove` 撤掉。没有这类文件的 agent，把 `obsidian-wiki rules show` 的输出贴进去即可。
+
 用 `uv` 或 `pipx`？`uv tool install obsidian-wiki` 和 `pipx install obsidian-wiki` 效果相同。（不要用 `uvx`——见[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended)。）
 
 然后在你的 agent 里打开任意项目，说 **"set up my wiki"**（搭建我的 wiki）。
@@ -108,7 +110,7 @@ obsidian-wiki sessions-query "the auth bug with the weird retry loop"   # 那个
 /wiki-status          # 已摄取什么、待处理什么、枢纽在哪
 ```
 
-全部 39 个 skill → **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)**（英文）
+全部 skill → **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)**（英文）
 
 ## 看看它
 
@@ -201,7 +203,7 @@ memory.recap()                       # 在 session 开始时注入
 
 **它不是什么**
 
-- **不是对话记录器。** 除非你或某个 skill 认定值得保留，否则什么都不保存。session 结束的 hook 只是建议沉淀。
+- **不是对话记录器。** 除非你或某个 skill 认定值得保留，否则什么都不会被提炼成知识。在 Codex 上，每轮结束的 hook 会保留这一轮的原始记录（提问、回复、改动的文件），所以什么都不会丢，而且从不打断；把这份记录变成知识，正是各个 skill 的活。
 - **不是同步服务，也不是备份。** 它是一个文件夹。放进 git 或你自己的同步工具。
 - **不是神谕。** 页面的质量取决于来源。推断的论断有标记，lint 会标记滑向臆测的页面。
 - **不是文件转换器。** 文本、PDF 和图片由你的 agent 自己读。音频和视频跳过，Office 文件取决于你的 agent。[每种输入实际得到什么](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md#what-each-input-actually-gets)（英文）
@@ -270,7 +272,7 @@ Claude Sonnet，headless，在一个真实的 38 页 vault 上。问题用普通
 | | |
 |---|---|
 | **[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)** | pip、clone、agent 驱动的 setup、多个 vault |
-| **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)** | 全部 39 个 skill 及其斜杠命令 |
+| **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)** | 全部 skill 及其斜杠命令 |
 | **[Agent 兼容性](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/agents.md)** | 完整矩阵 + 各 agent 的手动设置 |
 | **[CLI 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/cli.md)** | 每个 `obsidian-wiki` 子命令 |
 | **[配置](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/configuration.md)** | 配置变量、QMD 语义搜索、`_raw/` 暂存、GitHub 同步 |
