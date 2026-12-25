@@ -189,7 +189,7 @@ def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
     return sorted(kept)
 
 
-def _rel_posix(path: Path, vault: Path) -> str | None:
+def rel_posix(path: Path, vault: Path) -> str | None:
     """Vault-relative POSIX path as a string, without paying for PurePath parsing.
 
     `os.walk` hands back paths built from `str(vault)`, so a plain prefix slice is
@@ -220,7 +220,7 @@ def iter_md_with_rel(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[
 
     kept = []
     for path in _walk_md(vault, prune):
-        rel = _rel_posix(path, vault)
+        rel = rel_posix(path, vault)
         if rel is None:
             continue
         if not is_instruction_file(rel) and not okignored(rel, patterns):

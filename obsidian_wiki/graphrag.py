@@ -52,13 +52,19 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
     _slug,
     frontmatter_tags,
     iter_raw_pages,
-    iter_pages,
     shortest_path,
 )
 from obsidian_wiki.links import PageIndex, strip_code  # noqa: E402
 from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
-from obsidian_wiki.vault import BLOCK_SCALAR_RE, body_fingerprint  # noqa: E402
+from obsidian_wiki.vault import (  # noqa: E402
+    BLOCK_SCALAR_RE,
+    REDIRECTS_TO_RE,
+    body_fingerprint,
+    iter_md_with_rel,
+    rel_posix,
+    split_frontmatter,
+)
 from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
 
 __all__ = ["SKIP_DIRS", "SKIP_ROOT_FILES", "build_index", "classify_query",
@@ -119,19 +125,36 @@ def build_index(
     # root index/log/hot bookkeeping files: index.md links to every page, so
     # including it made almost any two pages look 2 hops apart and produced
     # meaningless "A -> index -> B" paths.
-    md_files = iter_pages(vault)
+    # One read per page, and the vault-relative path comes from the walk
+    # itself: `relative_to` is a PurePath parse, and paying it for `rels`,
+    # `category` and `path` made three per page, on top of the separate read
+    # `is_redirect_stub` did to recognise a merged-away stub.
+    entries: list[tuple[Path, str, str]] = []
+    for path, rel in iter_md_with_rel(vault, SKIP_DIRS):
+        if "/" not in rel and path.stem in SKIP_ROOT_FILES:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+            continue
+        entries.append((path, rel, text))
+    entries.sort(key=lambda entry: entry[0])  # same order as iter_pages
     if include_raw:
-        md_files = md_files + iter_raw_pages(vault)
-    rels = {page: page.relative_to(vault).as_posix() for page in md_files}
+        for path in iter_raw_pages(vault):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            entries.append((path, rel_posix(path, vault), text))
+
+    rels = {path: rel for path, rel, _text in entries}
     page_index = PageIndex(rels.values())
 
     # First pass: collect all slugs and frontmatter
-    for page in md_files:
-        slug = page_index.id_for(rels[page])
-        try:
-            text = page.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+    for path, rel, text in entries:
+        slug = page_index.id_for(rel)
 
         front_m = _FRONT_RE.match(text)
         front = front_m.group(1) if front_m else ""
@@ -142,7 +165,7 @@ def build_index(
 
         summary = _extract_scalar(front, "summary")
 
-        category = page.relative_to(vault).parent.as_posix()
+        category = rel.rsplit("/", 1)[0] if "/" in rel else "."
         m = _CATEGORY_RE.search(front)
         if m:
             category = m.group(1).strip()
@@ -153,12 +176,12 @@ def build_index(
             tier = m.group(1).strip()
 
         page = {
-            "title": title or page.stem,
+            "title": title or path.stem,
             "tags": tags,
             "summary": summary,
             "category": category,
             "tier": tier,
-            "path": page.relative_to(vault).as_posix(),
+            "path": rel,
             "body_fingerprint": body_fingerprint(text),
             # Event-time validity (see obsidian_wiki.temporal). Absent on every
             # page that doesn't opt in, which `is_current` reads as "current".
@@ -172,21 +195,18 @@ def build_index(
             continue
         pages[slug] = page
 
-    # Second pass: extract wikilinks
+    # Second pass: extract wikilinks, reusing the text read above
     known = set(pages.keys())
-    for page in md_files:
-        slug = page_index.id_for(rels[page])
+    for path, rel, text in entries:
+        slug = page_index.id_for(rel)
         if slug not in pages:
             continue
-        try:
-            text = strip_code(page.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            continue
+        text = strip_code(text)
 
         for link in _WIKILINK_RE.findall(text):
             if archive_wikilink_relpath(vault, link) is not None:
                 continue
-            target = page_index.resolve(link, rels[page])
+            target = page_index.resolve(link, rel)
             if target and target != slug and target in known:
                 pages[slug]["out_links"].append(target)
                 pages[target]["in_links"].append(slug)
@@ -194,7 +214,7 @@ def build_index(
         for href in _MD_LINK_RE.findall(text):
             if archive_wikilink_relpath(vault, href) is not None:
                 continue
-            target = page_index.resolve(href, rels[page])
+            target = page_index.resolve(href, rel)
             if target and target != slug and target in known:
                 pages[slug]["out_links"].append(target)
                 pages[target]["in_links"].append(slug)
