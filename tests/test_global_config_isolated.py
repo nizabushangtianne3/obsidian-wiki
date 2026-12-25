@@ -88,7 +88,7 @@ def test_write_config_lands_where_the_constant_points(tmp_path: Path) -> None:
 
 
 def _real_config_candidates(real_home: Path) -> list[Path]:
-    """Every location the real global config could live in.
+    r"""Every location the real global config could live in.
 
     "Under the real home" is the wrong predicate on Windows: pytest's tmp root
     is `%LOCALAPPDATA%\Temp`, which *is* under the home. What matters is that
