@@ -856,9 +856,11 @@ def _query_terms(text: str) -> set[str]:
         # letter, and judging it whole made it one term that matched nothing.
         for cjk, run in script_runs(word):
             if cjk:
-                terms |= {gram.casefold() for gram in _bigrams(run)}
+                # CJK ideographs, kana and Hangul have no case mapping, so
+                # the grams are already canonical: no casefold pass needed.
+                terms |= _bigrams(run)
                 if len(run) == 1:
-                    terms.add(run.casefold())
+                    terms.add(run)
             else:
                 terms.add(run.casefold())
     return terms
