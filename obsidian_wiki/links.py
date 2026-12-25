@@ -12,6 +12,7 @@ exactly the ids it always had (the slugged stem).
 
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 from collections import defaultdict
@@ -47,6 +48,7 @@ def slug(name: str) -> str:
     return name.strip().lower().replace(" ", "-")
 
 
+@functools.lru_cache(maxsize=4096)
 def _key(path: str) -> str:
     """Slugged vault-relative path without `.md`: `Concepts/My Page.md` -> `concepts/my-page`."""
     path = path.strip().rstrip("\\")

@@ -74,7 +74,9 @@ BLOCKED_PUBLIC_TAGS = frozenset({"visibility/internal", "visibility/pii"})
 
 @functools.lru_cache(maxsize=64)
 def _scalar_re(key: str) -> re.Pattern[str]:
-    return re.compile(rf"^{re.escape(key)}:\s*(.*)$")
+    # `[ \t]*`, not `\s*`: under MULTILINE, \s would run past the line end and
+    # swallow the indented lines a block scalar keeps.
+    return re.compile(rf"^{re.escape(key)}:[ \t]*(.*)$", re.MULTILINE)
 
 
 def _extract_scalar(front: str, key: str) -> str:
@@ -88,25 +90,23 @@ def _extract_scalar(front: str, key: str) -> str:
     `key:` line itself (see issue #156 — a naive same-line regex captures
     the `>-` indicator instead of the text).
     """
-    lines = front.splitlines()
-    pattern = _scalar_re(key)
-    for i, line in enumerate(lines):
-        m = pattern.match(line)
-        if not m:
-            continue
-        rest = m.group(1).strip()
-        if not rest or BLOCK_SCALAR_RE.match(rest):
-            block_lines = []
-            for cont in lines[i + 1:]:
-                if cont.strip() == "":
-                    continue
-                if re.match(r"^\s+\S", cont):
-                    block_lines.append(cont.strip())
-                else:
-                    break
-            return " ".join(block_lines).strip()
+    match = _scalar_re(key).search(front)
+    if not match:
+        return ""
+    rest = match.group(1).strip()
+    if rest and not BLOCK_SCALAR_RE.match(rest):
         return rest.strip("\"'")
-    return ""
+    lines = front.splitlines()
+    start = front.count("\n", 0, match.start())
+    block_lines = []
+    for cont in lines[start + 1:]:
+        if cont.strip() == "":
+            continue
+        if re.match(r"^\s+\S", cont):
+            block_lines.append(cont.strip())
+        else:
+            break
+    return " ".join(block_lines).strip()
 
 
 def build_index(
