@@ -59,16 +59,26 @@ def page_path(vault: Path, folder: str, title: str, ascii_stem: str) -> str:
 
     A name leaves symbols out, so `C++` and `C#` are both `c`. The first page
     keeps that name; the other title gets a digest of its own after the stem,
-    instead of replacing the first page and reporting success.
+    instead of replacing the first page and reporting success. A page that
+    already has a name keeps it, whichever of the two it is.
     """
     stem = page_stem(title, ascii_stem)
     path, old = f"{folder}/{stem}.md", f"{folder}/{ascii_stem}.md"
     if path != old and not (vault / path).exists() and _has_title(vault / old, title):
         return old
     own = f"{folder}/{stem}-{_digest(title)}.md"
-    if (vault / own).exists() or ((vault / path).exists() and not _has_title(vault / path, title)):
+    if (vault / own).exists() and _has_title(vault / own, title):
         return own
-    return path
+    if not (vault / path).exists() or _has_title(vault / path, title):
+        return path
+    # The plain name is another title's. The digest name would be taken only
+    # by a title that literally reads like `<stem>-<digest>`; number on until
+    # a name is free or is this title's own.
+    candidate, number = own, 1
+    while (vault / candidate).exists() and not _has_title(vault / candidate, title):
+        number += 1
+        candidate = f"{folder}/{stem}-{_digest(title)}-{number}.md"
+    return candidate
 
 
 def _digest(title: str) -> str:

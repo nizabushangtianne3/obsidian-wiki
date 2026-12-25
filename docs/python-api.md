@@ -55,7 +55,7 @@ Writing an existing title updates that page and keeps its original `created` dat
 
 A derived title is deliberately dumb: the opening sentence, capped in words and characters, because it becomes a filename. Pass `title=` when you want a good one.
 
-The filename keeps letters and digits of every script: `JWT 만료 정책` becomes `jwt-만료-정책.md`. A page that an earlier version saved under an ASCII-only name (`jwt.md`, `note.md`) is still the one updated when you add its exact title to the same category. When another title already has the name (`C++` and `C#` are both `c.md`), the new page gets a short hash after the stem (`c-951a4d36.md`); link to it by the returned `path`.
+The filename keeps letters and digits of every script: `JWT 만료 정책` becomes `jwt-만료-정책.md`. A page that an earlier version saved under an ASCII-only name (`jwt.md`, `note.md`) is still the one updated when you add its exact title to the same category. When another title already has the name (`C++` and `C#` are both `c.md`), the new page gets a short hash after the stem (`c-951a4d36.md`) and keeps it from then on; link to it by the returned `path`.
 
 `search` is lexical and index-backed. Call `get(path)` for every result whose `should_read` is true before answering: a high-scoring summary is not body evidence. Other candidates remain retrieval clues, not proof that their summaries answer the question.
 

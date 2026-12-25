@@ -214,6 +214,25 @@ def test_a_page_keeps_its_name_after_the_other_one_is_gone(memory: Memory) -> No
     assert memory.add("Page one again.", title="C++")["path"] == first["path"]
 
 
+def test_a_title_that_reads_like_another_titles_digest_name_keeps_its_own_page(memory: Memory) -> None:
+    """`c-951a4d36` is a plain name for the title that spells it, and `C#`'s
+    digest name. Neither may land on the other's page."""
+    plus = memory.add("C plus plus page.", title="C++")
+    literal = memory.add("Page about a file named c-951a4d36.", title="c-951a4d36")
+    sharp = memory.add("C sharp page.", title="C#")
+    assert (plus["path"], literal["path"], sharp["path"]) == (
+        "references/c.md", "references/c-951a4d36.md", "references/c-951a4d36-2.md",
+    )
+    assert memory.add("C sharp page again.", title="C#")["path"] == sharp["path"]
+    for result, text in ((plus, "C plus plus"), (literal, "named c-951a4d36"), (sharp, "C sharp page again")):
+        assert text in memory.get(result["path"])
+    # The other order: `C#` takes the plain `c.md`, the literal title takes
+    # its own plain name, and neither is ever sent to the other's page.
+    other = Memory(str(memory.vault.parent / "other"), create=True)
+    sharp, literal = other.add("C sharp page.", title="C#"), other.add("Named c-951a4d36.", title="c-951a4d36")
+    assert (sharp["path"], literal["path"]) == ("references/c.md", "references/c-951a4d36.md")
+
+
 @pytest.mark.parametrize("first, second", [
     ("What's new?", "What’s New"),
     ("Kafka: offsets", "Kafka - Offsets."),
