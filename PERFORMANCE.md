@@ -53,6 +53,9 @@ message.
   budget binary search in `build_context_pack` hits dozens of times per page.
 - **MCP `/v1/status`** takes relative paths from the walk instead of two
   `relative_to` calls per page, keeping `recent_pages` ordered by mtime.
+- **CLI startup** defers imports used only by install, doctor and Hermes.
+  `import obsidian_wiki.cli` drops from 35.1 ms to 33.6 ms and
+  `build_parser` from 63.1 ms to 58.0 ms on warm Windows runs.
 
 ## Reproducing
 
