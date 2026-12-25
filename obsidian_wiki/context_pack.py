@@ -18,6 +18,7 @@ from obsidian_wiki.vault import (  # noqa: E402
     body_fingerprint,
     REDIRECTS_TO_RE,
     iter_md,
+    iter_md_with_rel,
     split_frontmatter,
 )
 from obsidian_wiki import clock  # noqa: E402
@@ -224,7 +225,7 @@ def _without_sources(body: str) -> str:
     return "\n".join(kept)
 
 
-def _page_from_path(path: Path, vault: Path, text: str | None = None) -> PageRecord:
+def _page_from_path(path: Path, vault: Path, text: str | None = None, rel: str | None = None) -> PageRecord:
     if text is None:
         text = path.read_text(encoding="utf-8", errors="replace")
     frontmatter, body = split_frontmatter(text)
@@ -234,14 +235,15 @@ def _page_from_path(path: Path, vault: Path, text: str | None = None) -> PageRec
     summary = str(values.get("summary", "")).strip() or _first_paragraph(_without_sources(body))
     updated = str(values.get("updated", "")).strip() or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
     tier = str(values.get("tier", "supporting")).strip().lower()
-    return PageRecord(path.relative_to(vault).as_posix(), title, _as_tuple(values.get("aliases", ())), _as_tuple(values.get("tags", ())), summary, tier if tier in TIER_ORDER else "supporting", updated, str(values.get("lifecycle", "")).strip(), str(values.get("base_confidence", "")).strip(), body.strip(), *(str(values.get(key, "")).strip() for key in ("valid_from", "valid_until", "superseded_by")))
+    rel_path = rel if rel is not None else path.relative_to(vault).as_posix()
+    return PageRecord(rel_path, title, _as_tuple(values.get("aliases", ())), _as_tuple(values.get("tags", ())), summary, tier if tier in TIER_ORDER else "supporting", updated, str(values.get("lifecycle", "")).strip(), str(values.get("base_confidence", "")).strip(), body.strip(), *(str(values.get(key, "")).strip() for key in ("valid_from", "valid_until", "superseded_by")))
 
 
 def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
     if not vault.is_dir():
         raise ContextError("vault_not_found", f"vault not found: {vault}")
     pages: list[PageRecord] = []
-    for path in iter_md(vault, SKIP_DIRS):
+    for path, _rel in iter_md_with_rel(vault, SKIP_DIRS):
         if path.name in SKIP_FILES:
             continue
         try:
@@ -250,7 +252,7 @@ def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
             continue
         if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
             continue
-        page = _page_from_path(path, vault, text)
+        page = _page_from_path(path, vault, text, _rel)
         if not public_only or not BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             pages.append(page)
     return pages

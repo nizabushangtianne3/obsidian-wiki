@@ -186,6 +186,27 @@ def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
     return sorted(kept)
 
 
+def iter_md_with_rel(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[tuple[Path, str]]:
+    """Every `.md` page under `vault`, sorted, paired with its vault-relative POSIX path.
+
+    Same selection as `iter_md` but hands the relative path back too, so a caller
+    that needs both does not pay for `relative_to` a second time.
+    """
+    skip = frozenset(skip_dirs)
+    patterns = okignore_patterns(vault)
+
+    def prune(name: str) -> bool:
+        return name in skip or name.startswith(".")
+
+    kept = []
+    for path in _walk_md(vault, prune):
+        rel = path.relative_to(vault)
+        if not is_instruction_file(rel) and not okignored(rel, patterns):
+            kept.append((path, rel.as_posix()))
+    kept.sort(key=lambda item: item[1])
+    return kept
+
+
 #: Frontmatter key that marks a merged-away page as a pointer to its canonical
 #: replacement. `wiki-dedup` writes such a stub; it carries no content of its
 #: own, so every reader must skip it instead of indexing the same page twice.
