@@ -852,13 +852,17 @@ def _query_terms(text: str) -> set[str]:
     """Words plus CJK bigrams, so an unsegmented Chinese prompt can match a page."""
     terms: set[str] = set()
     for word in _WORD_RE.findall(text):
+        if word.isascii():
+            terms.add(word.casefold())
+            continue
         # By run, not by first character: "fork原仓库" starts with a Latin
         # letter, and judging it whole made it one term that matched nothing.
         for cjk, run in script_runs(word):
             if cjk:
                 # CJK ideographs, kana and Hangul have no case mapping, so
                 # the grams are already canonical: no casefold pass needed.
-                terms |= _bigrams(run)
+                if len(run) > 1:
+                    terms.update(run[i : i + 2] for i in range(len(run) - 1))
                 if len(run) == 1:
                     terms.add(run)
             else:
