@@ -19,6 +19,7 @@ from obsidian_wiki.vault import (  # noqa: E402
     REDIRECTS_TO_RE,
     iter_md,
     iter_md_with_rel,
+    rel_posix,
     split_frontmatter,
 )
 from obsidian_wiki import clock  # noqa: E402
@@ -299,7 +300,7 @@ def load_raw_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord
         split = split_frontmatter(text)
         if REDIRECTS_TO_RE.search(split[0]):
             continue
-        page = _page_from_path(path, vault, text, None, split)
+        page = _page_from_path(path, vault, text, rel_posix(path, vault), split)
         if public_only and BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             continue
         pages.append(replace(page, raw=True))

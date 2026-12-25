@@ -653,6 +653,8 @@ def script_runs(word: str) -> list[tuple[bool, str]]:
     and bigrammed "钩子stop" across the boundary ("子s", "st"). The one
     place both query paths ask, so they cannot drift apart on this.
     """
+    if word.isascii():
+        return [(False, word)]
     runs: list[tuple[bool, str]] = []
     for char in word:
         cjk = _is_cjk(char)
