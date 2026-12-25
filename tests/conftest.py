@@ -56,19 +56,23 @@ def _no_pypi_update_check_in_subprocesses(monkeypatch) -> None:
     monkeypatch.setenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", "1")
 
 
-def seed_vis_cache(out_dir: Path) -> Path:
-    """Pre-place the session graph's vis-network cache in *out_dir*.
+def seed_vis_cache(monkeypatch, out_dir: Path) -> Path:
+    """Pre-place a vis-network cache the build trusts, and pin the digest to it.
 
-    `sessions-build` inlines vis-network into graph.html, fetching it from
-    unpkg into the output directory the first time that directory is used. A
-    fresh tmp_path per test turned every build into a real download. The stub
-    only has to clear the size floor the real fetch is held to; nothing in a
-    build reads the library.
+    `sessions-build` inlines vis-network into graph.html only when the bytes
+    hash to the pinned `VIS_SHA256`, fetching them from unpkg into the output
+    directory otherwise. A fresh tmp_path per test would turn every build into
+    a real download. The stub stands in for the library — nothing in a build
+    reads it — so the test pins the digest to the stub's.
     """
-    from obsidian_wiki.session_viz import VIS_CACHE, VIS_MIN_BYTES
+    import hashlib
 
+    from obsidian_wiki import session_viz
+
+    payload = b"// vis-network test stub\n" + b" " * 200_000
+    monkeypatch.setattr(session_viz, "VIS_SHA256", hashlib.sha256(payload).hexdigest())
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / VIS_CACHE).write_bytes(b"// vis-network test stub\n" + b" " * VIS_MIN_BYTES)
+    (out_dir / session_viz.VIS_CACHE).write_bytes(payload)
     return out_dir
 
 

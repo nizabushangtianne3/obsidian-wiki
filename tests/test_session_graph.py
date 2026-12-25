@@ -75,9 +75,9 @@ def cache(tmp_path):
 
 
 @pytest.fixture
-def built(cache, tmp_path):
+def built(cache, tmp_path, monkeypatch):
     claude, bookmarks = cache
-    out = seed_vis_cache(tmp_path / "brain")
+    out = seed_vis_cache(monkeypatch, tmp_path / "brain")
     result = sg.build(claude, out, k=3, min_sim=0.05, bookmarks_path=bookmarks, now=NOW)
     return out, result
 

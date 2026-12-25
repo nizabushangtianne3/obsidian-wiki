@@ -15,12 +15,19 @@ opened straight from disk with no server.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
-VIS_URL = "https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"
+# Pinned, so a fresh cache is the bytes that were reviewed rather than whatever
+# the CDN serves this week (the unqualified path follows every new release);
+# hashed, so a body that is not those bytes is never inlined into a page the
+# user opens from disk. Bump the two together: the digest is of the file at
+# exactly this URL (`curl -sL "$VIS_URL" | sha256sum`).
+VIS_VERSION = "10.3.7"
+VIS_URL = f"https://unpkg.com/vis-network@{VIS_VERSION}/standalone/umd/vis-network.min.js"
+VIS_SHA256 = "2faed34a8d0219bd23b25d00277328b33383101dd7c32f41cd83194d04e49ede"
 VIS_CACHE = "vis-network.min.js"
-VIS_MIN_BYTES = 200_000          # sanity floor: a truncated download is worse than none
 
 
 def vis_library(out_dir: Path | None) -> str:
@@ -31,25 +38,37 @@ def vis_library(out_dir: Path | None) -> str:
     the browser's file:// policy — leaving a page that renders its whole chrome
     and no graph. Inlining removes that failure mode entirely; the CDN tag stays
     as a fallback for the first run on a machine that has never fetched it.
+
+    Only the pinned bytes are inlined. A cache or a download that does not hash
+    to `VIS_SHA256` — an older release left by an unpinned fetch, a truncated
+    body, a tampered response — is neither used nor kept.
     """
     if out_dir is not None:
         cache = Path(out_dir).expanduser() / VIS_CACHE
-        if not cache.is_file() or cache.stat().st_size < VIS_MIN_BYTES:
+        payload = cache.read_bytes() if cache.is_file() else b""
+        if not _trusted(payload):
             try:
                 from urllib.request import urlopen
                 with urlopen(VIS_URL, timeout=30) as response:
                     payload = response.read()
-                if len(payload) >= VIS_MIN_BYTES:
+            except Exception:
+                payload = b""                       # fall through to the CDN tag
+            if _trusted(payload):
+                try:
                     cache.parent.mkdir(parents=True, exist_ok=True)
                     cache.write_bytes(payload)
-            except Exception:
-                pass                                  # fall through to the CDN tag
-        if cache.is_file() and cache.stat().st_size >= VIS_MIN_BYTES:
-            source = cache.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    pass
+        if _trusted(payload):
+            source = payload.decode("utf-8", errors="replace")
             # Guard against the library's own text closing our script element.
             source = source.replace("</script", "<\\/script")
             return f"<script>{source}</script>"
     return f'<script src="{VIS_URL}"></script>'
+
+
+def _trusted(payload: bytes) -> bool:
+    return hashlib.sha256(payload).hexdigest() == VIS_SHA256
 
 COMMUNITY_COLORS = [
     "#4E79A7", "#F28E2B", "#E15759", "#76B7B2", "#59A14F",

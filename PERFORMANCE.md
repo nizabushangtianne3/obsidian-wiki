@@ -137,9 +137,10 @@ on Windows, full suite before 794 s (2214 passed), after 302 s (2219 passed):
   `graph.html`, fetching 640 KB from unpkg into the output directory the first
   time that directory is used. Every session test built into a fresh
   `tmp_path`, so every build downloaded it: 2.3 s in one measurement, 16.4 s
-  twenty minutes later on the same machine. `conftest.seed_vis_cache`
-  pre-places a stub for the subprocess tests; the in-process session modules
-  refuse `urlopen`, so an unseeded directory takes the CDN fallback instead.
+  twenty minutes later on the same machine. The in-process session modules
+  pre-seed a cache (`conftest.seed_vis_cache`) and refuse `urlopen`; the CLI
+  subprocess tests point `https_proxy` at port 0, which fails at once into the
+  CDN fallback (a merely closed port costs Windows ~2 s of connect retries).
   The three session files went from 225.7 s to 6.1 s, slowest test 21.1 s to
   0.9 s.
 

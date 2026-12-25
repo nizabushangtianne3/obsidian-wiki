@@ -29,6 +29,10 @@ Local TF-IDF plus community detection over a k-nearest-neighbour graph. No embed
 
 Ranking applies an exponential 90-day time decay with a floor, so recent work surfaces first while an old exact match still beats a fresh weak one. Tune the half-life at build time with `--half-life`, or override it per query.
 
+## The graph page
+
+`graph.html` opens straight from disk. Its one third-party piece, the vis-network library, is a pinned release: the first build on a machine downloads it once (640 KB) into the brain directory, checks it against the SHA-256 recorded next to the URL in `obsidian_wiki/session_viz.py`, and inlines it into every page from then on. A body that does not match is never inlined; offline, the page loads that same pinned URL from unpkg instead. `--no-html` skips the page and the download.
+
 ## From an agent
 
 | Command | What it does |

@@ -51,7 +51,7 @@ def _iso(days_ago: int) -> str:
 
 
 @pytest.fixture
-def brain(tmp_path):
+def brain(tmp_path, monkeypatch):
     """Two topics, a bookmark, and a thin history-only session."""
     claude = tmp_path / ".claude"
     for topic, texts, cwd in (("tel", TELEMETRY, "/w/warden"), ("spr", SPRITES, "/w/game")):
@@ -71,7 +71,7 @@ def brain(tmp_path):
          "tags": ["observability"], "note": "", "createdAt": "2026-07-10T00:00:00-0700"},
     ]), encoding="utf-8")
 
-    out = seed_vis_cache(tmp_path / "brain")
+    out = seed_vis_cache(monkeypatch, tmp_path / "brain")
     sg.build(claude, out, k=3, min_sim=0.05, bookmarks_path=bookmarks, now=NOW)
     return out
 

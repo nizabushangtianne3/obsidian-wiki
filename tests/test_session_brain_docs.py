@@ -8,6 +8,7 @@ the whole TF-IDF implementation exists to keep.
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
@@ -91,9 +92,13 @@ class ZeroDependencyTest(unittest.TestCase):
     def test_session_modules_import_no_third_party_packages(self) -> None:
         import ast
 
+        # Python 3.10+ knows its own stdlib; the list is the 3.9 fallback and
+        # drifted once already (a stdlib import that was not on it failed).
+        known_stdlib = getattr(sys, "stdlib_module_names", None)
         allowed_stdlib_prefixes = (
             "json", "math", "re", "collections", "dataclasses", "datetime",
             "pathlib", "typing", "os", "sys", "itertools", "functools", "urllib",
+            "hashlib",
         )
         for name in ("session_sources", "session_index", "session_graph",
                      "session_viz", "session_query"):
@@ -107,8 +112,9 @@ class ZeroDependencyTest(unittest.TestCase):
                 if not module:
                     continue
                 root = module.split(".")[0]
+                is_stdlib = root in known_stdlib if known_stdlib is not None else root in allowed_stdlib_prefixes
                 self.assertTrue(
-                    root == "obsidian_wiki" or root in allowed_stdlib_prefixes
+                    root == "obsidian_wiki" or is_stdlib
                     or module.startswith("__future__"),
                     f"{name}.py imports non-stdlib module {module!r}",
                 )

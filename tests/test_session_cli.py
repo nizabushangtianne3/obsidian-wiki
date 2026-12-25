@@ -12,7 +12,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from conftest import seed_vis_cache
+# graph.html inlines vis-network from unpkg the first time an output directory
+# is used. A proxy at port 0 is never a valid destination, so the fetch fails
+# at once into the CDN fallback on every platform (a merely closed port costs
+# Windows ~2 s of connect retries), and no test here waits on a third party.
+OFFLINE_PROXY = "http://127.0.0.1:0"
 
 TELEMETRY = [
     "add telemetry batching to the warden runtime with a redacted sink",
@@ -31,6 +35,7 @@ def _run(home: Path, *args: str, stdin: str | None = None) -> subprocess.Complet
     env["HOME"] = str(home)
     env.pop("WIKI_SESSION_BRAIN_DIR", None)
     env.pop("WIKI_SKIP_PROJECTS", None)
+    env["https_proxy"] = OFFLINE_PROXY
     return subprocess.run(
         [sys.executable, "-m", "obsidian_wiki.cli", *args],
         capture_output=True, text=True, env=env, input=stdin,
@@ -55,7 +60,7 @@ def _cache(tmp_path: Path) -> Path:
 
 
 def _build(tmp_path: Path) -> tuple[Path, Path]:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
+    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
     home.mkdir(exist_ok=True)
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--k", "3", "--min-sim", "0.05", "--json")
@@ -64,7 +69,7 @@ def _build(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_build_emits_json_and_artifacts(tmp_path: Path) -> None:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
+    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--k", "3", "--min-sim", "0.05", "--json")
@@ -78,7 +83,7 @@ def test_build_emits_json_and_artifacts(tmp_path: Path) -> None:
 
 
 def test_build_human_output_is_readable(tmp_path: Path) -> None:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
+    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--k", "3", "--min-sim", "0.05")
@@ -92,7 +97,7 @@ def test_build_on_an_empty_cache_succeeds(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(tmp_path / "nothing"),
-                "--out", str(seed_vis_cache(tmp_path / "brain")), "--json")
+                "--out", str(tmp_path / "brain"), "--json")
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout)["stats"]["sessions"] == 0
     assert "Traceback" not in proc.stderr
@@ -102,7 +107,7 @@ def test_build_respects_skip(tmp_path: Path) -> None:
     """Skip matches on substrings, so a project can be named without the leading
     dash that Claude's cwd encoding puts on every cache directory (and that
     argparse would otherwise parse as a flag)."""
-    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
+    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--skip", "game", "--json")
@@ -110,7 +115,7 @@ def test_build_respects_skip(tmp_path: Path) -> None:
     assert json.loads(proc.stdout)["stats"]["sessions"] == 3
 
     explicit = _run(home, "sessions-build", "--claude-dir", str(claude),
-                    "--out", str(seed_vis_cache(tmp_path / "b2")), "--skip=-w-game", "--json")
+                    "--out", str(tmp_path / "b2"), "--skip=-w-game", "--json")
     assert explicit.returncode == 0, explicit.stderr
     assert json.loads(explicit.stdout)["stats"]["sessions"] == 3
 
@@ -192,10 +197,11 @@ def test_name_rejects_malformed_input(tmp_path: Path) -> None:
 
 
 def test_brain_dir_env_var_is_honoured(tmp_path: Path) -> None:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "envbrain")
+    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "envbrain"
     home.mkdir()
     env = os.environ.copy()
     env["HOME"] = str(home)
+    env["https_proxy"] = OFFLINE_PROXY
     env["WIKI_SESSION_BRAIN_DIR"] = str(out)
     proc = subprocess.run(
         [sys.executable, "-m", "obsidian_wiki.cli", "sessions-build",
