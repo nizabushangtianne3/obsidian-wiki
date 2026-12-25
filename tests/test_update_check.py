@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -223,6 +225,42 @@ def test_ordinary_commands_still_run_the_startup_checks(
 
     assert calls == ["stale", "update", "query-ran"]
     assert "2099.1.1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv", [["recall", "--hook"], ["sync", "--hook", "--vault", "{vault}"]]
+)
+def test_hook_runs_skip_the_startup_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, argv: list[str]
+) -> None:
+    """The hooks' own invocations send stderr to /dev/null, so neither nag
+    could be read there; they only added 25 ms to every prompt and, once a
+    day, a PyPI round trip in front of it. `recall --hook` reads an empty
+    payload from stdin; `sync --hook` is pointed at a vault without a remote."""
+    calls = _track_startup_checks(monkeypatch)
+    monkeypatch.setattr(cli, "cmd_recall", lambda args: calls.append("recall-ran") or 0)
+    monkeypatch.setattr(cli, "cmd_sync", lambda args: calls.append("sync-ran") or 0)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+
+    assert cli.main([part.format(vault=str(tmp_path)) for part in argv]) == 0
+
+    assert calls == [argv[0] + "-ran"]
+    assert capsys.readouterr().err == ""
+
+
+def test_the_same_commands_typed_by_hand_still_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """The switch is the flag, not the command name: without `--hook`, `recall`
+    and `sync` nag like any other command."""
+    calls = _track_startup_checks(monkeypatch)
+    monkeypatch.setattr(cli, "cmd_recall", lambda args: calls.append("recall-ran") or 0)
+    monkeypatch.setattr(cli, "cmd_sync", lambda args: calls.append("sync-ran") or 0)
+
+    assert cli.main(["recall", "anything", "--vault", str(tmp_path)]) == 0
+    assert cli.main(["sync", "--vault", str(tmp_path)]) == 0
+
+    assert calls == ["stale", "update", "recall-ran", "stale", "update", "sync-ran"]
 
 
 @pytest.mark.parametrize("owner, taken_over", [("another live install", False), ("deleted install", True)])

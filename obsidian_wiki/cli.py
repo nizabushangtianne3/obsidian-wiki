@@ -5814,7 +5814,12 @@ def main(argv: list[str] | None = None) -> int:
     # `mcp` is a long-lived stdio server: the check would run before the
     # handshake, hit PyPI with a 2s timeout once a day, and push an upgrade
     # banner into the stderr log channel Codex records for every launch.
-    if getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "codex-plugin", "rules", "mcp", "update-check", None):
+    # A run with `--hook` — the hooks' own `recall` and `sync` — is skipped
+    # for the same reason: every hook script sends stderr to /dev/null, so
+    # neither nag can be read there, while the stale check cost 25 ms on
+    # every prompt and the update check put a PyPI round trip in front of
+    # it once a day. Typed by hand, the same commands still nag.
+    if not getattr(args, "hook", False) and getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "codex-plugin", "rules", "mcp", "update-check", None):
         _check_stale()
         line = _update_notice()
         if line:

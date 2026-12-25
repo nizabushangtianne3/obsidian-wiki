@@ -30,7 +30,7 @@ uv tool install obsidian-wiki     # 或：uv pip install obsidian-wiki
 pipx install obsidian-wiki
 ```
 
-升级用 `uv tool upgrade obsidian-wiki` / `pipx upgrade obsidian-wiki`。下一条 `obsidian-wiki` 命令会刷新 setup 已装进每个 agent 的 skill，新 skill 无需重跑 setup 就会出现。PyPI 上有新版本时，CLI 和 SessionStart hook 会打一行提示（最多每天查一次；设 `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` 关闭）。源码构建（版本号带 `.dev` 或 `+g`）只提示「从自己的检出更新」——用 PyPI 安装会把它覆盖掉。
+升级用 `uv tool upgrade obsidian-wiki` / `pipx upgrade obsidian-wiki`。下一条 `obsidian-wiki` 命令会刷新 setup 已装进每个 agent 的 skill，新 skill 无需重跑 setup 就会出现（带 `--hook` 的调用——钩子自己的 `recall` 与 `sync`——不算：它们的输出被丢弃，刷新与升级提示留给用户看得见的命令）。PyPI 上有新版本时，CLI 和 SessionStart hook 会打一行提示（最多每天查一次；设 `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` 关闭）。源码构建（版本号带 `.dev` 或 `+g`）只提示「从自己的检出更新」——用 PyPI 安装会把它覆盖掉。
 
 > **不要用 `uvx obsidian-wiki setup`。** `uvx` 跑在一个一次性环境里，而 setup 会把 skill 软链*到已安装的包里*。环境被丢弃后，`~/.claude/skills/`、`~/.codex/skills/` 等处的每个 skill 链接都指向一个不复存在的路径。如果非要这么跑，用 `uvx obsidian-wiki setup --copy`，它复制 skill 文件而不是软链。
 
