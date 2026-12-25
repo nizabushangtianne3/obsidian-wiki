@@ -144,6 +144,12 @@ def _unquote(value: str) -> str:
 
 
 def _frontmatter_values(frontmatter: str) -> dict[str, Any]:
+    # Returns a fresh dict; the cached parse is kept private so callers can mutate freely.
+    return dict(_frontmatter_values_cached(frontmatter))
+
+
+@functools.lru_cache(maxsize=1024)
+def _frontmatter_values_cached(frontmatter: str) -> dict[str, Any]:
     values: dict[str, Any] = {}
     lines = frontmatter.splitlines()
     index = 0
