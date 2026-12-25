@@ -1146,10 +1146,15 @@ app.add_middleware(
 
 
 @app.get("/health")
-def health() -> dict[str, Any]:
-    body: dict[str, Any] = {"ok": VAULT.is_dir(), "vault": str(VAULT)}
+def health(request: Request) -> dict[str, Any]:
+    # Unauthenticated, so a yes/no only: a liveness probe needs `ok`, and the
+    # vault's path — which carries a username on a workstation — is named to
+    # a caller that holds a key.
+    body: dict[str, Any] = {"ok": VAULT.is_dir()}
+    if _key_ok(request.headers.get("authorization", "")):
+        body["vault"] = str(VAULT)
     if _SYNC_STATE.get("enabled"):
-        # Unauthenticated, so a yes/no only — the message can name the remote.
+        # The message can name the remote; still a yes/no here.
         body["git_sync_ok"] = _SYNC_STATE.get("ok", True)
     return body
 

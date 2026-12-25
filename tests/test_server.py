@@ -38,7 +38,13 @@ def client(tmp_path, monkeypatch):
 
 def test_health_needs_no_key(client):
     client.headers.pop("authorization")
-    assert client.get("/health").json()["ok"] is True
+    body = client.get("/health").json()
+    assert body["ok"] is True
+    assert "vault" not in body, "an anonymous probe learns yes/no, not where the vault lives"
+    import obsidian_wiki.server as server_module
+
+    client.headers["authorization"] = f"Bearer {KEY}"
+    assert client.get("/health").json()["vault"] == str(server_module.VAULT)
 
 
 def test_missing_and_wrong_key_are_rejected(client):
