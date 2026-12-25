@@ -29,6 +29,7 @@ from obsidian_wiki.vault import (
     iter_md,
     okignore_patterns,
     okignored,
+    rel_posix,
     split_frontmatter,
 )
 from obsidian_wiki.temporal import (
@@ -374,7 +375,10 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
             escaped_reason = "serialized tool call"
         elif _PASTED_TOOL_CALL_RE.search(strip_code(body_head[:500])):
             escaped_reason = "serialized tool call"
-    relative_parts = path.relative_to(vault).parts
+    relative = rel_posix(path, vault)
+    if relative is None:
+        relative = path.relative_to(vault).as_posix()
+    relative_parts = relative.split("/")
     dated_page = relative_parts[0] == "journal" or bool(_DATED_STEM_RE.match(path.stem))
     undated = (
         []
@@ -383,7 +387,6 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
     )
     fields = set(_FIELD_RE.findall(frontmatter))
     values = _parse_frontmatter_values(frontmatter)
-    relative = path.relative_to(vault)
 
     # Raw targets, resolved per page in `lint_vault` against the whole vault
     # (`PageIndex`), so a project-relative link resolves like Obsidian does.
@@ -395,7 +398,7 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
         if archive_rel is not None:
             if not (vault / archive_rel).is_file():
                 broken_archive_links.append(
-                    {"page": relative.as_posix(), "target": archive_rel}
+                    {"page": relative, "target": archive_rel}
                 )
             continue
         if _wikilink_page_target(raw) and raw.strip():
@@ -405,7 +408,7 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
         if archive_rel is not None:
             if not (vault / archive_rel).is_file():
                 broken_archive_links.append(
-                    {"page": relative.as_posix(), "target": archive_rel}
+                    {"page": relative, "target": archive_rel}
                 )
             continue
         links.append(href)
@@ -426,8 +429,8 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
         "escaped_frontmatter_reason": escaped_reason,
         "headings": {_norm_anchor(h) for h in _HEADING_TEXT_RE.findall(stripped_body)},
         "block_ids": set(_BLOCK_ID_RE.findall(stripped_body)),
-        "path": relative.as_posix(),
-        "node_id": _normalise_node_id(relative.with_suffix("").as_posix()),
+        "path": relative,
+        "node_id": _normalise_node_id(relative.removesuffix(".md")),
         "slug": _slug(path.stem),
         "title": values.get("title", "").strip() or path.stem,
         "summary": values.get("summary", "").strip(),
@@ -505,7 +508,11 @@ def lint_vault(
     # that page's id, and the target is reported as the raw page's path so it
     # never collides with a distilled id in the orphan count. The enumeration
     # is the one `query` uses, so the two cannot drift.
-    raw_index = PageIndex(path.relative_to(vault).as_posix() for path in iter_graph_raw_pages(vault))
+    raw_rels = []
+    for path in iter_graph_raw_pages(vault):
+        rel = rel_posix(path, vault)
+        raw_rels.append(rel if rel is not None else path.relative_to(vault).as_posix())
+    raw_index = PageIndex(raw_rels)
     for page in pages:
         page["id"] = page_index.id_for(page["path"])
         page["resolved"] = [

@@ -149,7 +149,7 @@ def is_wiki_page(path: Path, vault: Path) -> bool:
 
 def iter_pages(vault: Path) -> list[Path]:
     """All knowledge pages in the vault, in stable sorted order."""
-    return [p for p in iter_md(vault, SKIP_DIRS) if is_wiki_page(p, vault)]
+    return [path for path, _rel, _text in iter_page_entries(vault)]
 
 
 def iter_page_entries(vault: Path) -> list[tuple[Path, str, str]]:

@@ -150,11 +150,14 @@ def _walk_md(vault: Path, prune: Callable[[str], bool] | None = None) -> Iterabl
 def iter_instruction_files(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
     """The agent-instruction files `iter_md` leaves out. Not pages, but real
     files a `[[CLAUDE]]` link opens, so link checks must still find them."""
-    return sorted(
-        path for path in _walk_md(vault)
-        if is_instruction_file(path.relative_to(vault))
-        and not skipped_dir(path.relative_to(vault), skip_dirs)
-    )
+    kept = []
+    for path in _walk_md(vault):
+        rel = rel_posix(path, vault)
+        if rel is None:
+            continue
+        if is_instruction_file(rel) and not skipped_dir(rel, skip_dirs):
+            kept.append(path)
+    return sorted(kept)
 
 
 def iter_md_under(vault: Path, root: Path) -> list[Path]:
@@ -180,8 +183,8 @@ def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
     agent-instruction files, and `.okignore`.
 
     Directories named in `skip_dirs` (and hidden ones) are pruned before the
-    walk enters them, so `relative_to` runs once per surviving file rather
-    than three times per file in the vault.
+    walk enters them, and the relative path comes from the walk as a string,
+    so no `PurePath` parsing runs per file at all.
     """
     skip = frozenset(skip_dirs)
     patterns = okignore_patterns(vault)
@@ -191,7 +194,9 @@ def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
 
     kept = []
     for path in _walk_md(vault, prune):
-        rel = path.relative_to(vault)
+        rel = rel_posix(path, vault)
+        if rel is None:
+            continue
         if not is_instruction_file(rel) and not okignored(rel, patterns):
             kept.append(path)
     return sorted(kept)
