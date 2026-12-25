@@ -58,8 +58,6 @@ def _same_commit(left: str, right: str) -> bool:
     short, long_ = sorted((left_hash.group(1), right_hash.group(1)), key=len)
     return long_.startswith(short)
 
-from obsidian_wiki.vault import SKIP_DIRS
-
 HOME = Path.home()
 
 
@@ -631,6 +629,8 @@ def _folder_colors_css() -> str:
 
 
 def _graph_settings() -> dict:
+    from obsidian_wiki.vault import SKIP_DIRS
+
     # Obsidian's own search syntax, built from the same list every Python reader
     # uses. Spelling the folders here by hand meant a directory added to
     # SKIP_DIRS stayed in the graph until someone remembered to update this
