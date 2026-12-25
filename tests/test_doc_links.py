@@ -64,3 +64,50 @@ def test_the_scanner_skips_code_and_flags_a_real_broken_link(tmp_path: Path) -> 
         "External [site](https://example.com/x) and [anchor](#only) are not files.\n"
     )
     assert broken_links(text, tmp_path) == ["missing.md"]
+
+
+# A page nobody links to cannot be found; `memory.md` and `python-api.md` were
+# reachable only from the README's tables, and `code-understand` had no row in
+# the skills reference at all.
+_INDEX_LINK = re.compile(r"\(([^)#\s]+\.md)(?:#[^)]*)?\)")
+_SKILL_ROW = re.compile(r"^\|\s*`([a-z0-9-]+)`\s*\|", re.M)
+
+
+def unindexed_pages(docs_dir: Path) -> list[str]:
+    """English pages under *docs_dir* that `README.md` there does not link."""
+    index_path = docs_dir / "README.md"
+    linked = set(_INDEX_LINK.findall(index_path.read_text(encoding="utf-8"))) if index_path.is_file() else set()
+    pages = sorted(p.name for p in docs_dir.glob("*.md") if ".zh-" not in p.name and p.name != "README.md")
+    return [page for page in pages if page not in linked]
+
+
+def unlisted_skills(skills_dir: Path, reference: str) -> list[str]:
+    """Skill folders under *skills_dir* without a `| `name` |` row in *reference*.
+
+    Rows that name skills from elsewhere (the companion Obsidian skills) are
+    fine: the reference may document more than this repository ships.
+    """
+    listed = set(_SKILL_ROW.findall(reference))
+    return sorted(path.parent.name for path in skills_dir.glob("*/SKILL.md") if path.parent.name not in listed)
+
+
+def test_docs_index_lists_every_page() -> None:
+    assert unindexed_pages(ROOT / "docs") == []
+
+
+def test_skills_reference_lists_every_skill() -> None:
+    assert unlisted_skills(ROOT / "skills", (ROOT / "docs" / "skills.md").read_text(encoding="utf-8")) == []
+
+
+def test_index_and_skill_scanners_report_what_is_missing(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text("| [a](a.md) |\n", encoding="utf-8")
+    (tmp_path / "a.md").write_text("a\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("b\n", encoding="utf-8")
+    (tmp_path / "b.zh-CN.md").write_text("b\n", encoding="utf-8")
+    assert unindexed_pages(tmp_path) == ["b.md"], "translations are advisory and not indexed"
+
+    skills = tmp_path / "skills"
+    (skills / "x").mkdir(parents=True)
+    (skills / "x" / "SKILL.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+    reference = "| Skill |\n|---|\n| `y` | documented elsewhere |\n"
+    assert unlisted_skills(skills, reference) == ["x"]
