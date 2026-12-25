@@ -9,7 +9,6 @@ the real subprocess.run (and its text handling) is kept.
 """
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path

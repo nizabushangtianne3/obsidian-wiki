@@ -1,5 +1,4 @@
 """Profile-scoped native Hermes installs; never touch real agent profiles."""
-from pathlib import Path
 import subprocess
 
 import pytest

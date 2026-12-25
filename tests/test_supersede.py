@@ -11,7 +11,6 @@ are refused before anything is written.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -27,7 +26,7 @@ def _page(vault: Path, rel: str, title: str, *, extra: str = "", body: str = "")
     path.parent.mkdir(parents=True, exist_ok=True)
     front = [
         "---",
-        f"title: >-",
+        "title: >-",
         f"  {title}",
         "category: concepts",
         "tags: [gateway]",

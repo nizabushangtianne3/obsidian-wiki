@@ -57,7 +57,6 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +318,7 @@ def run(args: argparse.Namespace) -> int:
         if result is None:
             stats["empty"] += 1
             if args.verbose:
-                print(f"    -> empty (no usable turns)")
+                print("    -> empty (no usable turns)")
             continue
 
         project_dir = os.path.join(output_dir, result["project"])

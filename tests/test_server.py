@@ -111,7 +111,7 @@ def test_write_hook_sees_the_metadata_that_will_land(client, tmp_path, monkeypat
     import json as _json
     import sys
 
-    first = client.post("/v1/pages", json={
+    client.post("/v1/pages", json={
         "title": "Carry over", "category": "concepts", "tags": ["kept-tag"],
         "summary": "Kept summary.", "content": "Body.",
     }).json()
@@ -186,7 +186,6 @@ def test_a_concurrent_metadata_update_is_not_rolled_back(client, tmp_path, monke
     between was silently rolled back: the second writer's new tags were
     overwritten by the first writer's stale copy.
     """
-    server = sys.modules["obsidian_wiki.server"]
     written = client.post("/v1/pages", json={
         "title": "Race page", "category": "concepts", "content": "First body.",
         "tags": ["before"], "summary": "Before.",
@@ -228,7 +227,6 @@ def test_a_bulk_write_does_not_roll_back_a_concurrent_update(client, tmp_path, m
     disk. A concurrent write that lands while they run must not be overwritten by
     the stale copy the batch read first.
     """
-    server = sys.modules["obsidian_wiki.server"]
     written = client.post("/v1/pages", json={
         "title": "Bulk race", "category": "concepts", "content": "First body.",
         "tags": ["before"], "summary": "Before.",

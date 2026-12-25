@@ -318,7 +318,7 @@ def cmd_delta(args: argparse.Namespace) -> int:
             mtime = os.path.getmtime(path)
             ingested = _ingested_at(entry)
             # modified if file changed after it was last ingested
-            from datetime import datetime, timezone
+            from datetime import datetime
 
             try:
                 ing_ts = datetime.fromisoformat(ingested.replace("Z", "+00:00")).timestamp()

@@ -10,7 +10,6 @@ so it must keep a ``workflow_dispatch`` trigger next to ``push``/``pull_request`
 from __future__ import annotations
 
 from pathlib import Path
-import re
 import unittest
 
 
