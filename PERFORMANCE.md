@@ -116,4 +116,7 @@ The context pack applies the `include_raw` / `public_only` selection itself
 when pages are handed in, matching what the loaders would have returned. The
 graph endpoint draws from a `_raw`-free index (the same page set and link
 resolution `wiki-status` insights use) plus cached titles and link provenance;
-one signature check serves all of its views.
+one signature check serves all of its views. The signature skips the root
+bookkeeping files (`index.md`, `hot.md`, `log.md`, `_insights.md`) — no view
+reads them — so the `memory_sync` that follows a write does not invalidate the
+views the write already refreshed.
