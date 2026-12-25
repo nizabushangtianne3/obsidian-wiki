@@ -1869,22 +1869,30 @@ def _timezone_targets(vault: Path, skip: Sequence[str]) -> list:
     or anything that is not Markdown — JSON ledgers keep their own stamps."""
     import fnmatch
 
-    from obsidian_wiki.vault import _walk_md, is_instruction_file, okignore_patterns, okignored, skipped_dir
+    from obsidian_wiki.vault import (
+        _walk_md, is_instruction_file, okignore_patterns, okignored, rel_posix, skipped_dir,
+    )
 
     patterns = okignore_patterns(vault)
     targets = []
     for path in sorted(_walk_md(vault)):
-        rel = path.relative_to(vault)
+        rel = rel_posix(path, vault)
+        if rel is None:
+            continue
         if skipped_dir(rel, _TIMEZONE_SKIP_DIRS) or is_instruction_file(rel) or okignored(rel, patterns):
             continue
         targets.append(path)
     adopted = vault / ADOPTED_REL
     if adopted.is_file():
         targets.append(adopted)
-    return [
-        path for path in targets
-        if not any(fnmatch.fnmatch(path.relative_to(vault).as_posix(), pattern) for pattern in skip)
-    ]
+    kept = []
+    for path in targets:
+        rel = rel_posix(path, vault)
+        if rel is None:
+            rel = path.relative_to(vault).as_posix()
+        if not any(fnmatch.fnmatch(rel, pattern) for pattern in skip):
+            kept.append(path)
+    return kept
 
 
 def _timezone_target_zone(vault: Path, zone: str) -> str:

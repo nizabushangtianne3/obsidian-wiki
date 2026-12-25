@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from obsidian_wiki.graph_analysis import _MD_LINK_RE, _WIKILINK_RE, iter_pages
+from obsidian_wiki.graph_analysis import _MD_LINK_RE, _WIKILINK_RE, iter_page_entries
 from obsidian_wiki.links import PageIndex, strip_code
 from obsidian_wiki.provenance import archive_wikilink_relpath
 from obsidian_wiki.vault import split_frontmatter
@@ -59,21 +59,17 @@ def link_provenance(vault: Path) -> list[dict[str, str]]:
     A link written several times keeps its best-supported state (extracted beats
     inferred beats ambiguous), since one plain statement is enough to stand on.
     """
-    pages = iter_pages(vault)
-    rels = {page: page.relative_to(vault).as_posix() for page in pages}
+    entries = iter_page_entries(vault)
+    rels = {path: rel for path, rel, _text in entries}
     index = PageIndex(rels.values())
     best: dict[tuple[str, str], str] = {}
-    for page in pages:
-        src = index.id_for(rels[page])
-        try:
-            text = page.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+    for _path, rel, text in entries:
+        src = index.id_for(rel)
         for block in _blocks(strip_code(split_frontmatter(text)[1])):
             for raw, state in classify_links(block):
                 if archive_wikilink_relpath(vault, raw) is not None:
                     continue
-                target = index.resolve(raw, rels[page])
+                target = index.resolve(raw, rel)
                 if not target or target == src:
                     continue
                 key = (src, target)
