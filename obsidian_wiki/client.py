@@ -204,6 +204,11 @@ class Memory:
 
         Writing an existing title updates that page and preserves its
         ``created`` date.
+
+        ``sync`` (the default) folds the page into ``index.md`` and ``hot.md``
+        right away, which walks every page in the vault, so each add costs
+        more as the vault grows. When adding many pages, pass ``sync=False``
+        and call :meth:`sync` once at the end.
         """
         body = _render_messages(content) if not isinstance(content, str) else content.strip()
         if not body:

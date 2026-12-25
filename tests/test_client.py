@@ -8,6 +8,7 @@ and per-user scoping that actually isolates.
 
 from __future__ import annotations
 
+import random
 import unicodedata
 from pathlib import Path
 
@@ -231,6 +232,33 @@ def test_a_title_that_reads_like_another_titles_digest_name_keeps_its_own_page(m
     other = Memory(str(memory.vault.parent / "other"), create=True)
     sharp, literal = other.add("C sharp page.", title="C#"), other.add("Named c-951a4d36.", title="c-951a4d36")
     assert (sharp["path"], literal["path"]) == ("references/c.md", "references/c-951a4d36.md")
+
+
+def test_random_titles_get_one_page_per_title_key_and_keep_it(memory: Memory) -> None:
+    """The hand-written cases above sample this invariant; a seeded sweep
+    covers the names in between. One page per title key, every update lands
+    on it, and no page ever carries another key's text."""
+    from obsidian_wiki.page_names import _title_key
+
+    rng = random.Random(20261225)
+    alphabet = "cC+xX# .-_/{}한글漢字" + "9" * 8
+    titles = []
+    while len(titles) < 300:
+        title = " ".join("".join(rng.choice(alphabet) for _ in range(rng.randint(1, 14))).split())
+        if title and title not in titles:
+            titles.append(title)
+    paths = {title: memory.add(f"first {n}.", title=title, sync=False)["path"] for n, title in enumerate(titles)}
+    by_key: dict[str, list[int]] = {}
+    for n, title in enumerate(titles):
+        by_key.setdefault(_title_key(title), []).append(n)
+    assert len(set(paths.values())) == len(by_key), "two title keys share one page"
+    for members in by_key.values():
+        assert len({paths[titles[n]] for n in members}) == 1, "one title key, two pages"
+    for n, title in enumerate(titles):
+        assert memory.add(f"second {n}.", title=title, sync=False)["path"] == paths[title], "an update moved"
+    for members in by_key.values():
+        body = memory.get(paths[titles[members[0]]])
+        assert f"second {members[-1]}." in body and "first" not in body
 
 
 @pytest.mark.parametrize("first, second", [

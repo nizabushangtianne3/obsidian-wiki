@@ -53,6 +53,8 @@ Omit `vault` to use the Config Resolution Protocol: `OBSIDIAN_VAULT_PATH`, then 
 
 Writing an existing title updates that page and keeps its original `created` date. `add` does not distil, dedupe, or cross-link; `/wiki-ingest` and `cross-linker` are the passes that do.
 
+`add` ends by syncing — appending to `log.md` and rebuilding `index.md` and `hot.md`, which walks every page, so each add costs more as the vault grows: about 90 ms a page at 300 pages, against 3 ms with `sync=False`. When adding many pages, pass `sync=False` and call `sync("BULK")` once at the end; that one call does the rebuild in about a second.
+
 A derived title is deliberately dumb: the opening sentence, capped in words and characters, because it becomes a filename. Pass `title=` when you want a good one.
 
 The filename keeps letters and digits of every script: `JWT 만료 정책` becomes `jwt-만료-정책.md`. A page that an earlier version saved under an ASCII-only name (`jwt.md`, `note.md`) is still the one updated when you add its exact title to the same category. When another title already has the name (`C++` and `C#` are both `c.md`), the new page gets a short hash after the stem (`c-951a4d36.md`) and keeps it from then on; link to it by the returned `path`.
