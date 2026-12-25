@@ -48,6 +48,7 @@ def test_latest_version_caches_for_a_day_and_survives_offline(tmp_path: Path, mo
 
 def test_notice_respects_opt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
     monkeypatch.setattr(update_check, "_fetch_latest", lambda: "2099.1.1")
     cache = tmp_path / "c.json"
     assert "2099.1.1" in update_check.notice("2026.11.3", cache)
@@ -60,6 +61,7 @@ def test_notice_never_sends_a_source_build_to_pypi(tmp_path: Path, monkeypatch: 
     the release over it — and over whatever the checkout carries that the
     release does not — so the notice names the checkout, not PyPI's command."""
     monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
     monkeypatch.setattr(update_check, "_fetch_latest", lambda: "2099.1.1")
     cache = tmp_path / "c.json"
     for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833"):

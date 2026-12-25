@@ -39,6 +39,39 @@ def _pin_subprocess_imports_to_this_checkout() -> None:
         [str(REPO_ROOT), *([p] if (p := os.environ.get("PYTHONPATH")) else [])]
     )
 
+
+@pytest.fixture(autouse=True)
+def _no_pypi_update_check_in_subprocesses(monkeypatch) -> None:
+    """Keep the PyPI update check out of every CLI subprocess.
+
+    `cli.main` asks `update_check.notice` for a newer release before it runs
+    most commands, and the answer is cached for a day under the config dir.
+    `_home_outside_tmp_path` hands every test a fresh config dir, so in this
+    suite that cache is always cold: each `python -m obsidian_wiki.cli` run
+    made a real round trip to PyPI (up to its 2 s timeout, longer on a slow
+    link) before doing the work under test, and the suite's timing depended on
+    a third party being up. The check has its own opt-out and its own tests,
+    which opt back in.
+    """
+    monkeypatch.setenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", "1")
+
+
+def seed_vis_cache(out_dir: Path) -> Path:
+    """Pre-place the session graph's vis-network cache in *out_dir*.
+
+    `sessions-build` inlines vis-network into graph.html, fetching it from
+    unpkg into the output directory the first time that directory is used. A
+    fresh tmp_path per test turned every build into a real download. The stub
+    only has to clear the size floor the real fetch is held to; nothing in a
+    build reads the library.
+    """
+    from obsidian_wiki.session_viz import VIS_CACHE, VIS_MIN_BYTES
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / VIS_CACHE).write_bytes(b"// vis-network test stub\n" + b" " * VIS_MIN_BYTES)
+    return out_dir
+
+
 def _utf8_text_kwargs(kwargs: dict) -> dict:
     """Pin UTF-8 on both ends of a text-mode pipe.
 

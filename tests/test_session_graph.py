@@ -9,8 +9,24 @@ from pathlib import Path
 import pytest
 
 from obsidian_wiki import session_graph as sg
+from conftest import seed_vis_cache
 
 NOW = datetime(2026, 7, 25, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _no_vis_download(monkeypatch):
+    """No build in this module reaches unpkg.
+
+    `built` seeds the cache, so its HTML has the library inlined; a test that
+    builds into some other directory gets the CDN fallback instead of a
+    640 KB download on a fresh tmp_path.
+    """
+    def refuse(*args, **kwargs):
+        raise OSError("offline: the test suite does not download vis-network")
+
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+
 
 TELEMETRY = [
     "add telemetry batching to the warden runtime with a redacted sink",
@@ -61,7 +77,7 @@ def cache(tmp_path):
 @pytest.fixture
 def built(cache, tmp_path):
     claude, bookmarks = cache
-    out = tmp_path / "brain"
+    out = seed_vis_cache(tmp_path / "brain")
     result = sg.build(claude, out, k=3, min_sim=0.05, bookmarks_path=bookmarks, now=NOW)
     return out, result
 
@@ -134,6 +150,7 @@ def test_html_is_self_contained_and_substituted(built):
     out, _ = built
     html = (out / "graph.html").read_text(encoding="utf-8")
     assert "vis-network" in html
+    assert "<script src=" not in html, "the library must be inlined, not fetched by the page"
     assert "/* NODES_JSON */" not in html, "placeholder was not substituted"
     assert "claude-session-load" in html, "the load handoff should be offered in the UI"
     assert '"tel0"' in html

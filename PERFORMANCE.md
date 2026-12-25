@@ -120,3 +120,29 @@ one signature check serves all of its views. The signature skips the root
 bookkeeping files (`index.md`, `hot.md`, `log.md`, `_insights.md`) — no view
 reads them — so the `memory_sync` that follows a write does not invalidate the
 views the write already refreshed.
+
+## Test suite
+
+Two network calls sat in front of the work under test. Neither is a product
+regression; both made the suite's wall time depend on a third party. Measured
+on Windows, full suite before 794 s (2214 passed), after 302 s (2219 passed):
+
+- **The PyPI update check.** `cli.main` asks for a newer release before most
+  commands and caches the answer for a day under the config dir. Every test
+  gets a fresh config dir, so the cache was always cold and every CLI
+  subprocess made a real round trip first (1-5 s on this link).
+  `tests/conftest.py` sets the existing opt-out, `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1`,
+  for the whole suite; the check's own tests opt back in.
+- **The vis-network download.** `sessions-build` inlines the library into
+  `graph.html`, fetching 640 KB from unpkg into the output directory the first
+  time that directory is used. Every session test built into a fresh
+  `tmp_path`, so every build downloaded it: 2.3 s in one measurement, 16.4 s
+  twenty minutes later on the same machine. `conftest.seed_vis_cache`
+  pre-places a stub for the subprocess tests; the in-process session modules
+  refuse `urlopen`, so an unseeded directory takes the CDN fallback instead.
+  The three session files went from 225.7 s to 6.1 s, slowest test 21.1 s to
+  0.9 s.
+
+`tests/test_session_viz.py` covers the download, its offline fallback and its
+size floor for the first time, and the suite's `graph.html` check now asserts
+the library is inlined (`<script src=` absent) rather than merely named.

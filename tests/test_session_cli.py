@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from conftest import seed_vis_cache
+
 TELEMETRY = [
     "add telemetry batching to the warden runtime with a redacted sink",
     "the telemetry sink drops spans under load, add warden batching retries",
@@ -53,7 +55,7 @@ def _cache(tmp_path: Path) -> Path:
 
 
 def _build(tmp_path: Path) -> tuple[Path, Path]:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
+    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
     home.mkdir(exist_ok=True)
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--k", "3", "--min-sim", "0.05", "--json")
@@ -62,7 +64,7 @@ def _build(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_build_emits_json_and_artifacts(tmp_path: Path) -> None:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
+    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--k", "3", "--min-sim", "0.05", "--json")
@@ -76,7 +78,7 @@ def test_build_emits_json_and_artifacts(tmp_path: Path) -> None:
 
 
 def test_build_human_output_is_readable(tmp_path: Path) -> None:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
+    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--k", "3", "--min-sim", "0.05")
@@ -90,7 +92,7 @@ def test_build_on_an_empty_cache_succeeds(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(tmp_path / "nothing"),
-                "--out", str(tmp_path / "brain"), "--json")
+                "--out", str(seed_vis_cache(tmp_path / "brain")), "--json")
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout)["stats"]["sessions"] == 0
     assert "Traceback" not in proc.stderr
@@ -100,7 +102,7 @@ def test_build_respects_skip(tmp_path: Path) -> None:
     """Skip matches on substrings, so a project can be named without the leading
     dash that Claude's cwd encoding puts on every cache directory (and that
     argparse would otherwise parse as a flag)."""
-    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "brain"
+    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "brain")
     home.mkdir()
     proc = _run(home, "sessions-build", "--claude-dir", str(claude), "--out", str(out),
                 "--skip", "game", "--json")
@@ -108,7 +110,7 @@ def test_build_respects_skip(tmp_path: Path) -> None:
     assert json.loads(proc.stdout)["stats"]["sessions"] == 3
 
     explicit = _run(home, "sessions-build", "--claude-dir", str(claude),
-                    "--out", str(tmp_path / "b2"), "--skip=-w-game", "--json")
+                    "--out", str(seed_vis_cache(tmp_path / "b2")), "--skip=-w-game", "--json")
     assert explicit.returncode == 0, explicit.stderr
     assert json.loads(explicit.stdout)["stats"]["sessions"] == 3
 
@@ -190,7 +192,7 @@ def test_name_rejects_malformed_input(tmp_path: Path) -> None:
 
 
 def test_brain_dir_env_var_is_honoured(tmp_path: Path) -> None:
-    home, claude, out = tmp_path / "home", _cache(tmp_path), tmp_path / "envbrain"
+    home, claude, out = tmp_path / "home", _cache(tmp_path), seed_vis_cache(tmp_path / "envbrain")
     home.mkdir()
     env = os.environ.copy()
     env["HOME"] = str(home)

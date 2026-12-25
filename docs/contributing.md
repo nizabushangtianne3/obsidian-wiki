@@ -62,3 +62,5 @@ pytest
 ```
 
 Tests live in `tests/`. Skill behavior that can be asserted deterministically (config resolution, manifest handling, graph math, session indexing) has coverage there; the LLM-driven parts don't.
+
+The suite does not touch the network, so its timing does not depend on PyPI or a CDN being up. Two product paths do, and `tests/conftest.py` keeps both out: it sets `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` for every CLI subprocess (each test has a fresh config dir, so the day-long update cache was always cold), and offers `seed_vis_cache(out_dir)` for tests that run `sessions-build`, which otherwise downloads the vis-network library into every new output directory. The in-process session modules refuse `urlopen` outright. A test that needs either path online opts back in with `monkeypatch`.

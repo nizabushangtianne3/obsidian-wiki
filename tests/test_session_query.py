@@ -7,8 +7,23 @@ import pytest
 
 from obsidian_wiki import session_graph as sg
 from obsidian_wiki import session_query as sq
+from conftest import seed_vis_cache
 
 NOW = datetime(2026, 7, 25, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _no_vis_download(monkeypatch):
+    """No build in this module reaches unpkg.
+
+    `brain` seeds the cache; the tests that build into a second directory get
+    the CDN fallback instead of a 640 KB download on a fresh tmp_path.
+    """
+    def refuse(*args, **kwargs):
+        raise OSError("offline: the test suite does not download vis-network")
+
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+
 
 TELEMETRY = [
     "add telemetry batching to the warden runtime with a redacted sink",
@@ -56,7 +71,7 @@ def brain(tmp_path):
          "tags": ["observability"], "note": "", "createdAt": "2026-07-10T00:00:00-0700"},
     ]), encoding="utf-8")
 
-    out = tmp_path / "brain"
+    out = seed_vis_cache(tmp_path / "brain")
     sg.build(claude, out, k=3, min_sim=0.05, bookmarks_path=bookmarks, now=NOW)
     return out
 
