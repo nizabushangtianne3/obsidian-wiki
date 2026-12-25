@@ -10,6 +10,7 @@ so it must keep a ``workflow_dispatch`` trigger next to ``push``/``pull_request`
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unittest
 
 
@@ -42,9 +43,9 @@ class WorkflowTriggerTest(unittest.TestCase):
         translations; a workflow added next month has the same exposure.
 
         Only the manual trigger is required of every file. `publish.yml` runs
-        on tags and must not run on PRs; `pullfrog.yml` is manual-only. The
-        CI workflows — the ones that produce evidence for a commit on main —
-        are held to the full push + pull_request + dispatch shape below.
+        on tags and must not run on PRs. The CI workflows — the ones that
+        produce evidence for a commit on main — are held to the full push +
+        pull_request + dispatch shape below.
         """
         workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
         self.assertTrue(workflows, "no workflows found")
@@ -52,6 +53,20 @@ class WorkflowTriggerTest(unittest.TestCase):
             with self.subTest(workflow=workflow.name):
                 self.assertIn("workflow_dispatch:", self._trigger_block(workflow.read_text(encoding="utf-8")),
                               f"{workflow.name} cannot be rerun by hand")
+
+    def test_every_action_is_pinned_to_a_commit_sha(self) -> None:
+        """A `uses:` at a tag names whatever the tag points at on the day it
+        runs: the tag can be moved to different code after review. Every
+        workflow here pins by SHA; one that does not is the one to look at.
+        """
+        uses = re.compile(r"^\s*-?\s*uses:\s*(\S+)", re.M)
+        pinned = re.compile(r"@[0-9a-f]{40}$")
+        for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for action in uses.findall(workflow.read_text(encoding="utf-8")):
+                if action.startswith(("./", "docker://")):
+                    continue  # local composite action / base image, not a ref
+                with self.subTest(workflow=workflow.name, action=action):
+                    self.assertRegex(action, pinned, f"{action} is not pinned to a 40-hex commit SHA")
 
     def test_evidence_workflows_run_on_push_pr_and_dispatch(self) -> None:
         """The workflows whose green check is the evidence a commit needs."""
