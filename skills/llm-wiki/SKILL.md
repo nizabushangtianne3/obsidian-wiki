@@ -482,7 +482,7 @@ Six states. **`stale` is not a state** — it is a computed overlay: `is_stale =
 | `reviewed` | Human edit only | |
 | `verified` | Human edit only | Time alone never demotes verified pages |
 | `disputed` | Manual edit only | Overrides every state except `archived` in display |
-| `superseded` | `memory_supersede` / `obsidian-wiki supersede` — writes `superseded_by` alongside | The file stays in place as history; retrieval hides it while `superseded_by` names a live page |
+| `superseded` | `memory_supersede` / `obsidian-wiki memory supersede <old> <new>` — writes `superseded_by` alongside | The file stays in place as history; retrieval hides it while `superseded_by` names a live page |
 | `archived` | Manual edit | Terminal |
 
 Only ingest skills set `draft`. All other transitions require a human editor. Update `lifecycle_changed` whenever the state changes.
