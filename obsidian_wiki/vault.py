@@ -77,14 +77,14 @@ def okignore_patterns(vault: Path) -> list[str]:
     ]
 
 
-def okignored(rel: Path, patterns: list[str]) -> bool:
+def okignored(rel: Path | str, patterns: list[str]) -> bool:
     """True if vault-relative `rel` is excluded by any `.okignore` pattern.
 
     A pattern without a slash matches any path component (`_inbox`, `*.draft.md`);
     one with a slash is anchored to the vault root and matches that path or
     anything beneath it (`/drafts`, `notes/old`).
     """
-    parts = rel.parts
+    parts = rel.split("/") if isinstance(rel, str) else rel.parts
     prefixes = ["/".join(parts[: i + 1]) for i in range(len(parts))]
     for pattern in patterns:
         if "/" in pattern:
@@ -102,8 +102,11 @@ def okignored(rel: Path, patterns: list[str]) -> bool:
 AGENT_INSTRUCTION_FILES = frozenset({"AGENTS.md", "CLAUDE.md", "GEMINI.md"})
 
 
-def is_instruction_file(rel: Path) -> bool:
+def is_instruction_file(rel: Path | str) -> bool:
     """True if vault-relative `rel` is an agent-instruction file, not a page."""
+    if isinstance(rel, str):
+        name = rel.rsplit("/", 1)[-1]
+        return name in AGENT_INSTRUCTION_FILES or ("/" not in rel and name == "README.md")
     return rel.name in AGENT_INSTRUCTION_FILES or (len(rel.parts) == 1 and rel.name == "README.md")
 
 
@@ -186,6 +189,23 @@ def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
     return sorted(kept)
 
 
+def _rel_posix(path: Path, vault: Path) -> str | None:
+    """Vault-relative POSIX path as a string, without paying for PurePath parsing.
+
+    `os.walk` hands back paths built from `str(vault)`, so a plain prefix slice is
+    normally enough; anything unexpected falls back to `relative_to`.
+    """
+    base = str(vault)
+    text = str(path)
+    prefix = base if base.endswith(os.sep) else base + os.sep
+    if text.startswith(prefix):
+        return text[len(prefix):].replace(os.sep, "/")
+    try:
+        return path.relative_to(vault).as_posix()
+    except ValueError:
+        return None
+
+
 def iter_md_with_rel(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[tuple[Path, str]]:
     """Every `.md` page under `vault`, sorted, paired with its vault-relative POSIX path.
 
@@ -200,9 +220,11 @@ def iter_md_with_rel(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[
 
     kept = []
     for path in _walk_md(vault, prune):
-        rel = path.relative_to(vault)
+        rel = _rel_posix(path, vault)
+        if rel is None:
+            continue
         if not is_instruction_file(rel) and not okignored(rel, patterns):
-            kept.append((path, rel.as_posix()))
+            kept.append((path, rel))
     kept.sort(key=lambda item: item[1])
     return kept
 
