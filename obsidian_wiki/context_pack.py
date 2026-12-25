@@ -325,12 +325,16 @@ def _term_re(term: str) -> re.Pattern[str]:
     return re.compile(boundary + re.escape(term))
 
 
-def _idf(pages: list[PageRecord], terms: Iterable[str]) -> dict[str, float]:
+def _idf(pages: list[PageRecord], terms: Iterable[str], bodies: list[str] | None = None) -> dict[str, float]:
     """BM25 inverse document frequency: a term in every page is worth ~0, a rare one a lot.
 
     Without it a question's filler words outvote its one meaningful word.
     """
-    texts = [f"{p.title} {' '.join(p.aliases)} {' '.join(p.tags)} {p.summary} {p.path} {p.body}".casefold() for p in pages]
+    lowered_bodies = bodies if bodies is not None else [p.body.casefold() for p in pages]
+    texts = [
+        f"{p.title.casefold()} {' '.join(p.aliases).casefold()} {' '.join(p.tags).casefold()} {p.summary.casefold()} {p.path.casefold()} {lowered_bodies[index]}"
+        for index, p in enumerate(pages)
+    ]
     total = len(texts)
     idf = {}
     for term in terms:
@@ -340,11 +344,18 @@ def _idf(pages: list[PageRecord], terms: Iterable[str]) -> dict[str, float]:
     return idf
 
 
-def _topic_score(page: PageRecord, topic: str, terms: Iterable[str], idf: dict[str, float] | None = None) -> float:
+def _topic_score(
+    page: PageRecord,
+    topic: str,
+    terms: Iterable[str],
+    idf: dict[str, float] | None = None,
+    lowered: str | None = None,
+) -> float:
     phrase = topic.strip().casefold()
     title, aliases, tags = page.title.casefold(), " ".join(page.aliases).casefold(), " ".join(page.tags).casefold()
     path = page.path.removeprefix("_raw/") if page.raw else page.path
-    summary, path, body = page.summary.casefold(), path.casefold(), page.body.casefold()
+    summary, path = page.summary.casefold(), path.casefold()
+    body = lowered if lowered is not None else page.body.casefold()
     score = 10.0 if phrase and (phrase == title or phrase in aliases) else 0.0
     # BM25-style body weight: repeats count, with diminishing returns, normalised for length.
     length_norm = 0.25 + 0.75 * min(len(body) / 6000, 4.0)
@@ -368,8 +379,9 @@ def rank_pages(pages: list[PageRecord], topic: str, *, recent: bool = False, lim
     if not topic.strip():
         raise ContextError("missing_topic", "topic is required unless --recent is used")
     terms = _terms(topic)
-    idf = _idf(pages, terms)
-    ranked = [(page, _topic_score(page, topic, terms, idf)) for page in pages]
+    bodies = [page.body.casefold() for page in pages]
+    idf = _idf(pages, terms, bodies)
+    ranked = [(page, _topic_score(page, topic, terms, idf, bodies[index])) for index, page in enumerate(pages)]
     ranked = [item for item in ranked if item[1] > 0]
     if not any(page.raw for page, _ in ranked):
         ranked.sort(key=lambda item: (-item[1], TIER_ORDER.get(item[0].tier, 1), item[0].path))
