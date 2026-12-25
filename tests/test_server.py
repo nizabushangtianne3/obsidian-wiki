@@ -2260,6 +2260,26 @@ def test_memory_sync_bookkeeping_does_not_invalidate_the_graph(client, tmp_path,
     assert len(builds) == 1
 
 
+def test_a_build_that_raced_a_newer_signature_is_not_cached(client, tmp_path):
+    """Two requests can rebuild at once; the older snapshot must not win the cache."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")
+    before = server._graph_signature()
+
+    def racing_build():
+        # The vault moves on while this view is being built.
+        _page(tmp_path, "concepts/other.md", "---\ntitle: other\n---\nOther.\n")
+        server._VIEWS.clear()
+        server._VIEWS["signature"] = server._graph_signature()
+        return {"stale": True}
+
+    assert server._view("racing", racing_build, before) == {"stale": True}
+    assert "racing" not in server._VIEWS
+    # The next ordinary call caches again.
+    assert server._view("racing", lambda: {"fresh": True}) == {"fresh": True}
+    assert "racing" in server._VIEWS
+
+
 def test_memory_read_rebuilds_after_a_page_is_deleted(client, tmp_path, monkeypatch):
     """A removed page leaves the signature, so the next read drops its backlink."""
     server = sys.modules["obsidian_wiki.server"]

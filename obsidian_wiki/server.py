@@ -264,7 +264,13 @@ def _view(name: str, build: Callable[[], Any], signature: tuple | None = None) -
         _VIEWS.clear()
         _VIEWS["signature"] = signature
     if name not in _VIEWS:
-        _VIEWS[name] = build()
+        value = build()
+        if _VIEWS.get("signature") != signature:
+            # Another request replaced the views with a newer signature while
+            # this was building: hand back the snapshot, but never cache it
+            # under a signature that describes a different vault.
+            return value
+        _VIEWS[name] = value
     return _VIEWS[name]
 
 
