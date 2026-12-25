@@ -44,13 +44,14 @@ Only ingest sources that are **new or modified** since last ingest. Use the buil
 obsidian-wiki cache-check "$OBSIDIAN_VAULT_PATH" <source1> [source2 ...]
 ```
 
-Output: `{"new": [...], "modified": [...], "unchanged": [...], "missing": [...], "unavailable": [...]}`.
+Output: `{"new": [...], "modified": [...], "unchanged": [...], "missing": [...], "unavailable": [...], "unreadable": [...]}`.
 
 - `new` → ingest these
 - `modified` → re-ingest these (content changed since last run)
 - `unchanged` → skip entirely — hash matches, content is identical
 - `missing` → vault-local source in the manifest that is no longer on disk; skip it. If the user wants it gone, see *Removing a source* below
 - `unavailable` → machine-local source (home-relative or absolute key) that is absent on this machine, e.g. a synced entry from another host; skip it, do **not** treat it as missing or clean it up
+- `unreadable` → on disk but could not be hashed (no read permission, most often). It is neither new nor unchanged, so it is not known to be ingested: tell the user, and do not record a hash for it. The read fails at ingest too, so ingesting it blind only produces a stub
 
 After ingesting each source, record its hash:
 
