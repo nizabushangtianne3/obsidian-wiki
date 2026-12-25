@@ -66,3 +66,16 @@ print(round(min(samples) * 1000, 1), "ms")
 
 Swap in `context_pack.build_context_pack`, `context_pack.recall_brief`,
 `memory.rebuild_index` or `lint.lint_vault` for the other rows.
+
+## Code understanding (builtin backend)
+
+`code_understand` on this repository (all tracked files as seeds, no codegraph
+binary): before the fix it ran one ripgrep process per defined symbol — a full
+scan per definition, plus one file read per symbol per seed file — and had not
+finished after 90 seconds when it was interrupted. After: 1.36 seconds.
+
+`BuiltinProvider._rg_references` now runs one rg alternation per label bucket
+(seed symbols over the whole project, non-seed symbols over the seed files
+only), chunked under the platform's command-line limit, and attributes each
+`submatches[].match.text` back to its symbol. Labels only ever travel as the
+argument of `-e`, so a seeded path still cannot be parsed as an rg option.
