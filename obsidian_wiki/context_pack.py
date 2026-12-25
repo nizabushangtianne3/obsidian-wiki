@@ -6,7 +6,7 @@ import functools
 import json
 import math
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -243,6 +243,7 @@ def _page_from_path(
     text: str | None = None,
     rel: str | None = None,
     split: tuple[str, str] | None = None,
+    raw: bool = False,
 ) -> PageRecord:
     if text is None:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -254,7 +255,7 @@ def _page_from_path(
     updated = str(values.get("updated", "")).strip() or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
     tier = str(values.get("tier", "supporting")).strip().lower()
     rel_path = rel if rel is not None else path.relative_to(vault).as_posix()
-    return PageRecord(rel_path, title, _as_tuple(values.get("aliases", ())), _as_tuple(values.get("tags", ())), summary, tier if tier in TIER_ORDER else "supporting", updated, str(values.get("lifecycle", "")).strip(), str(values.get("base_confidence", "")).strip(), body.strip(), *(str(values.get(key, "")).strip() for key in ("valid_from", "valid_until", "superseded_by")))
+    return PageRecord(rel_path, title, _as_tuple(values.get("aliases", ())), _as_tuple(values.get("tags", ())), summary, tier if tier in TIER_ORDER else "supporting", updated, str(values.get("lifecycle", "")).strip(), str(values.get("base_confidence", "")).strip(), body.strip(), *(str(values.get(key, "")).strip() for key in ("valid_from", "valid_until", "superseded_by")), raw=raw)
 
 
 def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
@@ -300,10 +301,10 @@ def load_raw_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord
         split = split_frontmatter(text)
         if REDIRECTS_TO_RE.search(split[0]):
             continue
-        page = _page_from_path(path, vault, text, rel_posix(path, vault), split)
+        page = _page_from_path(path, vault, text, rel_posix(path, vault), split, raw=True)
         if public_only and BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             continue
-        pages.append(replace(page, raw=True))
+        pages.append(page)
     return pages
 
 
@@ -923,7 +924,7 @@ def recall_brief(
     if include_raw:
         pages += load_raw_pages(vault, public_only=public_only)
     for page in pages:
-        title = _query_terms(page.title) | _query_terms(" ".join(page.aliases))
+        title = _query_terms(f"{page.title} {' '.join(page.aliases)}")
         tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)
         # The same four term sets, unioned: `_cjk_page_terms` would recompute
         # each of them from the raw strings a second time per page.
