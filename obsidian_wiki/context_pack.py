@@ -80,6 +80,9 @@ def _without_yaml_comment(value: str) -> str:
     quote = ""
     at_scalar_boundary = True
     index = 0
+    # Fast path: most scalar lines carry no comment at all.
+    if "#" not in value:
+        return value.rstrip()
     while index < len(value):
         character = value[index]
         if quote == '"' and character == "\\":
@@ -225,10 +228,16 @@ def _without_sources(body: str) -> str:
     return "\n".join(kept)
 
 
-def _page_from_path(path: Path, vault: Path, text: str | None = None, rel: str | None = None) -> PageRecord:
+def _page_from_path(
+    path: Path,
+    vault: Path,
+    text: str | None = None,
+    rel: str | None = None,
+    split: tuple[str, str] | None = None,
+) -> PageRecord:
     if text is None:
         text = path.read_text(encoding="utf-8", errors="replace")
-    frontmatter, body = split_frontmatter(text)
+    frontmatter, body = split if split is not None else split_frontmatter(text)
     values = _frontmatter_values(frontmatter)
     h1 = _H1_RE.search(body)
     title = str(values.get("title", "")).strip() or (h1.group(1).strip() if h1 else path.stem)
@@ -250,9 +259,10 @@ def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+        split = split_frontmatter(text)
+        if REDIRECTS_TO_RE.search(split[0]):
             continue
-        page = _page_from_path(path, vault, text, _rel)
+        page = _page_from_path(path, vault, text, _rel, split)
         if not public_only or not BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             pages.append(page)
     return pages
@@ -278,9 +288,10 @@ def load_raw_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+        split = split_frontmatter(text)
+        if REDIRECTS_TO_RE.search(split[0]):
             continue
-        page = _page_from_path(path, vault, text)
+        page = _page_from_path(path, vault, text, None, split)
         if public_only and BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             continue
         pages.append(replace(page, raw=True))
