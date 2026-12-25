@@ -39,7 +39,13 @@ from pydantic import BaseModel, Field
 from obsidian_wiki import clock
 from obsidian_wiki import __version__
 from obsidian_wiki.cache import _iter_entries
-from obsidian_wiki.context_pack import ContextError, build_context_pack
+from obsidian_wiki.context_pack import (
+    ContextError,
+    PageRecord,
+    build_context_pack,
+    load_pages,
+    load_raw_pages,
+)
 from obsidian_wiki.graphrag import build_index as graph_index, query as graph_query
 from obsidian_wiki.graph_analysis import iter_raw_pages
 from obsidian_wiki.staging import StagingError, is_rejected, list_staged, resolve_in_vault
@@ -251,6 +257,22 @@ def _graph_index_cached() -> dict[str, dict]:
     return index
 
 
+#: Same idea for the context pack: loading every page is the expensive half,
+#: and an agent asks for packs about the same unchanged vault repeatedly.
+_PAGES_CACHE: dict[str, Any] = {"signature": None, "pages": None}
+
+
+def _pages_cached() -> list[PageRecord]:
+    signature = _graph_signature()
+    cache = _PAGES_CACHE
+    if cache["pages"] is not None and cache["signature"] == signature:
+        return cache["pages"]
+    pages = load_pages(VAULT) + load_raw_pages(VAULT)
+    cache["signature"] = signature
+    cache["pages"] = pages
+    return pages
+
+
 def read_page_with_backlinks(
     path: Annotated[str, Field(description="Vault-relative path of a `.md` page, e.g. `concepts/alpha.md`.")],
 ) -> ReadResult:
@@ -426,7 +448,7 @@ def context_pack(
             VAULT, topic, budget=budget, recent=recent,
             public_only=public_only, metadata_only=metadata_only,
             as_of=as_of, include_historical=include_historical,
-            include_raw=include_raw,
+            include_raw=include_raw, pages=_pages_cached(),
         )
     except ContextError as exc:
         raise HTTPException(400, str(exc)) from exc

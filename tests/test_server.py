@@ -2240,6 +2240,25 @@ def test_memory_search_reuses_the_graph_index(client, tmp_path, monkeypatch):
     assert len(builds) == 1
 
 
+def test_context_pack_reuses_loaded_pages(client, tmp_path, monkeypatch):
+    """A context pack is asked for repeatedly; the pages are loaded once."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence about the topic.\n")
+    loads: list[int] = []
+    real_load = server.load_pages
+
+    def counting_load(vault, **kwargs):
+        loads.append(1)
+        return real_load(vault, **kwargs)
+
+    monkeypatch.setattr(server, "load_pages", counting_load)
+
+    first = server.context_pack("evidence")
+    second = server.context_pack("evidence")
+    assert first.pages and second.pages
+    assert len(loads) == 1
+
+
 def test_memory_supersede_retires_a_claim_in_place_over_mcp(client, tmp_path):
     """End to end over MCP: the old page stays, stops answering, and says why.
 

@@ -703,6 +703,7 @@ def build_context_pack(
     as_of: Any = None,
     include_historical: bool = False,
     include_raw: bool = True,
+    pages: list[PageRecord] | None = None,
 ) -> dict[str, Any]:
     """Compile relevant vault pages into a securely labelled, bounded pack."""
     if budget < MIN_BUDGET or budget > MAX_BUDGET:
@@ -712,9 +713,16 @@ def build_context_pack(
         as_of_date = parse_date(as_of) if isinstance(as_of, str) else as_of
     except ValueError as exc:
         raise ContextError("invalid_as_of", f"invalid_as_of: as_of must be an ISO date: {exc}") from exc
-    pages = load_pages(vault, public_only=public_only)
-    if include_raw:
-        pages += load_raw_pages(vault, public_only=public_only)
+    if pages is None:
+        pages = load_pages(vault, public_only=public_only)
+        if include_raw:
+            pages += load_raw_pages(vault, public_only=public_only)
+    else:
+        # Preloaded pages (the server's cache: every page, no visibility
+        # filter) still go through the same selection the loaders apply.
+        pages = [page for page in pages if include_raw or not page.raw]
+        if public_only:
+            pages = [page for page in pages if not BLOCKED_PUBLIC_TAGS.intersection(page.tags)]
     when = as_of_date
     if when is None and not include_historical:
         try:
