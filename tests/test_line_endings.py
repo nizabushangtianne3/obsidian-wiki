@@ -3,8 +3,10 @@
 The hooks ship in the wheel straight from the working tree (pyproject's
 force-include). A wheel built from a Windows checkout with
 `core.autocrlf=true` and no `.gitattributes` carried five hooks whose every
-line ended in `\r\n`; on POSIX the shebang then reads `bash\r` and nothing
-runs. `.gitattributes` pins `*.sh` to LF; this test is the tripwire.
+line ended in `\r\n`; on POSIX bash `set -uo pipefail\r` is an invalid option
+and nothing runs. `.gitattributes` pins every text file to LF (the skills
+digest recorded at setup must not depend on the platform a wheel was built
+on) and `*.sh` in particular; this test is the tripwire.
 """
 
 from __future__ import annotations
@@ -31,7 +33,9 @@ def test_shell_scripts_have_unix_line_endings(path: Path) -> None:
 def test_gitattributes_pins_shell_scripts_to_lf() -> None:
     """The test above reads the working tree; without this rule a fresh
     Windows checkout would rewrite every script with CRLF and the wheel
-    built from it would ship them that way."""
+    built from it would ship them that way. The global rule is what keeps a
+    Windows-built and a Linux-built wheel of one commit byte-identical."""
     rules = [line.split() for line in (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
              if line.strip() and not line.startswith("#")]
+    assert ["*", "text=auto", "eol=lf"] in rules
     assert ["*.sh", "text", "eol=lf"] in rules

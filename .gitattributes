@@ -1,5 +1,10 @@
-# Shell scripts ship in the wheel straight from the working tree (the
-# force-include in pyproject.toml), and a CRLF shebang cannot run on POSIX:
-# a wheel built from a Windows checkout with core.autocrlf=true carried hooks
-# whose every line ended in \r. Keep them LF in every checkout.
+# Every text file is LF in every checkout. The wheel copies skills, hooks and
+# bootstrap files straight from the working tree (force-include in
+# pyproject.toml), so a Windows checkout with core.autocrlf=true shipped CRLF
+# copies: a hook whose every line ended in \r cannot run under POSIX bash, and
+# the skills digest recorded at setup differed between a Windows-built and a
+# Linux-built wheel of the same commit. The index already holds LF for every
+# text file, so this changes only how checkouts are written.
+* text=auto eol=lf
+# Shell scripts in particular, in case the rule above is ever narrowed.
 *.sh text eol=lf
