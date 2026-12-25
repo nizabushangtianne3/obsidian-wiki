@@ -92,3 +92,20 @@ Chinese), `recall_brief` — the per-prompt hook — went from 124.6 ms to
   checked to be casefold-identity, so the pass was a no-op.
 - ASCII words skip `script_runs` entirely, and CJK bigrams are added through
   a generator instead of an intermediate set.
+
+## MCP server index reuse
+
+`memory_search` and `memory_read` both need the whole link graph. The server
+now keeps one index until any page's `(path, mtime_ns, size)` changes — the
+same signal a rebuild reads — so an agent's usual search-then-read cycle pays
+for one build. On the maintainer's real vault:
+
+| Call | First (builds) | Then (reused) |
+|---|---|---|
+| `memory_search` | 188.6 ms | 31.2 ms |
+| `memory_read` (with backlinks) | 174.9 ms | 22.6 ms |
+
+The reuse is conditional: a `public_only` search builds its own index, since
+the cached one was built without the visibility filter. `graphrag.query`
+gained a keyword-only `index` argument for this; `current_pages` and
+`rank_candidates` were already read-only over the index, so sharing it is safe.
