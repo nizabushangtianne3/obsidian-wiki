@@ -35,6 +35,30 @@ def _version() -> str:
     from obsidian_wiki import __version__
 
     return __version__
+
+
+# `+g<hash>`, the hatch-vcs local part. The first lookahead stops the match
+# from backing into a shorter hash (the next character would be hex); the
+# second rejects a dirty build (`.d<date>` after the hash), whose code is not
+# the commit's.
+_COMMIT_SUFFIX = re.compile(r"\+g([0-9a-f]{7,40})(?![0-9a-f])(?!\.d\d{8})")
+
+
+def _same_commit(left: str, right: str) -> bool:
+    """Whether two hatch-vcs versions name the same commit (`+g<hash>`).
+
+    A wheel built from a checkout that cannot see its tags gets a degenerate
+    version such as ``0.1.dev679+g6aff4c0ab`` while setup, run from a checkout
+    that could, recorded ``2026.12.6.dev195+g6aff4c0ab`` for the same code.
+    Either hash may be abbreviated; either version may have a dirty-build
+    date after the hash, which means it is not this commit's code.
+    """
+    left_hash, right_hash = _COMMIT_SUFFIX.search(left), _COMMIT_SUFFIX.search(right)
+    if not left_hash or not right_hash:
+        return False
+    short, long_ = sorted((left_hash.group(1), right_hash.group(1)), key=len)
+    return long_.startswith(short)
+
 from obsidian_wiki.vault import SKIP_DIRS
 
 HOME = Path.home()
@@ -1251,12 +1275,25 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
         )
 
     setup_version = config.get("OBSIDIAN_WIKI_VERSION", "") if config_present else ""
-    if setup_version and setup_version != _version():
+    installed_version = _version()
+    if setup_version and setup_version != installed_version and _same_commit(setup_version, installed_version):
+        # Same code under two labels: the package was built where its tags
+        # were not visible. "Run setup" would only relabel the package; the
+        # cure is a build that can see the tags.
+        _doctor_add(
+            checks,
+            name="setup-version",
+            status="info",
+            detail=(f"setup ran with {setup_version}; the installed package is that same commit "
+                    f"built without its tags ({installed_version})"),
+            hint="rebuild from a checkout that has its tags (git fetch --tags) and reinstall, so the version compares correctly",
+        )
+    elif setup_version and setup_version != installed_version:
         _doctor_add(
             checks,
             name="setup-version",
             status="warn",
-            detail=f"setup ran with {setup_version}; installed package is {_version()}",
+            detail=f"setup ran with {setup_version}; installed package is {installed_version}",
             hint="run: obsidian-wiki setup",
         )
     elif config_present:
@@ -1264,7 +1301,7 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
             checks,
             name="setup-version",
             status="pass",
-            detail=f"setup version matches installed package ({_version()})" if setup_version else "setup version not recorded",
+            detail=f"setup version matches installed package ({installed_version})" if setup_version else "setup version not recorded",
             hint="" if setup_version else "re-run setup to record install metadata",
         )
 

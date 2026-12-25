@@ -322,6 +322,42 @@ def test_doctor_strict_turns_warnings_into_nonzero_exit(tmp_path: Path) -> None:
     assert any(check["name"] == "setup-version" and check["status"] == "warn" for check in data["checks"])
 
 
+def test_doctor_explains_a_package_built_without_its_tags(tmp_path: Path, monkeypatch) -> None:
+    """The maintainer's machine: setup recorded 2026.12.6.dev195+g6aff4c0ab and
+    the package metadata says 0.1.dev679+g6aff4c0ab — one commit under two
+    labels. "Run setup" would only relabel the package; the cure is a build
+    that can see the tags, so this is `info`, not a warning."""
+    from obsidian_wiki import cli
+
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    _make_vault(vault)
+    _write_config(home, vault, version="2026.12.6.dev195+g6aff4c0ab")
+    monkeypatch.setattr(cli, "HOME", home)
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", home / ".obsidian-wiki")
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG", home / ".obsidian-wiki" / "config")
+    monkeypatch.setattr(cli, "_version", lambda: "0.1.dev679+g6aff4c0ab")
+
+    check = next(c for c in cli.run_doctor()["checks"] if c["name"] == "setup-version")
+
+    assert check["status"] == "info"
+    assert "built without its tags" in check["detail"] and "git fetch --tags" in check["hint"]
+
+    monkeypatch.setattr(cli, "_version", lambda: "2026.12.6.dev7+g0000000")
+    check = next(c for c in cli.run_doctor()["checks"] if c["name"] == "setup-version")
+    assert check["status"] == "warn", "a different commit is still a stale setup"
+
+
+def test_same_commit_tolerates_an_abbreviated_hash_and_rejects_others() -> None:
+    from obsidian_wiki.cli import _same_commit
+
+    assert _same_commit("2026.12.6.dev195+g6aff4c0ab", "0.1.dev679+g6aff4c0ab")
+    assert _same_commit("2026.12.6.dev195+g6aff4c0abcdef1", "0.1.dev679+g6aff4c0ab")
+    assert not _same_commit("2026.12.6.dev195+g6aff4c0ab", "0.1.dev679+g6aff4c0ac")
+    assert not _same_commit("2026.12.6", "0.1.dev679+g6aff4c0ab"), "a release has no hash to compare"
+    assert not _same_commit("2026.12.6.dev195+g6aff4c0ab", "0.1.dev679+g6aff4c0ab.d20261225"), "a dirty build is not the commit's code"
+    assert not _same_commit("0.0.0", "0.0.0")
+
+
 def test_doctor_without_project_has_no_code_understanding_checks(tmp_path: Path) -> None:
     home = tmp_path / "home"
     vault = tmp_path / "vault"
