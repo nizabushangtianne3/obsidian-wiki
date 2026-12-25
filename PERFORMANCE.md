@@ -18,9 +18,19 @@ message.
 | `graph_analysis.parse_vault_graph` (120 pages) | 35.9 ms | 15.1 ms | -58% |
 | `memory.rebuild_index` (400 pages) | 32.4 ms | 14.0 ms | -57% |
 | `memory.rebuild_hot` (400 pages) | 34.1 ms | 15.3 ms | -55% |
+| `memory.sync_memory` (300 pages) | 58 ms | 28 ms | -52% |
+| `Memory.sync` (300 pages) | 63 ms | 36 ms | -43% |
 | `lint.lint_vault` (400 pages) | 192.5 ms | 131.2 ms | -32% |
 
 ## What changed
+
+- **One page scan per sync.** `sync_memory`, `Memory.sync` and the MCP/REST
+  `memory_sync` handler rebuilt `index.md` and `hot.md` in the same locked
+  region, but each product re-scanned the vault. `rebuild_index` and
+  `build_hot` now accept an optional shared `pages` list; the sync entry
+  points scan once and pass it through. On a 300-page bench this halves the
+  core sync (`58 ms` to `28 ms`) and the `Memory.sync` wrapper (`63 ms` to
+  `36 ms`); spy guards in the three test suites pin the scan count to one.
 
 - **One read per page, no `relative_to` in hot walks.** `iter_md_with_rel` and
   `graph_analysis.iter_page_entries` hand back the vault-relative path the walk
