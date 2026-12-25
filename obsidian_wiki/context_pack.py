@@ -195,6 +195,7 @@ def _as_tuple(value: Any) -> tuple[str, ...]:
     return (value,) if isinstance(value, str) and value else ()
 
 
+@functools.lru_cache(maxsize=1024)
 def _first_paragraph(body: str) -> str:
     for paragraph in re.split(r"\n\s*\n", body):
         lines = [line.strip() for line in paragraph.splitlines() if line.strip() and not line.lstrip().startswith(("#", ">", "-", "*", "```", "!["))]
@@ -529,8 +530,9 @@ def _ranked_sections(body: str, topic: str) -> tuple[tuple[str, float], ...]:
 
 def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
     parts: list[str] = []
-    strongest = max((score for _part, score in _ranked_sections(body, topic)), default=0)
-    for position, (part, score) in enumerate(_ranked_sections(body, topic)):
+    ranked_sections = _ranked_sections(body, topic)
+    strongest = max((score for _part, score in ranked_sections), default=0)
+    for position, (part, score) in enumerate(ranked_sections):
         candidate = "\n\n".join([*parts, part])
         if score > 0:
             if parts and score * 2 < strongest:
