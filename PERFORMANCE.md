@@ -1,0 +1,67 @@
+# Performance
+
+Measured 2026-12-25 on synthetic bench vaults: 120 pages, plus 280 `_raw/`
+notes where a raw column is shown. Python 3.12 on Windows, in-process, `min`
+of 20-30 runs after warm-up. "Before" is the first measurement of each path
+in that campaign; every step landed as its own commit with the number in the
+message.
+
+## Retrieval and maintenance paths
+
+| Path | Before | After | Change |
+|---|---|---|---|
+| `graphrag.query` (120 pages) | 61.5 ms | 21.0 ms | -66% |
+| `graphrag.query` (120 + 280 raw) | 94.4 ms | 70.4 ms | -25% |
+| `context_pack.build_context_pack` (120 pages) | 59 ms | 35 ms | -41% |
+| `context_pack.recall_brief` (120 pages) | 15.4 ms | 12.0 ms | -22% |
+| `context_pack.recall_brief` (120 + 280 raw) | 66.2 ms | 39.4 ms | -40% |
+| `graph_analysis.parse_vault_graph` (120 pages) | 35.9 ms | 15.1 ms | -58% |
+| `memory.rebuild_index` (400 pages) | 32.4 ms | 14.0 ms | -57% |
+| `memory.rebuild_hot` (400 pages) | 34.1 ms | 15.3 ms | -55% |
+| `lint.lint_vault` (400 pages) | 192.5 ms | 135.3 ms | -30% |
+
+## What changed
+
+- **One read per page, no `relative_to` in hot walks.** `iter_md_with_rel` and
+  `graph_analysis.iter_page_entries` hand back the vault-relative path the walk
+  already knows. `PurePath.relative_to` is a parse, and hot paths paid it two
+  to four times per page (`rels`, `category`, `path`, the `redirects_to`
+  pre-check). That pre-check now reuses the text that is read anyway instead
+  of reading the file a second time.
+- **One page selection.** `iter_page_entries` is the single implementation
+  behind `build_index`, `parse_vault_graph` and `iter_pages`, so the graph
+  cannot drift between `query`, `graph-analyse` and `lint`.
+- **Batch-level precomputation.** `demote_raw_candidate_against` builds the
+  distilled term sets once per batch; the old loop rebuilt them for every raw
+  candidate, which was quadratic in the batch. `_extract_scalar` caches its
+  per-key regex instead of calling `re.compile` per field.
+- **Cheap fast paths.** `script_runs` returns ASCII words without the
+  per-character CJK loop. `_without_yaml_comment` returns early when a scalar
+  has no `#`. `superseded_target`, the frontmatter parser, the section
+  ranker and the sources stripper are `lru_cache`d per string, which the
+  budget binary search in `build_context_pack` hits dozens of times per page.
+- **MCP `/v1/status`** takes relative paths from the walk instead of two
+  `relative_to` calls per page, keeping `recent_pages` ordered by mtime.
+
+## Reproducing
+
+The bench vaults are synthetic and not committed. To measure a path on your
+own vault:
+
+```python
+import time
+from pathlib import Path
+from obsidian_wiki.graphrag import query
+
+vault = Path("/path/to/vault")
+query(vault, "budget cache packing")  # warm-up
+samples = []
+for _ in range(20):
+    start = time.perf_counter()
+    query(vault, "budget cache packing")
+    samples.append(time.perf_counter() - start)
+print(round(min(samples) * 1000, 1), "ms")
+```
+
+Swap in `context_pack.build_context_pack`, `context_pack.recall_brief`,
+`memory.rebuild_index` or `lint.lint_vault` for the other rows.
