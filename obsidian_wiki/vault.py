@@ -84,6 +84,8 @@ def okignored(rel: Path | str, patterns: list[str]) -> bool:
     one with a slash is anchored to the vault root and matches that path or
     anything beneath it (`/drafts`, `notes/old`).
     """
+    if not patterns:
+        return False
     parts = rel.split("/") if isinstance(rel, str) else rel.parts
     prefixes = ["/".join(parts[: i + 1]) for i in range(len(parts))]
     for pattern in patterns:
