@@ -2308,6 +2308,22 @@ def test_context_pack_reuses_loaded_pages(client, tmp_path, monkeypatch):
     assert len(loads) == 1
 
 
+def test_context_pack_filters_cached_pages_like_the_loaders(client, tmp_path):
+    """Handing in preloaded pages must not bypass the visibility/raw selection."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/open.md", "---\ntitle: open\nsummary: evidence\n---\nEvidence about the topic, open version.\n")
+    _page(tmp_path, "concepts/secret.md",
+          "---\ntitle: secret\nsummary: evidence\ntags: [visibility/internal]\n---\nEvidence about the topic, secret version.\n")
+    _page(tmp_path, "_raw/draft.md", "---\ntitle: draft\n---\nEvidence about the topic, draft version.\n")
+
+    everything = {p.path for p in server.context_pack("evidence").pages}
+    assert {"concepts/open.md", "concepts/secret.md", "_raw/draft.md"} <= everything
+    public = {p.path for p in server.context_pack("evidence", public_only=True).pages}
+    assert "concepts/open.md" in public and "concepts/secret.md" not in public
+    distilled = {p.path for p in server.context_pack("evidence", include_raw=False).pages}
+    assert "concepts/open.md" in distilled and "_raw/draft.md" not in distilled
+
+
 def test_memory_supersede_retires_a_claim_in_place_over_mcp(client, tmp_path):
     """End to end over MCP: the old page stays, stops answering, and says why.
 
