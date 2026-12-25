@@ -79,3 +79,16 @@ finished after 90 seconds when it was interrupted. After: 1.36 seconds.
 only), chunked under the platform's command-line limit, and attributes each
 `submatches[].match.text` back to its symbol. Labels only ever travel as the
 argument of `-e`, so a seeded path still cannot be parsed as an rg option.
+
+## Chinese-heavy vault
+
+On the maintainer's real vault (448 pages including 278 `_raw/` notes, mostly
+Chinese), `recall_brief` — the per-prompt hook — went from 124.6 ms to
+107.7 ms, and `query` sits at ~151 ms:
+
+- `script_runs` splits a word into CJK and non-CJK runs with one regex pass
+  instead of a Python loop over its characters (`_is_cjk` per char).
+- CJK tokens skip `casefold`: every code point in the four CJK ranges was
+  checked to be casefold-identity, so the pass was a no-op.
+- ASCII words skip `script_runs` entirely, and CJK bigrams are added through
+  a generator instead of an intermediate set.
