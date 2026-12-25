@@ -18,7 +18,7 @@ message.
 | `graph_analysis.parse_vault_graph` (120 pages) | 35.9 ms | 15.1 ms | -58% |
 | `memory.rebuild_index` (400 pages) | 32.4 ms | 14.0 ms | -57% |
 | `memory.rebuild_hot` (400 pages) | 34.1 ms | 15.3 ms | -55% |
-| `lint.lint_vault` (400 pages) | 192.5 ms | 135.3 ms | -30% |
+| `lint.lint_vault` (400 pages) | 192.5 ms | 131.2 ms | -32% |
 
 ## What changed
 
@@ -30,7 +30,8 @@ message.
   of reading the file a second time.
 - **One page selection.** `iter_page_entries` is the single implementation
   behind `build_index`, `parse_vault_graph` and `iter_pages`, so the graph
-  cannot drift between `query`, `graph-analyse` and `lint`.
+  cannot drift between `query`, `graph-analyse` and `lint`. `link_provenance`
+  reads through it too, so the weak-link scan no longer re-reads every page.
 - **Batch-level precomputation.** `demote_raw_candidate_against` builds the
   distilled term sets once per batch; the old loop rebuilt them for every raw
   candidate, which was quadratic in the batch. `_extract_scalar` caches its
