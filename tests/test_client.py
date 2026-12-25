@@ -545,6 +545,30 @@ def test_sync_degrades_on_an_unmigrated_vault(tmp_path: Path) -> None:
     assert (vault / "index.md").read_text(encoding="utf-8") == "# Hand written\n"
 
 
+def test_sync_scans_pages_once(tmp_path: Path) -> None:
+    """The batched `add(sync=False)` path rebuilds index and hot under one lock.
+
+    That operation must not pay for the same page scan twice.
+    """
+    memory = Memory(str(tmp_path / "brain"), create=True)
+    memory.add("First.", title="First", sync=False)
+    original_scan = mem.scan_pages
+    calls = []
+
+    def scan_once(vault: Path):
+        calls.append(vault)
+        return original_scan(vault)
+
+    mem.scan_pages = scan_once
+    try:
+        result = memory.sync("BULK")
+    finally:
+        mem.scan_pages = original_scan
+
+    assert calls == [memory.vault], "client.sync used duplicate page scans"
+    assert result["pages"] == 1
+
+
 def test_title_helper_stays_short_and_marks_truncation() -> None:
     assert _title_from("Short one.") == "Short one"
     long = _title_from("one two three four five six seven eight nine ten eleven")

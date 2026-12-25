@@ -775,9 +775,10 @@ def memory_sync(
     try:
         with mem.memory_lock(VAULT):
             line = mem.append_log(VAULT, verb or "API_WRITE", fields or {}, lock=False)
-            index = mem.rebuild_index(VAULT, lock=False)
+            pages = mem.scan_pages(VAULT)
+            index = mem.rebuild_index(VAULT, lock=False, pages=pages)
             hot = mem.rebuild_hot(
-                VAULT, lock=False, takeaways=takeaways or None,
+                VAULT, lock=False, takeaways=takeaways or None, pages=pages,
                 expected_takeaways_sha256=expected_takeaways_sha256 or None,
             )
     except mem.MemoryError_ as exc:

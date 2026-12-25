@@ -381,8 +381,9 @@ class Memory:
         with _mem.memory_lock(self.vault):
             line = _mem.append_log(self.vault, verb, fields, lock=False) if verb else ""
             try:
-                index = _mem.rebuild_index(self.vault, link_format=self.link_format, lock=False)
-                hot = _mem.rebuild_hot(self.vault, lock=False, link_format=self.link_format)
+                pages = _mem.scan_pages(self.vault)
+                index = _mem.rebuild_index(self.vault, link_format=self.link_format, lock=False, pages=pages)
+                hot = _mem.rebuild_hot(self.vault, lock=False, link_format=self.link_format, pages=pages)
             except _mem.MemoryError_ as exc:
                 if exc.code != "unmigrated":
                     raise

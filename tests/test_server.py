@@ -1990,6 +1990,28 @@ def test_sync_returns_the_rotated_revision_to_the_python_caller(client):
     assert result.index.added == []
 
 
+def test_memory_sync_scans_pages_once(client, tmp_path):
+    """MCP and REST use the same locked sync; it must not scan pages twice."""
+    import obsidian_wiki.memory as mem
+
+    server = sys.modules["obsidian_wiki.server"]
+    original_scan = mem.scan_pages
+    calls = []
+
+    def scan_once(vault):
+        calls.append(vault)
+        return original_scan(vault)
+
+    mem.scan_pages = scan_once
+    try:
+        result = server.memory_sync(verb="PROBE")
+    finally:
+        mem.scan_pages = original_scan
+
+    assert calls == [tmp_path], "server.memory_sync used duplicate page scans"
+    assert result.index.total == 0
+
+
 def _output_props(tool_name, client):
     import anyio
 

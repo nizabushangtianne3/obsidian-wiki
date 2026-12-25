@@ -1312,6 +1312,31 @@ def test_the_guard_refuses_to_clobber_a_hand_curated_vault(vault: Path) -> None:
     assert "Project Brain" in (vault / "index.md").read_text(encoding="utf-8")
 
 
+def test_sync_scans_pages_once(vault: Path) -> None:
+    """`memory sync` pairs index and hot under one lock.
+
+    Both products read the same page metadata, so a second scan inside that
+    operation is pure duplicate IO. Guard the shared pages pass itself: the
+    ordinary `rebuild_*` APIs keep scanning independently.
+    """
+    original_scan = mem.scan_pages
+    calls = []
+
+    def scan_once(vault_path: Path):
+        calls.append(vault_path)
+        return original_scan(vault_path)
+
+    mem.scan_pages = scan_once
+    try:
+        result = mem.sync_memory(vault, "SYNC", {"page": "concepts/attention.md"})
+    finally:
+        mem.scan_pages = original_scan
+
+    assert calls == [vault], "sync rebuilt index and hot with duplicate page scans"
+    assert result["index"].total == 2
+    assert result["hot"].words > 0
+
+
 def test_dry_runs_are_allowed_on_an_unmigrated_vault(vault: Path) -> None:
     _legacy(vault)
     assert mem.rebuild_index(vault, write=False, force=True).total == 2

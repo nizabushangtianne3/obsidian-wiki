@@ -851,6 +851,7 @@ def rebuild_index(
     write: bool = True,
     lock: bool = True,
     force: bool = False,
+    pages: Optional[list] = None,
 ) -> IndexResult:
     """Reconcile ``index.md`` against the pages actually on disk.
 
@@ -873,7 +874,7 @@ def rebuild_index(
             "index.md was not written by this tool; run `obsidian-wiki memory migrate` "
             "to review the change and take a backup first",
         )
-    pages = scan_pages(vault)
+    pages = scan_pages(vault) if pages is None else pages
     existing = index.read_text(encoding="utf-8") if index.is_file() else ""
     preamble, sections, _ = _split_index(existing)
 
@@ -1456,6 +1457,7 @@ def build_hot(
     activity_limit: int = DEFAULT_RECENT_ACTIVITY,
     thread_limit: int = DEFAULT_ACTIVE_THREADS,
     contradiction_limit: int = DEFAULT_CONTRADICTIONS,
+    pages: Optional[list] = None,
 ) -> HotResult:
     """Render the hot cache without writing it.
 
@@ -1485,7 +1487,7 @@ def build_hot(
         takeaways = carried if carried else _TAKEAWAYS_PLACEHOLDER
     takeaways = takeaways.strip() or _TAKEAWAYS_PLACEHOLDER
 
-    pages = scan_pages(vault)
+    pages = scan_pages(vault) if pages is None else pages
     activity = _recent_activity_lines(vault, activity_limit)
     if pending_log_line:
         activity.append(summarize_log_entry(parse_log_line(pending_log_line)))
@@ -2097,9 +2099,10 @@ def sync_memory(vault: Path, verb: Optional[str] = None, fields: Optional[dict] 
                     append_log(vault, verb, fields, lock=False)
                 return {"line": line, "index": None, "hot": None,
                         "skipped": "unmigrated memory: run memory migrate", "already_applied": False}
-        index = rebuild_index(vault, write=False, lock=False, link_format=link_format)
+        pages = scan_pages(vault)
+        index = rebuild_index(vault, write=False, lock=False, link_format=link_format, pages=pages)
         hot = build_hot(vault, takeaways=takeaways, expected_takeaways_sha256=expected_takeaways_sha256,
-                        pending_log_line=line, link_format=link_format, max_words=max_words)
+                        pending_log_line=line, link_format=link_format, max_words=max_words, pages=pages)
         path = vault / "log.md"
         old_log = path.read_text(encoding="utf-8") if path.exists() else None
         log = old_log if old_log is not None else chr(10).join(['---', 'title: Wiki Log', '---', '', '# Wiki Log', '', ''])
