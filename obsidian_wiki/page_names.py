@@ -19,6 +19,10 @@ from obsidian_wiki.vault import split_frontmatter
 # 180 leaves room for `.md` and the temp-file and conflict-copy affixes.
 MAX_STEM_BYTES = 180
 
+# Symbols a name drops that still tell titles apart (`C++` and `C#`); the rest
+# of the punctuation a sentence may gain or lose does not.
+_KEY_SYMBOLS = "#%&*@"
+
 
 def _in_name(char: str) -> bool:
     # Combining marks spell vowels in Hindi, Thai and others. U+FE0E and U+FE0F are
@@ -52,11 +56,23 @@ def page_path(vault: Path, folder: str, title: str, ascii_stem: str) -> str:
 
     Pages used to be named by `ascii_stem` alone. One still there under the same
     title stays the page for that title, so an update doesn't fork it.
+
+    A name leaves symbols out, so `C++` and `C#` are both `c`. The first page
+    keeps that name; the other title gets a digest of its own after the stem,
+    instead of replacing the first page and reporting success.
     """
-    path, old = f"{folder}/{page_stem(title, ascii_stem)}.md", f"{folder}/{ascii_stem}.md"
+    stem = page_stem(title, ascii_stem)
+    path, old = f"{folder}/{stem}.md", f"{folder}/{ascii_stem}.md"
     if path != old and not (vault / path).exists() and _has_title(vault / old, title):
         return old
+    own = f"{folder}/{stem}-{_digest(title)}.md"
+    if (vault / own).exists() or ((vault / path).exists() and not _has_title(vault / path, title)):
+        return own
     return path
+
+
+def _digest(title: str) -> str:
+    return hashlib.sha256(_title_key(title).encode("utf-8")).hexdigest()[:8]
 
 
 def _has_title(page: Path, title: str) -> bool:
@@ -65,8 +81,19 @@ def _has_title(page: Path, title: str) -> bool:
     except OSError:
         return False
     found = str(parse_frontmatter(split_frontmatter(text)[0]).get("title") or "")
-    return _one_line(found) == _one_line(title)
+    return _title_key(found or page.stem) == _title_key(title)
 
 
-def _one_line(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).split())
+def _title_key(title: str) -> str:
+    """What makes two titles different pages: letters, digits, and the symbols
+    a name drops that carry meaning.
+
+    Case, spacing, emoji and the punctuation of a sentence don't, so an update
+    that writes ``What's new`` for ``What's new?`` still finds its page.
+    """
+    text = unicodedata.normalize("NFC", GLYPH_SELECTORS.sub("", title.lower()))
+    kept = "".join(
+        c if _in_name(c) or c in _KEY_SYMBOLS or unicodedata.category(c) in ("Sm", "Sc") else " "
+        for c in text
+    )
+    return " ".join(kept.split()) or " ".join(text.split())

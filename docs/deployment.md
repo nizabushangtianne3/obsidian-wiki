@@ -438,6 +438,13 @@ to the same category. Pages in a category whose folder name changed (`개념` wa
 old folder, and writing one again creates a second copy in the new folder; `obsidian-wiki lint` lists
 such pairs under `duplicate_titles`.
 
+Titles that shorten to one name keep separate pages: after `C++` is saved as `c.md`, `C#` is saved as
+`c-<hash>.md` instead of replacing it. Titles that differ only in case, spacing, emoji or sentence
+punctuation (`What's new?`, `What's new`) are one page. A link goes by file name, as in Obsidian, where
+`[[C#]]` means the page `C`, so link to such a page with the returned `path`: `[[c-<hash>|C#]]`. One bulk
+request with two new titles that share a name is refused with a 400 and nothing is written; write them
+in two requests.
+
 `POST /v1/pages` writes exactly what you send. It does not distil, dedupe, or cross-link — those are
 the agent's job, via the `wiki-capture` and `cross-linker` skills. Call `POST /v1/memory/sync`
 afterwards to fold the new pages into `index.md` and `hot.md`.

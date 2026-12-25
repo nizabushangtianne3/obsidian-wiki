@@ -1480,6 +1480,26 @@ def test_a_page_saved_under_its_old_ascii_name_is_still_updated(client, tmp_path
     assert (written["path"], written["created"]) == ("concepts/untitled.md", "2020-01-02")
 
 
+@pytest.mark.parametrize("titles", [("C++", "C#"), ("C#", "C++"), ("C", "C++", "C#")])
+def test_titles_that_shorten_to_one_name_keep_their_own_page(client, titles):
+    """The second one used to replace the first, with a 200."""
+    paths = [client.post("/v1/pages", json=_body(title)).json()["path"] for title in titles]
+    assert paths[0] == "concepts/c.md" and len(set(paths)) == len(titles)
+    for title, path in zip(titles, paths):
+        assert client.get(f"/v1/pages/{path}").json()["markdown"].endswith(f"\nabout {title}\n")
+        assert client.post("/v1/pages", json=_body(title, upsert=False)).status_code == 409
+        assert client.post("/v1/pages", json=_body(title)).json()["path"] == path
+    # Once each has a page, one bulk request can update them all.
+    out = client.post("/v1/pages/bulk", json=[_body(title) for title in titles]).json()
+    assert [page["path"] for page in out["written"]] == paths
+
+
+def test_a_bulk_request_with_two_new_titles_that_share_a_name_writes_nothing(client, tmp_path):
+    out = client.post("/v1/pages/bulk", json=[_body("C++"), _body("C#")])
+    assert out.status_code == 400 and "concepts/c.md" in out.json()["detail"]
+    assert not (tmp_path / "concepts").exists()
+
+
 def test_bulk_write_is_a_write_tool_only(client):
     import anyio
 
