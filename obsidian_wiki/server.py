@@ -59,7 +59,8 @@ from obsidian_wiki.page_writer import PageWrite as PageWriteData
 from obsidian_wiki.page_writer import WriteResult as WriteResultData
 from obsidian_wiki.page_writer import write_page as _write_page_core
 from obsidian_wiki.vault import (
-    FRONTMATTER_RE, iter_md, iter_md_under, okignore_patterns, okignored, split_frontmatter,
+    FRONTMATTER_RE, iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored,
+    split_frontmatter,
 )
 
 API_KEY = os.environ.get("WIKI_API_KEY", "")
@@ -1261,13 +1262,18 @@ def _git_status() -> dict[str, Any]:
 
 def status() -> dict[str, Any]:
     """Operational snapshot: page counts, staging/raw depth, source freshness."""
-    pages = [p for p in iter_md(VAULT) if not p.relative_to(VAULT).parts[0].startswith("_")]
+    entries = [
+        (page, rel) for page, rel in iter_md_with_rel(VAULT)
+        if not rel.split("/", 1)[0].startswith("_")
+    ]
     categories: dict[str, int] = {}
-    for page in pages:
-        parts = page.relative_to(VAULT).parts
+    for _page, rel in entries:
+        parts = rel.split("/")
         # index.md / log.md / hot.md sit at the root and belong to no category.
         top = parts[0] if len(parts) > 1 else "(root)"
         categories[top] = categories.get(top, 0) + 1
+    pages = [page for page, _rel in entries]
+    rel_of = dict(entries)
     recent = sorted(pages, key=lambda p: p.stat().st_mtime, reverse=True)[:20]
 
     manifest_path = VAULT / ".manifest.json"
@@ -1316,7 +1322,7 @@ def status() -> dict[str, Any]:
         "sources": sources,
         "recent_pages": [
             {
-                "path": p.relative_to(VAULT).as_posix(),
+                "path": rel_of[p],
                 "modified": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(),
             }
             for p in recent
