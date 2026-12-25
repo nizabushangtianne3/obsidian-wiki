@@ -202,6 +202,12 @@ def run_eval(
     redundancy_scores: list[float] = []
     details: list[dict[str, Any]] = []
     fingerprints = _body_fingerprints(vault)
+    # A gold path can go stale when a page is renamed. That must read as a
+    # gold-set problem, not as a ranking miss: the case can never hit.
+    known_keys: set[str] = set()
+    for page_path in fingerprints:
+        known_keys |= _page_keys(page_path)
+    stale_cases: list[dict[str, Any]] = []
 
     for case in cases:
         result = query(
@@ -220,6 +226,12 @@ def run_eval(
         }
 
         if case["expect"]:
+            stale = [
+                str(entry) for entry in case["expect"]
+                if not (_page_keys(entry) & known_keys)
+            ]
+            if stale:
+                stale_cases.append({"q": case["q"], "line": case.get("line"), "entries": stale})
             rank = _first_hit_rank(candidates, case["expect"])
             reciprocal_ranks.append(1.0 / rank if rank else 0.0)
             for k in RECALL_KS:
@@ -302,6 +314,7 @@ def run_eval(
         },
         "violations": violations,
         "failures": [d for d in details if d["failed"]],
+        "stale_expectations": stale_cases,
         "cases_detail": details,
     }
 
@@ -343,6 +356,17 @@ def render_text(report: "dict[str, Any]", *, verbose: bool = False) -> str:
                 )
         if not verbose and len(failures) > len(shown):
             lines.append(f"  ... {len(failures) - len(shown)} more (--verbose to list)")
+
+    stale = report.get("stale_expectations") or []
+    if stale:
+        lines.append("")
+        lines.append(f"stale gold: {len(stale)} case(s) expect page(s) the vault does not have")
+        for item in stale:
+            lines.append(f"- {item['q']}")
+            lines.append(
+                f"    missing {item['entries']} — refresh _meta/eval.jsonl; "
+                "a renamed page is not a ranking miss"
+            )
 
     for violation in report["violations"]:
         if violation.get("kind") == "max":

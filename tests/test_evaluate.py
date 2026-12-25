@@ -176,6 +176,21 @@ def test_recall_and_mrr_reflect_rank(tmp_path: Path) -> None:
     assert report["metrics"]["mrr"] == 0.5
 
 
+def test_stale_gold_path_is_reported_apart_from_ranking(tmp_path: Path) -> None:
+    """A renamed page must read as a stale gold path, not as a ranking miss."""
+    vault = tmp_path / "vault"
+    _page(vault, "concepts/alpha.md", "Alpha names the primary subject.")
+
+    report = run_eval(vault, [
+        {"q": "alpha", "expect": ["concepts/renamed-away"], "intent": None, "as_of": None},
+    ])
+
+    assert report["stale_expectations"] == [
+        {"q": "alpha", "line": None, "entries": ["concepts/renamed-away"]}
+    ]
+    assert "stale gold: 1 case(s)" in render_text(report)
+
+
 def test_query_deduplicates_should_read_and_the_redundancy_metric_is_zero(tmp_path: Path) -> None:
     """A duplicate is removed and its reading slot goes to different evidence."""
     vault = tmp_path / "vault"
