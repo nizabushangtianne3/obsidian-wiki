@@ -867,6 +867,11 @@ def _runtime_status_request(executable: str, home: Optional[Path], cwd: Optional
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=3)
+        # The reader thread only borrows stdout; with the process gone it has
+        # hit EOF (or is released by the close). Ours is the only reference
+        # left, and leaving it to the collector is reported as a leak.
+        if process.stdout is not None:
+            process.stdout.close()
 
 
 def _read_hooks_response(stream) -> dict:

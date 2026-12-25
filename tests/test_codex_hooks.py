@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import gc
 import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -1895,3 +1898,37 @@ def test_stale_running_sync_is_not_confused_with_a_live_worker() -> None:
     assert ch._outcome_display(entry) == "running"
     entry = replace(entry, outcome_at="2000-01-01T00:00:00+00:00")
     assert ch._outcome_display(entry) == "stale"
+
+
+def test_runtime_status_request_closes_its_pipes(tmp_path: Path) -> None:
+    """With a real `codex` on PATH the suite saw a ResourceWarning per call:
+    the stdout wrapper was read in a worker thread and never closed. The fake
+    answers `hooks/list` and exits, so the reader reaches EOF at once."""
+    script = tmp_path / "codex"
+    script.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    try:\n"
+        "        request = json.loads(line)\n"
+        "    except ValueError:\n"
+        "        continue\n"
+        "    if request.get('id') == 2:\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': 2, 'result': {'data': []}}), flush=True)\n"
+        "        break\n",
+        encoding="utf-8",
+    )
+    executable = script
+    if os.name == "nt":  # Windows cannot exec a shebang script
+        executable = tmp_path / "codex.cmd"
+        executable.write_text(f'@"{sys.executable}" "%~dp0codex" %*\r\n', encoding="utf-8")
+    else:
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = ch._runtime_status_request(str(executable), tmp_path, tmp_path, 20.0)
+        gc.collect()
+
+    assert result == {"available": True, "entries": [], "error": ""}
+    leaks = [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)]
+    assert not leaks, leaks
