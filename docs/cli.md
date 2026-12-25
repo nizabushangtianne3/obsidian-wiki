@@ -584,7 +584,10 @@ The gold set is JSONL, one case per line. Blank lines and `#` comments are skipp
 ```
 
 `expect` matches a page by vault-relative path, bare stem, or `[[wikilink]]`, so a
-gold set survives a page moving between category folders. A case needs `expect`,
+gold set survives a page moving between category folders. A renamed page still
+breaks a path-shaped `expect`; those cases are reported separately as `stale gold`
+(JSON: `stale_expectations`), so refreshing the gold set is not mistaken for a
+ranking miss. A case needs `expect`,
 `intent`, or both — `expect` alone scores retrieval, `intent` alone scores
 classification, which is how the structural intents are covered.
 
