@@ -16,7 +16,7 @@ from obsidian_wiki.graph_analysis import iter_raw_pages  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
     body_fingerprint,
-    is_redirect_stub,
+    REDIRECTS_TO_RE,
     iter_md,
     split_frontmatter,
 )
@@ -224,8 +224,9 @@ def _without_sources(body: str) -> str:
     return "\n".join(kept)
 
 
-def _page_from_path(path: Path, vault: Path) -> PageRecord:
-    text = path.read_text(encoding="utf-8", errors="replace")
+def _page_from_path(path: Path, vault: Path, text: str | None = None) -> PageRecord:
+    if text is None:
+        text = path.read_text(encoding="utf-8", errors="replace")
     frontmatter, body = split_frontmatter(text)
     values = _frontmatter_values(frontmatter)
     h1 = _H1_RE.search(body)
@@ -243,9 +244,13 @@ def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
     for path in iter_md(vault, SKIP_DIRS):
         if path.name in SKIP_FILES:
             continue
-        if is_redirect_stub(path):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
             continue
-        page = _page_from_path(path, vault)
+        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+            continue
+        page = _page_from_path(path, vault, text)
         if not public_only or not BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             pages.append(page)
     return pages
@@ -265,9 +270,15 @@ def load_raw_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord
         raise ContextError("vault_not_found", f"vault not found: {vault}")
     pages = []
     for path in iter_raw_pages(vault):
-        if path.name in SKIP_FILES or is_redirect_stub(path):
+        if path.name in SKIP_FILES:
             continue
-        page = _page_from_path(path, vault)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+            continue
+        page = _page_from_path(path, vault, text)
         if public_only and BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             continue
         pages.append(replace(page, raw=True))
