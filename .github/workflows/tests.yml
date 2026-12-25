@@ -94,5 +94,14 @@ jobs:
           python -m pip install ruff==0.17.8
           ruff check .
 
+      - name: Test the viewer's pure functions
+        # Node's own runner, no npm install: lib.js imports nothing. These are
+        # the agent instructions, connect snippets and next-actions logic the
+        # viewer renders, and one of them names every tool the MCP server
+        # registers — so a tool added server-side without its instruction
+        # fails here.
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: node --test ui/src/lib.test.js
+
       - name: Run test suite
         run: python -m pytest tests/ -q
