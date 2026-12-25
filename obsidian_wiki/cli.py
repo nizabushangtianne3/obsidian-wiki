@@ -4785,8 +4785,12 @@ def build_parser() -> argparse.ArgumentParser:
     hi.add_argument("--skill", action="append", metavar="NAME", help="install only this skill; repeatable")
     hi.add_argument("--dry-run", action="store_true", help="print target and commands without writes")
     hi.add_argument("--yes", action="store_true", help="skip native confirmation, never security scans")
-    from obsidian_wiki.hermes_install import install as install_hermes
-    hi.set_defaults(func=lambda args: install_hermes(args, list_skills()))
+    def _run_hermes_install(args):
+        from obsidian_wiki.hermes_install import install as install_hermes
+
+        return install_hermes(args, list_skills())
+
+    hi.set_defaults(func=_run_hermes_install)
 
     sp = sub.add_parser("setup", help="install skills into your agents and write config (default)")
     _add_setup_args(sp)
