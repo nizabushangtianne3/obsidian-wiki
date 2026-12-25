@@ -644,6 +644,12 @@ def _is_cjk(char: str) -> bool:
     )
 
 
+#: The exact ranges `_is_cjk` accepts, as one character class, so `script_runs`
+#: can split a word in a single C-level regex pass instead of a Python loop
+#: over its characters.
+_CJK_RUN_RE = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+)")
+
+
 def script_runs(word: str) -> list[tuple[bool, str]]:
     """Split *word* into maximal CJK and non-CJK runs: ``fork原仓库`` is two.
 
@@ -656,12 +662,11 @@ def script_runs(word: str) -> list[tuple[bool, str]]:
     if word.isascii():
         return [(False, word)]
     runs: list[tuple[bool, str]] = []
-    for char in word:
-        cjk = _is_cjk(char)
-        if runs and runs[-1][0] == cjk:
-            runs[-1] = (cjk, runs[-1][1] + char)
-        else:
-            runs.append((cjk, char))
+    # re.split with a capturing group returns [non-cjk, cjk, non-cjk, ...]:
+    # odd positions are the maximal CJK runs, even positions the gaps.
+    for index, part in enumerate(_CJK_RUN_RE.split(word)):
+        if part:
+            runs.append((bool(index % 2), part))
     return runs
 
 
