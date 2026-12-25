@@ -16,7 +16,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import stat
 import sys
 from datetime import datetime
@@ -209,6 +208,8 @@ def install_skills(
     quiet: bool = False,
 ) -> int:
     """Install bundled skills into *target_dir*. Returns the count installed."""
+    import shutil
+
     if _codex_plugin_serves(target_dir):
         if not quiet:
             print(f"↷  {label}: served by the obsidian-wiki Codex plugin; loose copies stay out so nothing loads twice")
@@ -315,6 +316,8 @@ def remove_redundant_skills(target_dir: Path) -> int:
     skill, or a directory whose SKILL.md is byte-identical to the bundled one.
     Anything the user wrote or edited is left alone. Returns the count removed.
     """
+    import shutil
+
     if not target_dir.is_dir():
         return 0
     src_root = skills_dir()
@@ -418,6 +421,8 @@ def _resolve_bootstrap_src(boot_root: Path, rel: str) -> Path | None:
 
 def install_project(project_dir: Path, mode: str) -> None:
     project_dir.mkdir(parents=True, exist_ok=True)
+    import shutil
+
     print(f"\n📁  Installing project-local files → {project_dir}")
     for rel, _label in PROJECT_AGENT_DIRS:
         install_skills(project_dir / rel, f"{rel}/", mode=mode)
@@ -972,6 +977,8 @@ def _doctor_code_understanding_checks(
     project_dir: Path, backend_setting: str, bin_path: str | None
 ) -> list[dict[str, str]]:
     """Code-understanding readiness checks for a project (issue #167)."""
+    import shutil
+
     checks: list[dict[str, str]] = []
 
     from obsidian_wiki.ast_extractor import extract
