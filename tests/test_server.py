@@ -2260,6 +2260,35 @@ def test_memory_sync_bookkeeping_does_not_invalidate_the_graph(client, tmp_path,
     assert len(builds) == 1
 
 
+def test_memory_read_rebuilds_after_a_page_is_deleted(client, tmp_path, monkeypatch):
+    """A removed page leaves the signature, so the next read drops its backlink."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")
+    _page(tmp_path, "concepts/source.md", "---\ntitle: source\n---\nSee [[target]].\n")
+    builds: list[int] = []
+    real_index = server.graph_index
+    monkeypatch.setattr(server, "graph_index", lambda vault, **kw: (builds.append(1), real_index(vault, **kw))[1])
+
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
+    (tmp_path / "concepts" / "source.md").unlink()
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == []
+    assert len(builds) == 2
+
+
+def test_memory_read_sees_a_backlink_written_through_the_server(client, tmp_path, monkeypatch):
+    """The write path invalidates the graph: the next read lists the new link."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")
+    builds: list[int] = []
+    real_index = server.graph_index
+    monkeypatch.setattr(server, "graph_index", lambda vault, **kw: (builds.append(1), real_index(vault, **kw))[1])
+
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == []
+    server.write_page("New Source", "concepts", "See [[target]].")
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/new-source.md"]
+    assert len(builds) == 2
+
+
 def test_context_pack_reuses_loaded_pages(client, tmp_path, monkeypatch):
     """A context pack is asked for repeatedly; the pages are loaded once."""
     server = sys.modules["obsidian_wiki.server"]
