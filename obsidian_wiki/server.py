@@ -219,18 +219,19 @@ class ReadResult(BaseModel):
     backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer. Empty for `_meta/` and `index.md`. For a `_raw/` note they are the distilled pages that cite it — how you tell a note already in use from one still waiting to be promoted. A distilled page never lists `_raw/` notes here: a draft that links to it is not a place to widen a search from.")
 
 
-#: Derived views of the vault — the link graph with and without `_raw/`, the
-#: loaded pages, link provenance and page titles — are each a pure function of
-#: the pages on disk, and every one of them is expensive to rebuild. They are
-#: kept until any page's (path, mtime_ns, size) changes: the exact signal a
-#: rebuild would read, so a read after a write still sees the new vault.
-_VIEWS: dict[str, Any] = {"signature": None}
+#: Root bookkeeping files no view reads: `load_pages` and `iter_page_entries`
+#: skip them by name (a nested `concepts/index.md` is a normal page and stays).
+#: Leaving them out of the signature keeps `memory_sync` — which rewrites
+#: index/hot/log — from invalidating every view after a write.
+_SIGNATURE_SKIP = frozenset({"index.md", "log.md", "hot.md", "_insights.md"})
 
 
 def _graph_signature() -> tuple:
-    """(rel, mtime_ns, size) for every page the index reads, in walk order."""
+    """(rel, mtime_ns, size) for every page the views read, in walk order."""
     entries: list[tuple[str, int, int]] = []
     for path, rel in iter_md_with_rel(VAULT):
+        if "/" not in rel and path.name in _SIGNATURE_SKIP:
+            continue
         try:
             stat = path.stat()
         except OSError:
@@ -245,6 +246,14 @@ def _graph_signature() -> tuple:
         entries.append((rel if rel is not None else path.relative_to(VAULT).as_posix(),
                         stat.st_mtime_ns, stat.st_size))
     return tuple(entries)
+
+
+#: Derived views of the vault — the link graph with and without `_raw/`, the
+#: loaded pages, link provenance and page titles — are each a pure function of
+#: the pages on disk, and every one of them is expensive to rebuild. They are
+#: kept until any page's (path, mtime_ns, size) changes: the exact signal a
+#: rebuild would read, so a read after a write still sees the new vault.
+_VIEWS: dict[str, Any] = {"signature": None}
 
 
 def _view(name: str, build: Callable[[], Any], signature: tuple | None = None) -> Any:

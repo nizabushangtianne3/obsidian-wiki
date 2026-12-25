@@ -2240,6 +2240,26 @@ def test_memory_search_reuses_the_graph_index(client, tmp_path, monkeypatch):
     assert len(builds) == 1
 
 
+def test_memory_sync_bookkeeping_does_not_invalidate_the_graph(client, tmp_path, monkeypatch):
+    """index/hot/log/_insights are rewritten by every sync; no view reads them."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")
+    builds: list[int] = []
+    real_index = server.graph_index
+
+    def counting_index(vault, **kwargs):
+        builds.append(1)
+        return real_index(vault, **kwargs)
+
+    monkeypatch.setattr(server, "graph_index", counting_index)
+
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == []
+    for name in ("index.md", "hot.md", "log.md", "_insights.md"):
+        (tmp_path / name).write_text("rewritten by sync\n")
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == []
+    assert len(builds) == 1
+
+
 def test_context_pack_reuses_loaded_pages(client, tmp_path, monkeypatch):
     """A context pack is asked for repeatedly; the pages are loaded once."""
     server = sys.modules["obsidian_wiki.server"]
