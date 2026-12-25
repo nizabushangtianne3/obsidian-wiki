@@ -1,0 +1,5 @@
+# Shell scripts ship in the wheel straight from the working tree (the
+# force-include in pyproject.toml), and a CRLF shebang cannot run on POSIX:
+# a wheel built from a Windows checkout with core.autocrlf=true carried hooks
+# whose every line ended in \r. Keep them LF in every checkout.
+*.sh text eol=lf

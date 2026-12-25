@@ -77,5 +77,13 @@ jobs:
           git config --global user.name "Wiki Tester"
           git config --global init.defaultBranch main
 
+      - name: Lint the shell scripts
+        # The hooks ship in the wheel and run under bash on every platform;
+        # the runner image carries shellcheck.
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y shellcheck
+          shellcheck -x .claude/hooks/*.sh setup.sh scripts/*.sh extensions/brain/host/install.sh
+
       - name: Run test suite
         run: python -m pytest tests/ -q

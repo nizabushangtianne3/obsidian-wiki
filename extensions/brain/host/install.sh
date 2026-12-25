@@ -72,7 +72,9 @@ else
 fi
 
 # Verify context-pack support before Chrome finds out the hard way.
-if ! PYTHONPATH="$PY_PATH" "$PYTHON_BIN" -m obsidian_wiki --help 2>/dev/null | grep -q context-pack; then
+# grep reads the whole output on purpose: under pipefail, `grep -q` exits at
+# the first match and the writer's SIGPIPE would fail the pipeline spuriously.
+if ! PYTHONPATH="$PY_PATH" "$PYTHON_BIN" -m obsidian_wiki --help 2>/dev/null | grep -F context-pack >/dev/null; then
   echo "error: this obsidian_wiki does not support context-pack; upgrade it" >&2
   exit 1
 fi

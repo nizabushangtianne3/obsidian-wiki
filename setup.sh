@@ -30,6 +30,9 @@
 #   4. Bootstraps AGENTS.md aliases (CLAUDE.md, GEMINI.md, .hermes.md)
 #   5. Prints a summary of what's ready
 #
+# The "~/.claude/skills/ …" strings further down are labels printed to the
+# user; every real path uses "$HOME".
+# shellcheck disable=SC2088
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -142,7 +145,7 @@ fi
 # If vault path is empty or placeholder, ask the user
 if [ -z "$VAULT_PATH" ] || [ "$VAULT_PATH" = "/path/to/your/vault" ]; then
   echo ""
-  read -p "  Where is your Obsidian vault? (absolute path): " VAULT_PATH || true
+  read -r -p "  Where is your Obsidian vault? (absolute path): " VAULT_PATH || true
   if [ -n "$VAULT_PATH" ]; then
     # Escape the path for sed: replace '/' with '\/' and '"' with '\"'
     ESCAPED_PATH=$(printf '%s\n' "$VAULT_PATH" | sed -e 's/[\/&]/\\&/g' -e 's/"/\\"/g')
@@ -258,16 +261,16 @@ run_owiki() {
 }
 
 echo ""
-read -p "  Set up GitHub sync for your vault? [y/N]: " SETUP_SYNC || true
+read -r -p "  Set up GitHub sync for your vault? [y/N]: " SETUP_SYNC || true
 if [[ "$SETUP_SYNC" =~ ^[Yy]$ ]]; then
-  read -p "  GitHub repo URL (e.g. https://github.com/you/my-wiki.git): " VAULT_REMOTE || true
+  read -r -p "  GitHub repo URL (e.g. https://github.com/you/my-wiki.git): " VAULT_REMOTE || true
   if [ -n "$VAULT_REMOTE" ] && [ -n "$VAULT_PATH" ] && [ -d "$VAULT_PATH" ]; then
     if run_owiki sync-setup "$VAULT_REMOTE" --vault "$VAULT_PATH"; then
       SYNC_CONFIGURED=true
 
       # Offer shell alias
       echo ""
-      read -p "  Add 'wiki-sync' alias to your shell? [Y/n]: " ADD_ALIAS || true
+      read -r -p "  Add 'wiki-sync' alias to your shell? [Y/n]: " ADD_ALIAS || true
       if [[ ! "$ADD_ALIAS" =~ ^[Nn]$ ]]; then
         SHELL_RC=""
         [ -f "$HOME/.zshrc" ]  && SHELL_RC="$HOME/.zshrc"
@@ -285,7 +288,7 @@ if [[ "$SETUP_SYNC" =~ ^[Yy]$ ]]; then
 
       # Offer hourly cron
       echo ""
-      read -p "  Enable hourly auto-sync (cron)? [y/N]: " ADD_CRON || true
+      read -r -p "  Enable hourly auto-sync (cron)? [y/N]: " ADD_CRON || true
       if [[ "$ADD_CRON" =~ ^[Yy]$ ]]; then
         # Same preference as run_owiki: PYTHONPATH into this checkout over a
         # possibly-older installed binary. If this checkout is later moved or
