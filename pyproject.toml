@@ -147,10 +147,11 @@ exclude = [
 # ── Lint ─────────────────────────────────────────────────────────────────────
 # What CI runs (`ruff check .`): every name must resolve (F) and every file
 # must parse (E9) — the checks that found 37 dead imports in the package at
-# once. Style is not linted. `skills/skill-creator` is vendored and left alone.
+# once. Style is not linted. `skills/skill-creator` is vendored and left alone,
+# under its own name and under the `.skills` compat symlink.
 [tool.ruff]
 target-version = "py39"
-extend-exclude = ["skills"]
+extend-exclude = ["skills", ".skills"]
 
 [tool.ruff.lint]
 select = ["E9", "F"]
