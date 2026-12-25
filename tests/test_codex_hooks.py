@@ -1906,6 +1906,9 @@ def test_runtime_status_request_closes_its_pipes(tmp_path: Path) -> None:
     answers `hooks/list` and exits, so the reader reaches EOF at once."""
     script = tmp_path / "codex"
     script.write_text(
+        # A shebang, or POSIX exec fails with "Exec format error" before bash
+        # ever sees it (the Windows branch goes through a .cmd shim instead).
+        "#!/usr/bin/env python3\n"
         "import json, sys\n"
         "for line in sys.stdin:\n"
         "    try:\n"
