@@ -143,7 +143,6 @@ def _report_processes(data_root: Path) -> int:
     command line never says `obsidian_wiki.cli mcp`; both count.
     """
     import subprocess
-    import sys
 
     package_root = data_root.parent
     newest = max(
