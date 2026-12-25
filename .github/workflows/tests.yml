@@ -40,6 +40,13 @@ jobs:
           # 3.9 floor on 24.04 until 3.9 support is dropped.
           - os: ubuntu-24.04
             python-version: "3.9"
+          # The two newest releases: the floor is checked above, and stdlib
+          # removals (3.13 dropped a dozen modules) only surface where they
+          # happen. `requires-python` has no upper bound, so this proves it.
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: ubuntu-latest
+            python-version: "3.14"
           - os: windows-latest
             python-version: "3.12"
     steps:
