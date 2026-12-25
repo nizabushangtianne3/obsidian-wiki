@@ -51,6 +51,7 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
     _node_for,
     _slug,
     frontmatter_tags,
+    iter_page_entries,
     iter_raw_pages,
     shortest_path,
 )
@@ -59,11 +60,8 @@ from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
-    REDIRECTS_TO_RE,
     body_fingerprint,
-    iter_md_with_rel,
     rel_posix,
-    split_frontmatter,
 )
 from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
 
@@ -129,18 +127,7 @@ def build_index(
     # itself: `relative_to` is a PurePath parse, and paying it for `rels`,
     # `category` and `path` made three per page, on top of the separate read
     # `is_redirect_stub` did to recognise a merged-away stub.
-    entries: list[tuple[Path, str, str]] = []
-    for path, rel in iter_md_with_rel(vault, SKIP_DIRS):
-        if "/" not in rel and path.stem in SKIP_ROOT_FILES:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
-            continue
-        entries.append((path, rel, text))
-    entries.sort(key=lambda entry: entry[0])  # same order as iter_pages
+    entries = iter_page_entries(vault)
     if include_raw:
         for path in iter_raw_pages(vault):
             try:

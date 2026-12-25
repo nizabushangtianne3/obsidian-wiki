@@ -50,10 +50,12 @@ from obsidian_wiki.provenance import archive_wikilink_relpath
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 from obsidian_wiki.vault import (  # noqa: F401 (re-exported)
     iter_md,
+    iter_md_with_rel,
     is_redirect_stub,
     iter_md_under,
     okignore_patterns,
     okignored,
+    REDIRECTS_TO_RE,
     skipped_dir,
 )
 from obsidian_wiki.vault import split_frontmatter
@@ -149,6 +151,28 @@ def iter_pages(vault: Path) -> list[Path]:
     return [p for p in iter_md(vault, SKIP_DIRS) if is_wiki_page(p, vault)]
 
 
+def iter_page_entries(vault: Path) -> list[tuple[Path, str, str]]:
+    """Knowledge pages as ``(path, vault-relative POSIX path, text)``, read once.
+
+    Same selection as `iter_pages`, but the walk hands back the relative path
+    and the `redirects_to` check reuses the text it just read, so a page costs
+    one read and no `relative_to` parses. Sorted by path, like `iter_pages`.
+    """
+    entries: list[tuple[Path, str, str]] = []
+    for path, rel in iter_md_with_rel(vault, SKIP_DIRS):
+        if "/" not in rel and path.stem in SKIP_ROOT_FILES:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+            continue
+        entries.append((path, rel, text))
+    entries.sort(key=lambda entry: entry[0])
+    return entries
+
+
 def iter_raw_pages(vault: Path) -> list[Path]:
     """Every `.md` note under `<vault>/_raw/`, the ingest staging area.
 
@@ -177,16 +201,12 @@ def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list
     outgoing: dict[str, list[str]] = defaultdict(list)
     tags_map: dict[str, list[str]] = {}
 
-    pages: list[Path] = iter_pages(vault)
-    rels = {page: page.relative_to(vault).as_posix() for page in pages}
+    entries = iter_page_entries(vault)
+    rels = {path: rel for path, rel, _text in entries}
     index = PageIndex(rels.values())
 
-    for page in pages:
-        src = index.id_for(rels[page])
-        try:
-            text = page.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+    for path, rel, text in entries:
+        src = index.id_for(rel)
         links_text = strip_code(text)
 
         # Tags
@@ -198,7 +218,7 @@ def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list
         for link in _WIKILINK_RE.findall(links_text):
             if archive_wikilink_relpath(vault, link) is not None:
                 continue
-            target = index.resolve(link, rels[page])
+            target = index.resolve(link, rel)
             if target and target != src:
                 outgoing[src].append(target)
 
@@ -206,7 +226,7 @@ def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list
         for href in _MD_LINK_RE.findall(links_text):
             if archive_wikilink_relpath(vault, href) is not None:
                 continue
-            target = index.resolve(href, rels[page])
+            target = index.resolve(href, rel)
             if target and target != src:
                 outgoing[src].append(target)
 
