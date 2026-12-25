@@ -124,8 +124,34 @@ class TestCheckSources:
     def test_empty_source_list(self, vault):
         result = check_sources(vault, [])
         assert result == {
-            "new": [], "modified": [], "unchanged": [], "missing": [], "unavailable": []
+            "new": [], "modified": [], "unchanged": [], "missing": [], "unavailable": [],
+            "unreadable": []
         }
+
+    def test_unreadable_source_is_reported_and_the_rest_still_classified(self, vault, src_file, monkeypatch):
+        """A source that cannot be hashed is neither new nor unchanged, and
+        its manifest entry is not reported missing on top of that."""
+        import obsidian_wiki.cache as cache_module
+
+        update_source(vault, src_file)
+        locked = src_file.parent / "locked.md"
+        locked.write_text("# Locked", encoding="utf-8")
+        update_source(vault, locked)
+        fresh = src_file.parent / "fresh.md"
+        fresh.write_text("# Fresh", encoding="utf-8")
+        compute_hash = cache_module.compute_hash
+
+        def refusing(path):
+            if Path(path) == locked:
+                raise PermissionError(13, "Permission denied")
+            return compute_hash(path)
+
+        monkeypatch.setattr(cache_module, "compute_hash", refusing)
+        result = check_sources(vault, [src_file, locked, fresh])
+        assert result["unreadable"] == [str(locked)]
+        assert result["unchanged"] == [str(src_file)]
+        assert result["new"] == [str(fresh)]
+        assert result["modified"] == [] and result["missing"] == [] and result["unavailable"] == []
 
     def test_multiple_sources(self, vault, src_file, src_dir):
         update_source(vault, src_file)

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from obsidian_wiki import cache as cache_module
 from obsidian_wiki.batch import (
     _classify,
     _make_batches,
@@ -42,6 +45,13 @@ def _write(path: Path, content: str = "x", size: int | None = None) -> Path:
     else:
         path.write_text(content)
     return path
+
+
+def _symlink(target: Path, link: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"this host does not allow symlinks: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +120,7 @@ class TestDiscoverSources:
         assert len(files) == 1
 
     def test_returns_size(self, source_dir, vault):
-        p = _write(source_dir / "doc.md", size=512)
+        _write(source_dir / "doc.md", size=512)
         files = discover_sources(source_dir, vault=vault)
         assert files[0]["size_bytes"] == 512
 
@@ -252,6 +262,73 @@ class TestPlanBatches:
         _write(source_dir / "doc.md")
         result = plan_batches(source_dir, vault)
         json.dumps(result)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# Sources that are not regular files
+# ---------------------------------------------------------------------------
+
+class TestUnreadableSources:
+    def _planned(self, result: dict) -> list[str]:
+        return [f for batch in result["batches"] for f in batch["files"]]
+
+    def test_dead_symlink_is_left_out_and_counted(self, source_dir, vault):
+        _write(source_dir / "real.md")
+        _symlink(source_dir.parent / "nowhere.md", source_dir / "gone.md")
+        result = plan_batches(source_dir, vault)
+        assert self._planned(result) == [str(source_dir / "real.md")]
+        assert result["stats"]["total_files"] == 1
+        assert result["stats"]["skipped_unreadable"] == 1
+
+    def test_symlink_to_a_regular_file_is_a_source(self, source_dir, vault):
+        real = _write(source_dir / "real.md", "hello")
+        _symlink(real, source_dir / "alias.md")
+        found = discover_sources(source_dir, vault=vault)
+        assert sorted(Path(f["path"]).name for f in found) == ["alias.md", "real.md"]
+        assert all(f["size_bytes"] == 5 for f in found)
+
+    def test_git_tracked_dead_symlink_is_left_out_too(self, git_repo, vault):
+        _write(git_repo / "real.md")
+        _symlink(git_repo.parent / "nowhere.md", git_repo / "gone.md")
+        result = plan_batches(git_repo, vault)
+        assert self._planned(result) == [str(git_repo / "real.md")]
+        assert result["stats"]["skipped_unreadable"] == 1
+
+    @pytest.mark.skipif(os.name == "nt", reason="mkfifo is POSIX-only")
+    def test_fifo_is_left_out_without_being_opened(self, source_dir, vault, monkeypatch):
+        """Hashing opens the file, and open() on a FIFO waits for a writer for
+        good. The guard turns that hang into a failure should the filter go."""
+        os.mkfifo(source_dir / "pipe.txt")
+        _write(source_dir / "real.md")
+        compute_hash = cache_module.compute_hash
+
+        def guarded(path):
+            assert not stat.S_ISFIFO(path.stat().st_mode), "batch-plan opened the FIFO"
+            return compute_hash(path)
+
+        monkeypatch.setattr(cache_module, "compute_hash", guarded)
+        result = plan_batches(source_dir, vault)
+        assert self._planned(result) == [str(source_dir / "real.md")]
+        assert result["stats"]["skipped_unreadable"] == 1
+
+    def test_one_unhashable_file_keeps_the_unchanged_skip_for_the_others(self, source_dir, vault, monkeypatch):
+        from obsidian_wiki.cache import update_source
+
+        same = _write(source_dir / "same.md", "same")
+        update_source(vault, same)
+        _write(source_dir / "locked.md")
+        compute_hash = cache_module.compute_hash
+        locked = source_dir / "locked.md"
+
+        def refusing(path):
+            if Path(path) == locked:
+                raise PermissionError(13, "Permission denied")
+            return compute_hash(path)
+
+        monkeypatch.setattr(cache_module, "compute_hash", refusing)
+        result = plan_batches(source_dir, vault)
+        assert self._planned(result) == [str(locked)]
+        assert result["stats"]["skipped_unchanged"] == 1, "one unreadable file must not turn the skip off for all"
 
 
 # ---------------------------------------------------------------------------

@@ -52,6 +52,7 @@ class CheckResult(TypedDict):
     unchanged: list[str]
     missing: list[str]   # vault-local source in manifest but no longer on disk
     unavailable: list[str]  # machine-local source absent here (e.g. synced from another host)
+    unreadable: list[str]  # on disk but could not be hashed (e.g. no read permission)
 
 
 def _manifest_path(vault: Path) -> Path:
@@ -449,7 +450,8 @@ def check_sources(vault: Path, source_paths: list[Path]) -> CheckResult:
     """
     entries = list(_iter_entries(_load_manifest(vault)))
     result: CheckResult = {
-        "new": [], "modified": [], "unchanged": [], "missing": [], "unavailable": []
+        "new": [], "modified": [], "unchanged": [], "missing": [], "unavailable": [],
+        "unreadable": []
     }
 
     by_form: dict[str, int] = {}
@@ -477,8 +479,16 @@ def check_sources(vault: Path, source_paths: list[Path]) -> CheckResult:
         if not path.exists():
             result["missing"].append(key)
             continue
-        current_hash = _strip_algo(compute_hash(path))
         hits = [by_form[f] for f in forms if f in by_form]
+        try:
+            current_hash = _strip_algo(compute_hash(path))
+        except OSError:
+            # One source that cannot be read says nothing about the others: it is
+            # neither new nor unchanged, whatever the manifest says of it, and
+            # the whole check does not fail here.
+            result["unreadable"].append(key)
+            matched.update(hits)
+            continue
         if not hits:
             result["new"].append(key)
             continue

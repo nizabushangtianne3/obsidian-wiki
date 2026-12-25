@@ -22,7 +22,9 @@ and gets back a JSON plan:
     "total_bytes": N,
     "batch_count": N,
     "skipped_unchanged": N,
-    "skipped_binary": N
+    "skipped_binary": N,
+    "skipped_okignored": N,
+    "skipped_unreadable": N
   },
   "merge_hint": "Run /wiki-ingest on each batch in parallel, then run /cross-linker once all batches are done."
 }
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -89,13 +92,6 @@ def _classify(path: Path) -> str:
     if mime and mime.startswith("text/"):
         return "text"
     return "skip"
-
-
-def _file_size(path: Path) -> int:
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
 
 
 def _git_tracked_files(source_dir: Path) -> list[Path] | None:
@@ -153,8 +149,9 @@ def _discover(
     *,
     vault: Path | None,
     include_code: bool,
-) -> tuple[list[dict], int]:
-    """`discover_sources`, plus how many candidates `.okignore` excluded."""
+) -> tuple[list[dict], int, int]:
+    """`discover_sources`, plus how many candidates `.okignore` excluded and
+    how many were not regular files."""
     tracked = _git_tracked_files(source_dir)
     if tracked is not None:
         candidates = sorted(tracked)
@@ -184,14 +181,26 @@ def _discover(
         okignored_count = before - len(candidates)
 
     files = []
+    skipped_unreadable = 0
     for p in candidates:
         kind = _classify(p)
         if kind == "skip":
             continue
         if kind == "code" and not include_code:
             continue
-        files.append({"path": str(p), "kind": kind, "size_bytes": _file_size(p)})
-    return files, okignored_count
+        # Only a regular file is a source. A FIFO with a document's extension
+        # would block the manifest hashing for good (open() waits for a
+        # writer), and a dead symlink cannot be read. `stat` follows symlinks
+        # and opens nothing.
+        try:
+            st = p.stat()
+        except (OSError, ValueError):
+            st = None
+        if st is None or not stat.S_ISREG(st.st_mode):
+            skipped_unreadable += 1
+            continue
+        files.append({"path": str(p), "kind": kind, "size_bytes": st.st_size})
+    return files, okignored_count, skipped_unreadable
 
 
 def discover_sources(
@@ -225,7 +234,11 @@ def _filter_unchanged(
     files: list[dict],
     vault: Path,
 ) -> tuple[list[dict], int]:
-    """Remove files whose hash matches the manifest. Returns (to_ingest, skipped_count)."""
+    """Remove files whose hash matches the manifest. Returns (to_ingest, skipped_count).
+
+    A source that cannot be hashed is `check_sources`' to report, and stays in
+    the plan; only a manifest that cannot be read at all turns the skip off.
+    """
     try:
         from obsidian_wiki.cache import check_sources
         paths = [Path(f["path"]) for f in files]
@@ -233,7 +246,7 @@ def _filter_unchanged(
         unchanged_set = set(result["unchanged"])
         to_ingest = [f for f in files if f["path"] not in unchanged_set]
         return to_ingest, len(unchanged_set)
-    except Exception:
+    except (OSError, ValueError):
         return files, 0
 
 
@@ -283,7 +296,9 @@ def plan_batches(
     include_code: bool = False,
 ) -> dict[str, Any]:
     """Discover sources, filter unchanged, and split into batches."""
-    all_files, skipped_okignored = _discover(source_dir, vault=vault, include_code=include_code)
+    all_files, skipped_okignored, skipped_unreadable = _discover(
+        source_dir, vault=vault, include_code=include_code
+    )
 
     skipped_binary = 0  # files already excluded by _classify
     skipped_unchanged = 0
@@ -330,6 +345,7 @@ def plan_batches(
             "skipped_unchanged": skipped_unchanged,
             "skipped_binary": skipped_binary,
             "skipped_okignored": skipped_okignored,
+            "skipped_unreadable": skipped_unreadable,
         },
         "merge_hint": merge_hint,
     }
