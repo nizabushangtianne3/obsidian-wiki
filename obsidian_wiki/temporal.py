@@ -16,6 +16,7 @@ Retrieval reads these through `is_current`; `lint` reads them through
 from __future__ import annotations
 
 from datetime import date, datetime
+from functools import lru_cache
 from typing import Any, Mapping
 
 from obsidian_wiki import clock
@@ -87,6 +88,7 @@ def is_current(values: Mapping[str, str], as_of: "date | None" = None) -> bool:
     return True
 
 
+@lru_cache(maxsize=1024)
 def superseded_target(raw: str) -> str:
     """Bare page name from a `superseded_by` value, `[[wikilink]]` or plain.
 
