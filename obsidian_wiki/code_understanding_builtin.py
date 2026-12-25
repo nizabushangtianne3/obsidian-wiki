@@ -8,6 +8,7 @@ cross-file reference items (best-effort — a missing rg only degrades output).
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -71,48 +72,83 @@ class BuiltinProvider:
         seed_set: set[str],
         warnings: list[str],
     ) -> list[dict]:
-        """Add cross-file references via ripgrep (best-effort; never crash)."""
+        """Add cross-file references via ripgrep (best-effort; never crash).
+
+        One rg run per label bucket, not one per symbol: a run per definition
+        made this a subprocess and a full scan per symbol, minutes on a medium
+        repository. Labels travel only as the argument of ``-e``, so a seeded
+        path can still never be parsed as an rg option (GHSA-vr5p-jr6c-mj2h).
+        """
         if shutil.which("rg") is None:
             warnings.append("rg not available; skipping cross-file reference detection")
             return items
         seed_files = sorted(f for f in seed_set if (self.project / f).exists())
+        seed_labels: dict[str, list[dict]] = {}
+        other_labels: dict[str, list[dict]] = {}
+        for node in defined:
+            bucket = seed_labels if node["file"] in seed_set else other_labels
+            bucket.setdefault(node["label"], []).append(node)
         # References to seed symbols in files other than their defining file.
-        for n in defined:
-            if n["file"] not in seed_set:
-                continue
-            for f, line in self._rg(n["label"], None):
-                if f != n["file"]:
-                    item = _item(n["label"], n["kind"], f, [line])
-                    item["evidence"] = "rg-reference"
-                    item["relation"] = "reference"
-                    item["via"] = n["label"]
-                    self._merge(items, seen, item)
-                    break
-        # External symbols referenced inside seed files.
-        for n in defined:
-            if n["file"] in seed_set or not seed_files:
-                continue
-            if not any(n["label"] in _file_text(self.project / f) for f in seed_files):
-                continue
-            for f, line in self._rg(n["label"], seed_files):
-                if f not in seed_set:
+        satisfied: set[tuple[str, str]] = set()
+        for label, file, line in self._rg_many(sorted(seed_labels), None):
+            for node in seed_labels[label]:
+                key = (label, node["file"])
+                if file == node["file"] or key in satisfied:
                     continue
-                via = next((m["label"] for m in defined if m["file"] == f), "")
-                item = _item(n["label"], n["kind"], f, [line])
+                satisfied.add(key)
+                item = _item(label, node["kind"], file, [line])
+                item["evidence"] = "rg-reference"
+                item["relation"] = "reference"
+                item["via"] = label
+                self._merge(items, seen, item)
+        if not seed_files:
+            return items
+        # External symbols referenced inside seed files.
+        external: set[tuple[str, str]] = set()
+        for label, file, line in self._rg_many(sorted(other_labels), seed_files):
+            for node in other_labels[label]:
+                key = (label, node["file"])
+                if key in external:
+                    continue
+                external.add(key)
+                via = next((m["label"] for m in defined if m["file"] == file), "")
+                item = _item(label, node["kind"], file, [line])
                 item["evidence"] = "rg-reference"
                 item["relation"] = "reference"
                 item["via"] = via
                 self._merge(items, seen, item)
-                break
         return items
 
-    def _rg(self, name: str, files: list[str] | None) -> list[tuple[str, int]]:
-        """rg --json matches of \\bname\\b; returns [(file, line), ...]."""
+    def _rg_many(
+        self, labels: list[str], files: list[str] | None
+    ) -> list[tuple[str, str, int]]:
+        """``(matched label, file, line)`` for every label, one rg run per chunk.
+
+        The alternation is chunked to stay well under the platform's command
+        line limit (Windows caps it near 32 KB).
+        """
+        found: list[tuple[str, str, int]] = []
+        chunk: list[str] = []
+        length = 0
+        for label in labels:
+            width = len(re.escape(label)) + 1
+            if chunk and length + width > 8_000:
+                found.extend(self._rg_alternation(chunk, files))
+                chunk, length = [], 0
+            chunk.append(label)
+            length += width
+        if chunk:
+            found.extend(self._rg_alternation(chunk, files))
+        return found
+
+    def _rg_alternation(
+        self, labels: list[str], files: list[str] | None
+    ) -> list[tuple[str, str, int]]:
+        pattern = r"\b(?:" + "|".join(re.escape(label) for label in labels) + r")\b"
         # The pattern goes through -e and the file names after "--": seed names
         # come from the analysed repository (git diff --name-only), so a tracked
-        # path like "--pre=x/run.sh" must never be parsed as an rg option
-        # (GHSA-vr5p-jr6c-mj2h).
-        args = ["rg", "--json", "-n", "--no-messages", "--no-heading", "-e", f"\\b{name}\\b"]
+        # path like "--pre=x/run.sh" must never be parsed as an rg option.
+        args = ["rg", "--json", "-n", "--no-messages", "--no-heading", "-e", pattern]
         if files:
             args.append("--")
             args.extend(files)
@@ -129,7 +165,7 @@ class BuiltinProvider:
             )
         except (OSError, subprocess.SubprocessError):
             return []
-        matches: list[tuple[str, int]] = []
+        matches: list[tuple[str, str, int]] = []
         for raw in proc.stdout.splitlines():
             try:
                 obj = json.loads(raw)
@@ -137,11 +173,17 @@ class BuiltinProvider:
                 continue
             if obj.get("type") != "match":
                 continue
-            path = obj.get("data", {}).get("path", {}).get("text", "")
-            line = obj.get("data", {}).get("line_number")
-            if path and isinstance(line, int):
-                # rg prints `src\foo.py` on Windows; focus-map files are POSIX.
-                matches.append((Path(path).as_posix(), line))
+            data = obj.get("data", {})
+            path = data.get("path", {}).get("text", "")
+            line = data.get("line_number")
+            if not path or not isinstance(line, int):
+                continue
+            # rg prints `src\foo.py` on Windows; focus-map files are POSIX.
+            posix = Path(path).as_posix()
+            for submatch in data.get("submatches", []):
+                text = submatch.get("match", {}).get("text", "")
+                if text:
+                    matches.append((text, posix, line))
         return matches
 
     @staticmethod
@@ -153,8 +195,3 @@ class BuiltinProvider:
         items.append(item)
 
 
-def _file_text(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
