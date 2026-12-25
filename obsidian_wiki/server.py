@@ -41,6 +41,7 @@ from obsidian_wiki import __version__
 from obsidian_wiki.cache import _iter_entries
 from obsidian_wiki.context_pack import ContextError, build_context_pack
 from obsidian_wiki.graphrag import build_index as graph_index, query as graph_query
+from obsidian_wiki.graph_analysis import iter_raw_pages
 from obsidian_wiki.staging import StagingError, is_rejected, list_staged, resolve_in_vault
 from obsidian_wiki.lint import lint_vault
 from obsidian_wiki.page_names import page_path, page_stem
@@ -60,7 +61,7 @@ from obsidian_wiki.page_writer import WriteResult as WriteResultData
 from obsidian_wiki.page_writer import write_page as _write_page_core
 from obsidian_wiki.vault import (
     FRONTMATTER_RE, iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored,
-    split_frontmatter,
+    rel_posix, split_frontmatter,
 )
 
 API_KEY = os.environ.get("WIKI_API_KEY", "")
@@ -208,6 +209,44 @@ class ReadResult(BaseModel):
     backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer. Empty for `_meta/` and `index.md`. For a `_raw/` note they are the distilled pages that cite it — how you tell a note already in use from one still waiting to be promoted. A distilled page never lists `_raw/` notes here: a draft that links to it is not a place to widen a search from.")
 
 
+#: `read_page_with_backlinks` needs the whole link graph to answer for one
+#: page, and an agent reads several pages per search. The index is reused
+#: until any page's (path, mtime_ns, size) changes — the exact signal a
+#: rebuild would read — so a read after a write still sees the new graph.
+_GRAPH_INDEX_CACHE: dict[str, Any] = {"signature": None, "index": None}
+
+
+def _graph_signature() -> tuple:
+    """(rel, mtime_ns, size) for every page the index reads, in walk order."""
+    entries: list[tuple[str, int, int]] = []
+    for path, rel in iter_md_with_rel(VAULT):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        entries.append((rel, stat.st_mtime_ns, stat.st_size))
+    for path in iter_raw_pages(VAULT):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        rel = rel_posix(path, VAULT)
+        entries.append((rel if rel is not None else path.relative_to(VAULT).as_posix(),
+                        stat.st_mtime_ns, stat.st_size))
+    return tuple(entries)
+
+
+def _graph_index_cached() -> dict[str, dict]:
+    signature = _graph_signature()
+    cache = _GRAPH_INDEX_CACHE
+    if cache["index"] is not None and cache["signature"] == signature:
+        return cache["index"]
+    index = graph_index(VAULT, include_raw=True)
+    cache["signature"] = signature
+    cache["index"] = index
+    return index
+
+
 def read_page_with_backlinks(
     path: Annotated[str, Field(description="Vault-relative path of a `.md` page, e.g. `concepts/alpha.md`.")],
 ) -> ReadResult:
@@ -223,7 +262,7 @@ def read_page_with_backlinks(
     """
     page = read_page(path)
     rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
-    index = graph_index(VAULT, include_raw=True)
+    index = _graph_index_cached()
     entry = next((entry for entry in index.values() if entry["path"] == rel), None)
     if entry is None:  # `_meta/` and `index.md`: readable, but not in the graph
         return ReadResult(**page, backlinks=[])

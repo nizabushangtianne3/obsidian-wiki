@@ -2196,6 +2196,31 @@ def test_memory_read_uses_the_same_link_index_as_search(client, tmp_path, monkey
     assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
 
 
+def test_memory_read_reuses_the_graph_index_until_a_page_changes(client, tmp_path, monkeypatch):
+    """An agent reads several pages per search; only a changed page rebuilds."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")
+    _page(tmp_path, "concepts/source.md", "---\ntitle: source\n---\nSee [[target]].\n")
+    builds: list[int] = []
+    real_index = server.graph_index
+
+    def counting_index(vault, **kwargs):
+        builds.append(1)
+        return real_index(vault, **kwargs)
+
+    monkeypatch.setattr(server, "graph_index", counting_index)
+
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
+    assert server.read_page_with_backlinks("concepts/source.md").backlinks == []
+    assert len(builds) == 1
+
+    # A rewritten page invalidates the cache: the size differs even on a
+    # filesystem with coarse timestamps.
+    _page(tmp_path, "concepts/source.md", "---\ntitle: source\n---\nSee [[target]] and more text.\n")
+    assert server.read_page_with_backlinks("concepts/target.md").backlinks == ["concepts/source.md"]
+    assert len(builds) == 2
+
+
 def test_memory_supersede_retires_a_claim_in_place_over_mcp(client, tmp_path):
     """End to end over MCP: the old page stays, stops answering, and says why.
 
