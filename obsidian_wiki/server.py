@@ -26,7 +26,7 @@ import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -219,11 +219,12 @@ class ReadResult(BaseModel):
     backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer. Empty for `_meta/` and `index.md`. For a `_raw/` note they are the distilled pages that cite it — how you tell a note already in use from one still waiting to be promoted. A distilled page never lists `_raw/` notes here: a draft that links to it is not a place to widen a search from.")
 
 
-#: `read_page_with_backlinks` needs the whole link graph to answer for one
-#: page, and an agent reads several pages per search. The index is reused
-#: until any page's (path, mtime_ns, size) changes — the exact signal a
-#: rebuild would read — so a read after a write still sees the new graph.
-_GRAPH_INDEX_CACHE: dict[str, Any] = {"signature": None, "index": None}
+#: Derived views of the vault — the link graph with and without `_raw/`, the
+#: loaded pages, link provenance and page titles — are each a pure function of
+#: the pages on disk, and every one of them is expensive to rebuild. They are
+#: kept until any page's (path, mtime_ns, size) changes: the exact signal a
+#: rebuild would read, so a read after a write still sees the new vault.
+_VIEWS: dict[str, Any] = {"signature": None}
 
 
 def _graph_signature() -> tuple:
@@ -246,31 +247,24 @@ def _graph_signature() -> tuple:
     return tuple(entries)
 
 
-def _graph_index_cached() -> dict[str, dict]:
-    signature = _graph_signature()
-    cache = _GRAPH_INDEX_CACHE
-    if cache["index"] is not None and cache["signature"] == signature:
-        return cache["index"]
-    index = graph_index(VAULT, include_raw=True)
-    cache["signature"] = signature
-    cache["index"] = index
-    return index
+def _view(name: str, build: Callable[[], Any], signature: tuple | None = None) -> Any:
+    """One derived view, rebuilt when any page changed since it was built."""
+    if signature is None:
+        signature = _graph_signature()
+    if _VIEWS.get("signature") != signature:
+        _VIEWS.clear()
+        _VIEWS["signature"] = signature
+    if name not in _VIEWS:
+        _VIEWS[name] = build()
+    return _VIEWS[name]
 
 
-#: Same idea for the context pack: loading every page is the expensive half,
-#: and an agent asks for packs about the same unchanged vault repeatedly.
-_PAGES_CACHE: dict[str, Any] = {"signature": None, "pages": None}
+def _graph_index_cached(include_raw: bool = True) -> dict[str, dict]:
+    return _view(f"index:{include_raw}", lambda: graph_index(VAULT, include_raw=include_raw))
 
 
 def _pages_cached() -> list[PageRecord]:
-    signature = _graph_signature()
-    cache = _PAGES_CACHE
-    if cache["pages"] is not None and cache["signature"] == signature:
-        return cache["pages"]
-    pages = load_pages(VAULT) + load_raw_pages(VAULT)
-    cache["signature"] = signature
-    cache["pages"] = pages
-    return pages
+    return _view("pages", lambda: load_pages(VAULT) + load_raw_pages(VAULT))
 
 
 def read_page_with_backlinks(
@@ -1453,41 +1447,37 @@ def graph() -> dict[str, Any]:
     Same page set and link resolution as `wiki-status` insights, so the picture
     matches the hub/bridge numbers.
     """
-    from obsidian_wiki.graph_analysis import iter_pages, parse_vault_graph
+    from obsidian_wiki.graph_analysis import iter_page_entries
     from obsidian_wiki.link_provenance import link_provenance
-    from obsidian_wiki.links import PageIndex
     from obsidian_wiki.lint import _parse_frontmatter_values
     from obsidian_wiki.vault import split_frontmatter
 
-    def title_of(rel: str) -> str:
-        # ponytail: re-reads each page parse_vault_graph already read; fold titles
-        # into that walk if /v1/graph ever shows up as slow on a big vault.
-        try:
-            text = (VAULT / rel).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
-        return _parse_frontmatter_values(split_frontmatter(text)[0]).get("title", "")
+    def build_titles() -> dict[str, str]:
+        # One read per page, shared with every later call until a page changes.
+        titles: dict[str, str] = {}
+        for _path, rel, text in iter_page_entries(VAULT):
+            titles[rel] = _parse_frontmatter_values(split_frontmatter(text)[0]).get("title", "")
+        return titles
 
-    outgoing, tags = parse_vault_graph(VAULT)
-    rels = [p.relative_to(VAULT).as_posix() for p in iter_pages(VAULT)]
-    index = PageIndex(rels)
-    # setdefault: two files sharing one key share one id; the first wins, as in PageIndex.
-    paths: dict[str, str] = {}
-    for rel in rels:
-        paths.setdefault(index.id_for(rel), rel)
+    # Without `_raw/`: the same page set and link resolution `wiki-status`
+    # insights use, so the picture matches the hub/bridge numbers.
+    signature = _graph_signature()
+    index = _view("index:False", lambda: graph_index(VAULT, include_raw=False), signature)
+    titles = _view("titles", build_titles, signature)
+    provenance = _view("provenance", lambda: link_provenance(VAULT), signature)
     nodes = []
-    for node_id in outgoing:
-        path = paths.get(node_id, "")
+    for node_id, entry in index.items():
+        path = entry["path"]
         nodes.append({
             "id": node_id,
             "path": path,
-            "title": title_of(path) if path else "",
+            "title": titles.get(path, ""),
             "category": path.split("/", 1)[0] if "/" in path else "(root)",
-            "tags": tags.get(node_id, []),
+            "tags": list(entry["tags"]),
         })
-    edges = sorted({(src, dst) for src, dsts in outgoing.items() for dst in dsts})
+    edges = sorted({(src, dst) for src, entry in index.items() for dst in entry["out_links"]})
     # Links resting on an ^[inferred]/^[ambiguous] claim; every other edge is extracted.
-    weak = [[r["from"], r["to"], r["state"]] for r in link_provenance(VAULT) if r["state"] != "extracted"]
+    weak = [[r["from"], r["to"], r["state"]] for r in provenance if r["state"] != "extracted"]
     return {"nodes": nodes, "edges": [list(e) for e in edges], "weak": weak}
 
 
