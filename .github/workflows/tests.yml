@@ -23,6 +23,9 @@ jobs:
   pytest:
     name: pytest (${{ matrix.os }}, ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    # The slowest matrix job takes ~5 min. A job past 20 is hung, not slow,
+    # and GitHub's default of 6 hours would hold the runner all that time.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
