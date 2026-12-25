@@ -26,6 +26,7 @@ to open, replacing the current approach of opening 10+ pages speculatively.
 from __future__ import annotations
 
 import re
+import functools
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +58,7 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
 )
 from obsidian_wiki.links import PageIndex, strip_code  # noqa: E402
 from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
-from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
+from obsidian_wiki.raw_ranking import demote_raw_candidate_against, term_sets  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
     body_fingerprint,
@@ -69,6 +70,11 @@ __all__ = ["SKIP_DIRS", "SKIP_ROOT_FILES", "build_index", "classify_query",
            "current_pages", "find_path", "query", "rank_candidates"]
 
 BLOCKED_PUBLIC_TAGS = frozenset({"visibility/internal", "visibility/pii"})
+
+
+@functools.lru_cache(maxsize=64)
+def _scalar_re(key: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(key)}:\s*(.*)$")
 
 
 def _extract_scalar(front: str, key: str) -> str:
@@ -83,7 +89,7 @@ def _extract_scalar(front: str, key: str) -> str:
     the `>-` indicator instead of the text).
     """
     lines = front.splitlines()
-    pattern = re.compile(rf"^{re.escape(key)}:\s*(.*)$")
+    pattern = _scalar_re(key)
     for i, line in enumerate(lines):
         m = pattern.match(line)
         if not m:
@@ -454,11 +460,12 @@ def _order_candidates(scored: list[dict], demotions: dict[str, float] | None = N
     if not distilled:
         return _sort_candidates(scored)
     best_distilled = max(c["score"] for c in distilled)
+    rivals = term_sets(distilled)
     ordered = []
     for candidate in scored:
         if best_distilled > 0 and candidate["page"].startswith("_raw/"):
             before = candidate["score"]
-            candidate = demote_raw_candidate(candidate, distilled)
+            candidate = demote_raw_candidate_against(candidate, rivals)
             if demotions is not None and candidate["score"] != before:
                 demotions[candidate["page"]] = before
         ordered.append(candidate)

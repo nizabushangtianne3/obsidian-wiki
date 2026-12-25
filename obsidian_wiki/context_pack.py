@@ -23,7 +23,7 @@ from obsidian_wiki.vault import (  # noqa: E402
 )
 from obsidian_wiki import clock  # noqa: E402
 from obsidian_wiki.graphrag import BLOCKED_PUBLIC_TAGS, CJK_STOP_BIGRAMS, script_runs  # noqa: E402
-from obsidian_wiki.raw_ranking import demote_raw_candidate  # noqa: E402
+from obsidian_wiki.raw_ranking import demote_raw_candidate_against, term_sets  # noqa: E402
 from obsidian_wiki.temporal import current_entries, is_current, parse_date, superseded_target  # noqa: E402
 
 
@@ -414,10 +414,11 @@ def rank_pages(pages: list[PageRecord], topic: str, *, recent: bool = False, lim
             "matched_terms": {term for term in terms if _term_re(term).search(searchable)},
         })
     distilled = [detail for detail in details if not detail["page"].raw]
+    rivals = term_sets(distilled)
     ordered = []
     for detail in details:
-        if detail["page"].raw and distilled:
-            detail = demote_raw_candidate(detail, distilled)
+        if detail["page"].raw and rivals:
+            detail = demote_raw_candidate_against(detail, rivals)
         ordered.append((detail["page"], detail["score"]))
     ordered.sort(key=lambda item: (-item[1], TIER_ORDER.get(item[0].tier, 1), item[0].path))
     ranked = ordered

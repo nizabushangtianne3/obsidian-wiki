@@ -56,6 +56,7 @@ from obsidian_wiki.vault import (  # noqa: F401 (re-exported)
     okignore_patterns,
     okignored,
     REDIRECTS_TO_RE,
+    rel_posix,
     skipped_dir,
 )
 from obsidian_wiki.vault import split_frontmatter
@@ -183,14 +184,19 @@ def iter_raw_pages(vault: Path) -> list[Path]:
     root = vault / RAW_DIR
     if not root.is_dir():
         return []
-    return [
-        path for path in iter_md_under(vault, root)
-        # Same directory rules as `iter_pages`, applied below `_raw/`: an
-        # ingest moves a processed source to `_raw/_archived/`, and that is a
-        # citation target (see provenance), not evidence a current question
-        # should be answered from. Indexing it returned superseded detail.
-        if not skipped_dir(path.relative_to(root), SKIP_DIRS - {RAW_DIR})
-    ]
+    # Same directory rules as `iter_pages`, applied below `_raw/`: an
+    # ingest moves a processed source to `_raw/_archived/`, and that is a
+    # citation target (see provenance), not evidence a current question
+    # should be answered from. Indexing it returned superseded detail.
+    skip = SKIP_DIRS - {RAW_DIR}
+    kept = []
+    for path in iter_md_under(vault, root):
+        rel = rel_posix(path, root)
+        if rel is None:
+            rel = path.relative_to(root)
+        if not skipped_dir(rel, skip):
+            kept.append(path)
+    return kept
 
 def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Parse all .md pages and return (outgoing_edges, page_tags).

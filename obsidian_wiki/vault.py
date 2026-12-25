@@ -110,9 +110,10 @@ def is_instruction_file(rel: Path | str) -> bool:
     return rel.name in AGENT_INSTRUCTION_FILES or (len(rel.parts) == 1 and rel.name == "README.md")
 
 
-def skipped_dir(rel: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> bool:
+def skipped_dir(rel: Path | str, skip_dirs: Iterable[str] = SKIP_DIRS) -> bool:
     """True if any component of vault-relative `rel` is hidden or in `skip_dirs`."""
-    return any(part in skip_dirs or part.startswith(".") for part in rel.parts)
+    parts = rel.split("/") if isinstance(rel, str) else rel.parts
+    return any(part in skip_dirs or part.startswith(".") for part in parts)
 
 
 def _walk_md(vault: Path, prune: Callable[[str], bool] | None = None) -> Iterable[Path]:
@@ -164,7 +165,14 @@ def iter_md_under(vault: Path, root: Path) -> list[Path]:
     the way a mounted project folder is, and it could lead out of the vault.
     """
     patterns = okignore_patterns(vault)
-    return sorted(path for path in root.rglob("*.md") if not okignored(path.relative_to(vault), patterns))
+    kept = []
+    for path in root.rglob("*.md"):
+        rel = rel_posix(path, vault)
+        if rel is None:
+            rel = path.relative_to(vault).as_posix()
+        if not okignored(rel, patterns):
+            kept.append(path)
+    return sorted(kept)
 
 
 def iter_md(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
