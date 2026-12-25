@@ -913,7 +913,6 @@ def status(home: Optional[Path] = None, *, runtime: Optional[dict] = None) -> li
     for event in EVENTS:
         names = STOP_HOOKS if event == "Stop" else ("",)
         for name in names:
-            found = _matching_entries(data, event, name)
             records = _managed_locations(path, data, event, name)
             plugin_entry = by_plugin.get((EVENT_KEYS[event], STOP_HOOKS.index(name) if event == "Stop" else 0))
             if not records and plugin_entry is not None:

@@ -50,7 +50,6 @@ from obsidian_wiki.graph_analysis import (  # noqa: E402
     SKIP_DIRS,
     SKIP_ROOT_FILES,
     _node_for,
-    _slug,
     frontmatter_tags,
     iter_page_entries,
     iter_raw_pages,

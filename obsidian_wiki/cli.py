@@ -19,7 +19,7 @@ import re
 import shutil
 import stat
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
@@ -4707,7 +4707,7 @@ def cmd_info(args: argparse.Namespace) -> int:
         status = "✅" if not missing else "⚠️ "
         print(f"  {status} {label}: {len(wiki_installed)}/{len(bundled_set)}", end="")
         if missing:
-            print(f"  (run: obsidian-wiki setup)", end="")
+            print("  (run: obsidian-wiki setup)", end="")
         print()
     _check_stale()
     return 0

@@ -17,7 +17,6 @@ from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
     body_fingerprint,
     REDIRECTS_TO_RE,
-    iter_md,
     iter_md_with_rel,
     rel_posix,
     split_frontmatter,

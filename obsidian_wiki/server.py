@@ -17,9 +17,6 @@ import functools
 import hmac
 import json
 import os
-import re
-import shlex
-import subprocess
 import sys
 import threading
 import time
@@ -36,7 +33,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from obsidian_wiki import clock
 from obsidian_wiki import __version__
 from obsidian_wiki.cache import _iter_entries
 from obsidian_wiki.context_pack import (
@@ -48,26 +44,18 @@ from obsidian_wiki.context_pack import (
 )
 from obsidian_wiki.graphrag import build_index as graph_index, query as graph_query
 from obsidian_wiki.graph_analysis import iter_raw_pages
-from obsidian_wiki.staging import StagingError, is_rejected, list_staged, resolve_in_vault
+from obsidian_wiki.staging import StagingError, is_rejected, list_staged
 from obsidian_wiki.lint import lint_vault
-from obsidian_wiki.page_names import page_path, page_stem
 from obsidian_wiki import sync as vault_sync
 from obsidian_wiki.sync import _git
-from obsidian_wiki.memory import DEFAULT_RECAP_MAX_WORDS, atomic_write, parse_frontmatter
+from obsidian_wiki.memory import DEFAULT_RECAP_MAX_WORDS
 from obsidian_wiki import tool_names
-from obsidian_wiki.page_writer import (
-    VAULT, WRITE_HOOK_TIMEOUT, WriteRejected, _VAULT_WRITE_LOCK,
-    _carry_over_metadata, _category_slug, _folded, _generated_page, _listed,
-    _page_rel, _project_warnings, _refuse_escaped_document, _requested_metadata,
-    _resolve, _store_page, _write_hook, _write_hook_for_page, _write_page_locked,
-    _write_target, _ascii_slug,
-)
+from obsidian_wiki.page_writer import VAULT, WriteRejected, _VAULT_WRITE_LOCK, _resolve
 from obsidian_wiki.page_writer import PageWrite as PageWriteData
 from obsidian_wiki.page_writer import WriteResult as WriteResultData
 from obsidian_wiki.page_writer import write_page as _write_page_core
 from obsidian_wiki.vault import (
-    FRONTMATTER_RE, iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored,
-    rel_posix, split_frontmatter,
+    iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored, rel_posix,
 )
 
 API_KEY = os.environ.get("WIKI_API_KEY", "")
@@ -974,9 +962,9 @@ def _build_mcp(read_only: bool) -> MCPServer:
         version=__version__,
         instructions=instructions,
     )
-    for name, fn, description, annotations, reads in _TOOLS:
+    for name, fn, description, tool_annotations, reads in _TOOLS:
         if reads or not read_only:
-            server.tool(name=name, description=description, annotations=annotations)(_surface_errors(fn))
+            server.tool(name=name, description=description, annotations=tool_annotations)(_surface_errors(fn))
     return server
 
 

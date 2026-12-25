@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 VIS_URL = "https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"
 VIS_CACHE = "vis-network.min.js"
