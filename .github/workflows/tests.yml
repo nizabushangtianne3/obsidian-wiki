@@ -10,6 +10,12 @@ on:
   # is no way to put a given commit under CI again.
   workflow_dispatch:
 
+# One run per ref at a time: a new push cancels the run it supersedes instead
+# of queueing behind it, so a fast-forwarding branch never piles up jobs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

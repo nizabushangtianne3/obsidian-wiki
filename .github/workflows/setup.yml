@@ -13,6 +13,11 @@ on:
   # fork leaves setup.sh with no execution evidence unless this can be rerun.
   workflow_dispatch:
 
+# One run per ref at a time: a new push cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   install-leaves-tree-clean:
     runs-on: ubuntu-latest

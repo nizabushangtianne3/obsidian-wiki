@@ -15,6 +15,12 @@ on:
       - main
   workflow_dispatch:
 
+# One run per ref at a time. Without this, every push queued another macOS
+# job behind the ones still waiting for a scarce runner.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

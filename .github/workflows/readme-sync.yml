@@ -9,6 +9,11 @@ on:
   # fork leaves the translation check with no evidence unless it can be rerun.
   workflow_dispatch:
 
+# One run per ref at a time: a new push cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
