@@ -44,8 +44,8 @@ from obsidian_wiki.provenance import archive_wikilink_relpath
 from obsidian_wiki.vault import (
     BLOCK_SCALAR_RE,
     FRONTMATTER_RE,
-    is_redirect_stub,
-    iter_md,
+    iter_md_with_rel,
+    REDIRECTS_TO_RE,
     split_frontmatter,
 )
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
@@ -459,9 +459,10 @@ def _contradicts_targets(values: dict) -> tuple:
     return tuple(cleaned)
 
 
-def page_from_path(path: Path, vault: Path) -> PageInfo:
-    rel = path.relative_to(vault)
-    text = path.read_text(encoding="utf-8", errors="replace")
+def page_from_path(path: Path, vault: Path, text: str | None = None, rel: str | None = None) -> PageInfo:
+    if text is None:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    rel_path = rel if rel is not None else path.relative_to(vault).as_posix()
     frontmatter, body = split_frontmatter(text)
     values = parse_frontmatter(frontmatter)
     tags_raw = values.get("tags", [])
@@ -474,8 +475,8 @@ def page_from_path(path: Path, vault: Path) -> PageInfo:
     title = str(values.get("title") or "").strip() or path.stem.replace("-", " ")
     summary = str(values.get("summary") or "").strip() or _summary_from_body(body)
     return PageInfo(
-        path=rel.as_posix(),
-        category=rel.parts[0] if len(rel.parts) > 1 else "",
+        path=rel_path,
+        category=rel_path.split("/", 1)[0] if "/" in rel_path else "",
         title=title,
         summary=summary,
         tags=tags,
@@ -490,13 +491,20 @@ def scan_pages(vault: Path) -> list:
     """Every real wiki page, excluding staging, archives, and the memory files."""
     vault = _require_vault(vault)
     pages = []
-    for path in iter_md(vault, SKIP_DIRS):
+    # One read per page: the redirect check reuses the text `page_from_path`
+    # parses, and the walk hands back the relative path (`relative_to` is a
+    # PurePath parse, and `scan_pages` runs on every index/hot rebuild).
+    for path, rel in sorted(iter_md_with_rel(vault, SKIP_DIRS), key=lambda entry: entry[0]):
         if path.name in SKIP_FILES and path.parent == vault:
             continue
-        if is_redirect_stub(path):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
             continue
         try:
-            pages.append(page_from_path(path, vault))
+            pages.append(page_from_path(path, vault, text, rel))
         except OSError:
             continue
     return pages
