@@ -211,6 +211,7 @@ def _section_heading(line: str) -> tuple[int, str] | None:
     return len(match.group(1)), name
 
 
+@functools.lru_cache(maxsize=1024)
 def _without_sources(body: str) -> str:
     """Remove Sources sections, including nested subsections, from Markdown."""
     kept: list[str] = []
@@ -544,12 +545,17 @@ def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
     return "\n\n".join(parts).strip()
 
 
+@functools.lru_cache(maxsize=1024)
+def _split_frontmatter_cached(body: str) -> tuple[str, str]:
+    return split_frontmatter(body)
+
+
 def compress_body(body: str, max_chars: int, topic: str = "") -> str:
     """Keep the lead and relevant evidence sections within ``max_chars``."""
     if max_chars <= 0:
         return ""
 
-    _frontmatter, clean = split_frontmatter(body)
+    _frontmatter, clean = _split_frontmatter_cached(body)
     if not topic:
         kept: list[str] = []
         selected_depth: int | None = None
