@@ -40,6 +40,10 @@ GLYPH_SELECTORS = re.compile("[\u180b-\u180d\u180f\ufe00-\ufe0d\U000e0100-\U000e
 
 def strip_code(text: str) -> str:
     """`text` with fenced code blocks and inline code spans removed."""
+    if "`" not in text:
+        # Both patterns need a backtick; prose pages pay two full-body regex
+        # scans for nothing.
+        return text
     return _INLINE_CODE_RE.sub("", _FENCE_RE.sub("", text))
 
 
