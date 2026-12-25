@@ -181,9 +181,13 @@ def search(
     public_only: Annotated[bool, Field(description="Leave out pages tagged `visibility/internal` or `visibility/pii`.")] = False,
 ) -> SearchResult:
     """Search the wiki, optionally inside one folder; the reply's `scope` says what was searched."""
+    # The cached graph is built with include_raw=True and no visibility
+    # filter, so only the matching search may reuse it.
+    cached = None if public_only else _graph_index_cached()
     raw = graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix,
                       public_only=public_only,
-                      explain=explain or bool(explain_page), explain_page=explain_page)
+                      explain=explain or bool(explain_page), explain_page=explain_page,
+                      index=cached)
     raw.setdefault("explain", None)  # the one key the builder emits only on request
     return SearchResult.model_validate(raw)
 

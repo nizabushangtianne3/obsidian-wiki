@@ -2221,6 +2221,25 @@ def test_memory_read_reuses_the_graph_index_until_a_page_changes(client, tmp_pat
     assert len(builds) == 2
 
 
+def test_memory_search_reuses_the_graph_index(client, tmp_path, monkeypatch):
+    """Every session starts with a search; a second one must not rebuild the graph."""
+    server = sys.modules["obsidian_wiki.server"]
+    _page(tmp_path, "concepts/target.md", "---\ntitle: target\n---\nEvidence.\n")
+    builds: list[int] = []
+    real_index = server.graph_index
+
+    def counting_index(vault, **kwargs):
+        builds.append(1)
+        return real_index(vault, **kwargs)
+
+    monkeypatch.setattr(server, "graph_index", counting_index)
+
+    first = client.get("/v1/search", params={"q": "target"}).json()
+    second = client.get("/v1/search", params={"q": "target"}).json()
+    assert first["candidates"] and second["candidates"]
+    assert len(builds) == 1
+
+
 def test_memory_supersede_retires_a_claim_in_place_over_mcp(client, tmp_path):
     """End to end over MCP: the old page stays, stops answering, and says why.
 

@@ -943,8 +943,10 @@ def query(
     public_only: bool = False,
     explain: bool = False,
     explain_page: str = "",
+    index: dict[str, dict] | None = None,
 ) -> dict[str, Any]:
-    index = build_index(vault, include_raw=include_raw, public_only=public_only)
+    if index is None:
+        index = build_index(vault, include_raw=include_raw, public_only=public_only)
     prefix = path_prefix.strip().strip("/")
     if not index:
         result: dict[str, Any] = {
