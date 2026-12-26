@@ -27,6 +27,7 @@ from obsidian_wiki.vault import (
     _NESTED_FRONTMATTER_RE,
     iter_instruction_files,
     iter_md,
+    iter_md_with_rel,
     okignore_patterns,
     okignored,
     rel_posix,
@@ -339,7 +340,7 @@ def _undated_claims(body: str, first_line: int) -> list[dict[str, Any]]:
     return claims
 
 
-def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None = None) -> dict[str, Any]:
+def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None = None, rel: str | None = None) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8", errors="replace")
     frontmatter, body = split_frontmatter(text)
     # A second `---` block right after the first means a writer prepended a
@@ -378,6 +379,9 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
     relative = rel_posix(path, vault)
     if relative is None:
         relative = path.relative_to(vault).as_posix()
+
+    if rel is not None:
+        relative = rel
     relative_parts = relative.split("/")
     dated_page = relative_parts[0] == "journal" or bool(_DATED_STEM_RE.match(path.stem))
     undated = (
@@ -493,13 +497,13 @@ def lint_vault(
         else TRUST_REQUIRED_FRONTMATTER
     )
     archived = archived_names(vault)
-    pages = [_parse_page(path, vault, archived) for path in iter_md(vault, SKIP_DIRS)]
+    pages = [_parse_page(path, vault, archived, rel) for path, rel in iter_md_with_rel(vault, SKIP_DIRS)]
     # A large folder index is split into `<folder>/_index/` files, which no page
     # scan visits: they are link targets, and their links count as incoming.
     splits = [_parse_page(path, vault) for path in sorted(vault.glob("*/_index/*.md"))]
     page_index = PageIndex(
         [page["path"] for page in pages + splits]
-        + [path.relative_to(vault).as_posix() for path in iter_instruction_files(vault, SKIP_DIRS)]
+        + [rel for _path, rel in iter_instruction_files(vault, SKIP_DIRS)]
     )
     # `_raw/` notes are not linted — a rough capture by design — but `query`
     # returns them and agents read them as evidence, so a distilled page citing

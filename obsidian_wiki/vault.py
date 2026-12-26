@@ -149,7 +149,7 @@ def _walk_md(vault: Path, prune: Callable[[str], bool] | None = None) -> Iterabl
                 yield Path(root) / name
 
 
-def iter_instruction_files(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[Path]:
+def iter_instruction_files(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) -> list[tuple[Path, str]]:
     """The agent-instruction files `iter_md` leaves out. Not pages, but real
     files a `[[CLAUDE]]` link opens, so link checks must still find them."""
     kept = []
@@ -158,7 +158,7 @@ def iter_instruction_files(vault: Path, skip_dirs: Iterable[str] = SKIP_DIRS) ->
         if rel is None:
             continue
         if is_instruction_file(rel) and not skipped_dir(rel, skip_dirs):
-            kept.append(path)
+            kept.append((path, rel))
     return sorted(kept)
 
 
