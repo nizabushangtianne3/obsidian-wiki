@@ -156,7 +156,7 @@ bash setup.sh
 6. **GitHub 同步**（可选）——见[配置 → 把 vault 同步到 GitHub](configuration.md#syncing-your-vault-to-github)（英文）
 7. **时区**（可选）——`--timezone America/Detroit`，或对新 vault 回答一次性的提示；之后 wiki 写的每个时间戳都带那个时区。见[记忆表面 → 时间戳](memory.md#timestamps-and-the-vaults-timezone)（英文）
 
-Windows 上 `zoneinfo` 可能找不到 IANA 时区，因为运行时缺 `tzdata` 包。如果 setup 拒绝 `Asia/Shanghai` 这类合法时区，在安装 CLI 的同一个 Python 环境里运行 `pip install tzdata`，然后重试。
+Windows 的 Python 运行时没有 IANA 时区数据库，`zoneinfo` 需要 `tzdata` 包。pip 包已把它声明为 Windows 专属依赖，正常的 `pip` / `uv` / `pipx` 安装会自动带上；只有用 `--no-deps` 装出的环境才会缺它。若 setup 此时以「no time-zone database is available」拒绝 `Asia/Shanghai` 这类合法时区，在安装 CLI 的同一个 Python 环境里运行 `pip install tzdata`，然后重试。
 
 `obsidian-wiki setup` 和 `setup.sh` 共用同一实现，所以 pip 安装和源码安装结果完全相同。
 

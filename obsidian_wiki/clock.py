@@ -23,7 +23,9 @@ frontmatter, so the key survives every regeneration.
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import zoneinfo
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
@@ -40,6 +42,17 @@ class TimezoneError(ValueError):
     """``timezone:`` names a zone this Python cannot resolve."""
 
 
+def _tz_database_available() -> bool:
+    """Whether this Python can resolve any IANA name at all.
+
+    Unix reads the system database through `TZPATH`; Windows has none, so
+    there `zoneinfo` only works through the `tzdata` package. A missing
+    database raises the same `ZoneInfoNotFoundError` as a misspelled name,
+    and telling a user their valid zone is "unknown" sends them nowhere.
+    """
+    return bool(zoneinfo.TZPATH) or importlib.util.find_spec("tzdata") is not None
+
+
 def parse_timezone(name: str) -> Optional[tzinfo]:
     """IANA name → tzinfo. Empty or ``UTC`` → ``None``, meaning the default.
 
@@ -52,6 +65,11 @@ def parse_timezone(name: str) -> Optional[tzinfo]:
     try:
         return ZoneInfo(value)
     except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        if isinstance(exc, ZoneInfoNotFoundError) and not _tz_database_available():
+            raise TimezoneError(
+                f"no time-zone database is available to this Python, so {value!r} cannot be resolved: "
+                "Windows ships none; install the tzdata package (pip install tzdata)"
+            ) from exc
         raise TimezoneError(
             f"unknown timezone {value!r} in index.md; use an IANA name such as America/Detroit"
         ) from exc

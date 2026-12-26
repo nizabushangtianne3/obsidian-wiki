@@ -9,12 +9,13 @@ writing UTC; and the docs name the knob.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 
@@ -22,6 +23,22 @@ from obsidian_wiki import clock
 from obsidian_wiki import memory as mem
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _isolated_env(home: Path) -> dict[str, str]:
+    """A shell with nothing of the user's in it, except what Windows Python needs.
+
+    `APPDATA` is where a per-user `pip install` puts its site-packages, and on
+    Windows that is the only place `zoneinfo` gets a zone database (`tzdata`;
+    the OS ships none). Dropping it hid the package from the subprocess, so a
+    valid `--timezone America/Detroit` failed as "unknown timezone".
+    """
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT)}
+    if sys.platform == "win32" and "APPDATA" in os.environ:
+        env["APPDATA"] = os.environ["APPDATA"]
+    return env
+
+
 DETROIT = ZoneInfo("America/Detroit")
 Z_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 OFFSET_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$")
@@ -79,6 +96,22 @@ class TestParse:
         with pytest.raises(clock.TimezoneError, match="Mars/Olympus"):
             clock.parse_timezone("Mars/Olympus")
         assert issubclass(clock.TimezoneError, ValueError)
+
+    def test_a_missing_zone_database_is_not_called_an_unknown_name(self, monkeypatch) -> None:
+        # Windows without the tzdata package: ZoneInfo raises the same
+        # ZoneInfoNotFoundError it does for a misspelled name.
+        def no_database(name: str):
+            raise ZoneInfoNotFoundError(name)
+
+        monkeypatch.setattr(clock, "ZoneInfo", no_database)
+        monkeypatch.setattr(clock, "_tz_database_available", lambda: False)
+        with pytest.raises(clock.TimezoneError, match="no time-zone database") as caught:
+            clock.parse_timezone("America/Detroit")
+        assert "America/Detroit" in str(caught.value) and "tzdata" in str(caught.value)
+        # The same failure on a Python that does have a database is the name.
+        monkeypatch.setattr(clock, "_tz_database_available", lambda: True)
+        with pytest.raises(clock.TimezoneError, match="unknown timezone 'America/Detroit'"):
+            clock.parse_timezone("America/Detroit")
 
 
 class TestStamp:
@@ -321,7 +354,7 @@ class TestSetup:
     def test_setup_cli_records_the_zone(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         home.mkdir()
-        env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT)}
+        env = _isolated_env(home)
         vault = tmp_path / "brain"
         proc = subprocess.run(
             [sys.executable, "-m", "obsidian_wiki.cli", "setup", "--vault", str(vault),
@@ -342,7 +375,7 @@ class TestSetup:
     def test_setup_cli_refuses_a_bad_zone_before_touching_anything(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         home.mkdir()
-        env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT)}
+        env = _isolated_env(home)
         vault = tmp_path / "brain"
         proc = subprocess.run(
             [sys.executable, "-m", "obsidian_wiki.cli", "setup", "--vault", str(vault),
