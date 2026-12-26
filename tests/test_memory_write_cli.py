@@ -172,3 +172,20 @@ def test_write_refuses_when_page_writer_is_bound_to_another_vault(
     assert "refused" in err and str(bound) in err
     assert not (bound / "concepts" / "misplaced.md").exists()
     assert not (second / "concepts" / "misplaced.md").exists()
+
+
+def test_two_titles_that_shorten_to_one_name_keep_their_own_page(tmp_path: Path) -> None:
+    """`C++` and `C#` both slug to `c`; the CLI writer must give the second
+    title its own digest-named page, like the client and server do."""
+    vault = _vault(tmp_path)
+    first = run_cli(vault, "memory", "write", "--vault", str(vault),
+                    "--title", "C++", "--category", "concepts", "--content", "body one")
+    second = run_cli(vault, "memory", "write", "--vault", str(vault),
+                     "--title", "C#", "--category", "concepts", "--content", "body two")
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    assert "wrote concepts/c.md" in first.stdout, first.stdout
+    wrote = second.stdout.split("wrote ")[1].split()[0]
+    assert wrote.startswith("concepts/c-") and wrote != "concepts/c.md", second.stdout
+    assert (vault / "concepts" / "c.md").read_text(encoding="utf-8").endswith("body one\n")
+    assert (vault / wrote).read_text(encoding="utf-8").endswith("body two\n")
