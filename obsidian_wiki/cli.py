@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import codecs
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -518,16 +519,19 @@ def bundled_skills_digest() -> str:
     every agent copy a release behind the code. Order-independent and limited to
     real files, so a stray `__pycache__` does not force a refresh.
     """
-    import hashlib
-
     root = skills_dir()
     digest = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-            continue
-        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+    files = []
+    for directory, _dirs, names in os.walk(root):
+        for name in names:
+            path = Path(directory) / name
+            if "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            files.append((path.relative_to(root).as_posix().encode("utf-8"), path.read_bytes()))
+    for relative_bytes, data in sorted(files):
+        digest.update(relative_bytes)
         digest.update(b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        digest.update(data)
     return digest.hexdigest()[:32]
 
 

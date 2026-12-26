@@ -56,6 +56,11 @@ message.
 - **CLI startup** defers imports used only by install, doctor and Hermes.
   `import obsidian_wiki.cli` drops from 35.1 ms to 33.6 ms and
   `build_parser` from 63.1 ms to 58.0 ms on warm Windows runs.
+- **Cheap correctness fast paths.** `strip_code` skips fence scanning when a
+  page has neither a backtick nor `~~~`; `archive_wikilink_relpath` rejects
+  non-archive links before allocating snapshot forms. `bundled_skills_digest`
+  walks once with `os.walk` instead of `rglob` and hashes each file's bytes
+  directly, dropping the warm digest from 18.8 ms to 14.7 ms on Windows.
 
 ## Reproducing
 

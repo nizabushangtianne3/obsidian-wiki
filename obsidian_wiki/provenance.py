@@ -183,6 +183,10 @@ def archive_wikilink_relpath(_vault: Path, inner: str) -> str | None:
     Does not require the file to exist. Returns None when the inner is not
     under `_raw/_archived/`.
     """
+    # Every archive-shaped link contains that path, including the markdown and
+    # snapshot forms below. Reject the common case before those allocations.
+    if "_raw/_archived/" not in inner and "_raw\\_archived\\" not in inner:
+        return None
     value = unwrap_snapshot_value(inner)
     if not value:
         return None
