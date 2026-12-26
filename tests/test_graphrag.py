@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from obsidian_wiki import graphrag as g
 from obsidian_wiki.graphrag import (
     _score,
     build_index,
@@ -208,6 +209,22 @@ class TestRankCandidates:
         idx = build_index(simple_vault)
         result = rank_candidates(idx, ["deep-learning"], top_n=1)
         assert len(result) <= 1
+
+    def test_ranks_with_one_scoring_pass_per_page(self, simple_vault, monkeypatch):
+        # The result set is unchanged by the single-pass refactor, so result
+        # assertions cannot see it: guard the mechanism instead — every page
+        # must be scored exactly once per ranking.
+        idx = build_index(simple_vault)
+        calls = []
+        real = g._score_parts
+
+        def spy(slug, entry, terms):
+            calls.append(slug)
+            return real(slug, entry, terms)
+
+        monkeypatch.setattr(g, "_score_parts", spy)
+        rank_candidates(idx, ["deep-learning", "transformer"])
+        assert len(calls) == len(idx), f"expected one pass per page, got {len(calls)}"
 
 
 # ---------------------------------------------------------------------------

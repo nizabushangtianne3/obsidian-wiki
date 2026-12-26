@@ -32,6 +32,13 @@ message.
   core sync (`58 ms` to `28 ms`) and the `Memory.sync` wrapper (`63 ms` to
   `36 ms`); spy guards in the three test suites pin the scan count to one.
 
+- **One score per candidate.** `rank_candidates` scored every page with
+  `_score_detail` and then matched every page again with `_matched_terms` —
+  two passes over the same fields, with each term's pattern compiled twice.
+  Both now come from the one scoring pass; the two matchers were verified to
+  agree term-for-term across the real vault over six queries. Ranking 472
+  pages 100 times went from `5.8 ms` to `3.1 ms`.
+
 - **One read per page, no `relative_to` in hot walks.** `iter_md_with_rel` and
   `graph_analysis.iter_page_entries` hand back the vault-relative path the walk
   already knows. `PurePath.relative_to` is a parse, and hot paths paid it two
