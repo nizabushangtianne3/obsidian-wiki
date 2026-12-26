@@ -58,6 +58,12 @@ MCP_SERVER_NAME = "wiki-memory"
 ACTIVATION_FILENAME = "obsidian-wiki-plugin-activation.json"
 # The module started detached to finish an upgrade a running Codex kept back.
 WAITER_MODULE = "obsidian_wiki.codex_plugin_waiter"
+# Windows starts the waiter inside the job of the Codex that scheduled it, and
+# a job goes down with its last handle: without this flag the waiter died with
+# that Codex (12-23 19:31, one second after it quit), at the very moment it
+# existed for, and the staged render then waited for nobody. A job that forbids
+# breakaway answers ERROR_ACCESS_DENIED (5); the spawn retries without it.
+WAITER_BREAKAWAY = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
 # How long that process waits for Codex to quit before it gives up.
 WAITER_TIMEOUT = 7 * 24 * 3600
 # What `codex plugin add` says when a process holds the installed copy.
@@ -1077,6 +1083,13 @@ def doctor_checks(codex_home: Optional[Path] = None, vault: Optional[Path] = Non
     problems += [f"the last {name} run failed: {error}" for name, error in failed]
     if failed:
         hints.append("run: obsidian-wiki codex-hooks status")
+    lost = state.get("activation") or {}
+    if lost.get("state") == "lost":
+        problems.append(f"the deferred activation of v{lost.get('version', '')} has no waiter: "
+                        "it died with the Codex that scheduled it, so the staged render never "
+                        "activates by itself")
+        hints.append("re-armed at the next session start, or run: obsidian-wiki codex-plugin install "
+                     "--vault <path> --trust-hooks --when-codex-exits")
 
     entry = str(running.get("entry") or "")
     if problems:
@@ -1212,6 +1225,7 @@ def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
         "running": "a Codex is open; activating a new copy under it would leave every plugin hook "
                    "in it failing until it restarts",
         "pinned": "a running Codex still uses the installed copy",
+        "revived": "the waiter that was to activate it died with the Codex that scheduled it",
     }.get(why, why)
     record = activation_state(home)
     if record and record.get("state") in ("waiting", "installing") and record.get("version") == version:
@@ -1230,12 +1244,17 @@ def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
     log = state.with_suffix(".log")
     interpreter = package_python()
     with log.open("a", encoding="utf-8") as sink:
+        command = [interpreter, "-m", WAITER_MODULE, str(state)]
+        options = dict(stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                       cwd=tempfile.gettempdir(), env={**os.environ, PYTHON_ENV: interpreter},
+                       close_fds=True)
         try:
-            process = subprocess.Popen(
-                [interpreter, "-m", WAITER_MODULE, str(state)], stdin=subprocess.DEVNULL,
-                stdout=sink, stderr=subprocess.STDOUT, cwd=tempfile.gettempdir(),
-                env={**os.environ, PYTHON_ENV: interpreter},
-                creationflags=no_window_flags(), close_fds=True)
+            try:
+                process = subprocess.Popen(command, creationflags=no_window_flags() | WAITER_BREAKAWAY, **options)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 5:  # only a job that forbids breakaway
+                    raise
+                process = subprocess.Popen(command, creationflags=no_window_flags(), **options)
         except OSError as exc:
             _settle_schedule(home, f"the waiter could not be started: {exc}")
             return {"status": "manual", "commands": [],
@@ -1246,6 +1265,27 @@ def _spawn_waiter(home: Path, version: str, *, vault: str, replace_loose: bool,
     return {"status": "deferred", "commands": [], "pid": process.pid,
             "state": str(state), "log": str(log), "why": why,
             "detail": f"{detail}; the activation runs by itself once Codex has completely quit"}
+
+
+def revive_lost_waiter(codex_home: Optional[Path] = None) -> Optional[dict]:
+    """Start a new waiter for a deferred activation whose own waiter died.
+
+    ``activation_state`` calls that schedule ``lost``. Nothing else ever looked
+    at it: from 12-23 to 12-26 a staged render sat there because the one process
+    meant to activate it had gone down with the Codex that scheduled it, and
+    only ``codex-plugin status`` said so. The SessionStart hook runs this in
+    every new Codex, so the next session gives the schedule a waiter of its own
+    — one that then waits out that Codex. ``None`` when there is nothing to revive.
+    """
+    record = activation_state(codex_home)
+    if not record or record.get("state") != "lost":
+        return None
+    version = str(record.get("version") or "")
+    if not version:
+        return None
+    return _spawn_waiter(_home(codex_home), version, vault=str(record.get("vault") or ""),
+                         replace_loose=bool(record.get("replace_loose", True)),
+                         trust_hooks=bool(record.get("trust_hooks", False)), why="revived")
 
 
 def _register(home: Path, version: str = "") -> dict:

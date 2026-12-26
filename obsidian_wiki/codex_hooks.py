@@ -1893,6 +1893,24 @@ def _sync_worker(vault: Path) -> None:
     _record_outcome("Stop", SYNC, vault, "synced")
 
 
+def _revive_deferred_activation() -> None:
+    """Give a deferred plugin activation a waiter again when its own died.
+
+    `codex-plugin status` calls that schedule `lost`: the waiter lived in the
+    job of the Codex that scheduled it and went down with it, so the staged
+    render had nobody left to activate it. This hook runs in every new Codex,
+    which makes it the one place that can start a waiter again — one that then
+    waits out this Codex. A schedule that is fine, or absent, costs one JSON
+    read; whatever goes wrong here must not cost the session its recap.
+    """
+    try:
+        from obsidian_wiki import codex_plugin  # a literal import: it imports this module
+
+        codex_plugin.revive_lost_waiter(codex_home())
+    except Exception:
+        pass
+
+
 def run(argv: list[str], *, stdin=None, stdout=None) -> int:
     """Protocol entry point. Fail closed for output, open for the session."""
     import argparse
@@ -1916,6 +1934,8 @@ def run(argv: list[str], *, stdin=None, stdout=None) -> int:
         if args.event == "sync-worker":
             _sync_worker(vault)
             return 0
+        if args.event == "SessionStart":
+            _revive_deferred_activation()
         disabled_by = {
             "SessionStart": "WIKI_SESSION_RECAP",
             "UserPromptSubmit": "WIKI_PROMPT_RECALL",

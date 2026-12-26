@@ -26,12 +26,14 @@ _NO_MCP_SERVER = {"pids": [], "started": {}, "package_written": None, "stale": F
 @pytest.fixture(autouse=True)
 def no_codex_running(monkeypatch: pytest.MonkeyPatch) -> None:
     """`codex-hooks status` asks whether the open Codex can run the plugin's
-    hooks and whether its MCP server predates the installed package; the suite
-    must not see the machine it runs on."""
+    hooks and whether its MCP server predates the installed package, and a
+    SessionStart revives a deferred activation the machine may have lost; the
+    suite must not see the machine it runs on."""
     from obsidian_wiki import codex_plugin
 
     monkeypatch.setattr(codex_plugin, "codex_processes", lambda: [])
     monkeypatch.setattr(codex_plugin, "stale_mcp", lambda *_args, **_kwargs: dict(_NO_MCP_SERVER))
+    monkeypatch.setattr(codex_plugin, "revive_lost_waiter", lambda *_args, **_kwargs: None)
 
 
 @pytest.fixture(autouse=True)
@@ -186,6 +188,37 @@ def test_session_recap_uses_existing_memory_api(monkeypatch: pytest.MonkeyPatch,
     code, output = _invoke("SessionStart", {}, vault)
     assert code == 0
     assert output["hookSpecificOutput"]["additionalContext"] == "# Vault memory\nhello"
+
+
+def test_session_start_revives_a_deferred_activation_whose_waiter_died(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The waiter of a deferred plugin activation lives in the job of the Codex
+    that scheduled it and goes down with it; each new Codex's SessionStart is
+    where the schedule gets one again. Whatever goes wrong there must not cost
+    the session its recap, and no other event asks."""
+    from obsidian_wiki import codex_plugin
+
+    vault = _vault(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+    recap = lambda _: type("M", (), {"recap": lambda self, **kwargs: "# Vault memory\nhello\n"})()  # noqa: E731
+    monkeypatch.setattr(ch, "_memory", recap)
+    asked = []
+    monkeypatch.setattr(codex_plugin, "revive_lost_waiter", lambda home=None: asked.append(home))
+    code, output = _invoke("SessionStart", {}, vault)
+    assert code == 0 and output["hookSpecificOutput"]["additionalContext"] == "# Vault memory\nhello"
+    assert asked == [ch.codex_home()]
+
+    def exploding(home=None):
+        raise RuntimeError("the record is unreadable")
+
+    monkeypatch.setattr(codex_plugin, "revive_lost_waiter", exploding)
+    code, output = _invoke("SessionStart", {}, vault)
+    assert code == 0 and output["hookSpecificOutput"]["additionalContext"] == "# Vault memory\nhello"
+
+    asked.clear()
+    monkeypatch.setattr(codex_plugin, "revive_lost_waiter", lambda home=None: asked.append(home))
+    monkeypatch.setattr(ch, "_prompt", lambda _payload, _vault: None)
+    assert _invoke("UserPromptSubmit", {"prompt": "x"}, vault)[0] == 0
+    assert asked == []
 
 
 def test_prompt_includes_raw_and_fallback_and_never_invents_a_page(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

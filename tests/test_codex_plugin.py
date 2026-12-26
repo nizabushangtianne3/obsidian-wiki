@@ -1014,7 +1014,7 @@ def test_spawn_waiter_starts_the_package_interpreter_without_a_window_or_a_pin(h
     assert deferred["status"] == "deferred" and deferred["pid"] == 4242
     assert launched["command"][1:] == ["-m", cp.WAITER_MODULE, str(cp.activation_path(home))]
     assert launched["command"][0] == cp.package_python()
-    assert launched["creationflags"] == cp.no_window_flags()
+    assert launched["creationflags"] == cp.no_window_flags() | cp.WAITER_BREAKAWAY
     assert launched["stdin"] == cp.subprocess.DEVNULL and launched["stderr"] == cp.subprocess.STDOUT
     assert not Path(launched["cwd"]).is_relative_to(cp.marketplace_root(home))
     assert launched["env"][cp.PYTHON_ENV] == cp.package_python()
@@ -1028,6 +1028,71 @@ def test_spawn_waiter_starts_the_package_interpreter_without_a_window_or_a_pin(h
     cp._write_json(cp.activation_path(home), record)
     again = cp._spawn_waiter(home, "1+render.abc", vault="/tmp/vault", replace_loose=False, trust_hooks=True)
     assert again["status"] == "deferred" and again["pid"] == os.getpid() and "already scheduled" in again["detail"]
+
+
+def test_spawn_waiter_leaves_the_scheduling_codex_job_when_windows_allows_it(home: Path, monkeypatch) -> None:
+    """The waiter must outlive the Codex that scheduled it. On Windows that Codex
+    tears down its job — and the waiter with it — the moment it quits (12-23
+    19:31); the breakaway flag is what takes the waiter out of the job. A job
+    that forbids it answers error 5, and the waiter then starts as before."""
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    attempts = []
+
+    class Process:
+        pid = 4242
+
+    def popen(command, **kwargs):
+        attempts.append(kwargs["creationflags"])
+        if len(attempts) == 1:
+            denied = PermissionError(13, "Access is denied")
+            denied.winerror = 5
+            raise denied
+        return Process()
+
+    monkeypatch.setattr(cp, "WAITER_BREAKAWAY", 0x0100_0000)
+    monkeypatch.setattr(cp.subprocess, "Popen", popen)
+    deferred = cp._spawn_waiter(home, "1+render.abc", vault="", replace_loose=True, trust_hooks=False)
+    assert deferred["status"] == "deferred" and deferred["pid"] == 4242
+    assert attempts == [cp.no_window_flags() | 0x0100_0000, cp.no_window_flags()]
+    # Any other failure to start the waiter is reported, not retried.
+    def broken(command, **kwargs):
+        raise OSError("python is gone")
+
+    monkeypatch.setattr(cp.subprocess, "Popen", broken)
+    cp._write_json(cp.activation_path(home), {"state": "done"})
+    outcome = cp._spawn_waiter(home, "1+render.abc", vault="", replace_loose=True, trust_hooks=False)
+    assert outcome["status"] == "manual" and "python is gone" in outcome["detail"]
+
+
+def test_revive_lost_waiter_starts_a_waiter_for_a_dead_one(home: Path, monkeypatch) -> None:
+    """12-23 to 12-26: the waiter died with the Codex that scheduled it and the
+    staged render waited for nobody. The SessionStart hook asks for a new one,
+    with the schedule's own vault and trust flags."""
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    home.mkdir(parents=True)
+    launched = []
+
+    class Process:
+        pid = 5151
+
+    monkeypatch.setattr(cp.subprocess, "Popen",
+                        lambda command, **_kwargs: launched.append(command) or Process())
+    lost = {"state": "lost", "pid": 4242, "version": "1+render.next", "codex_home": str(home),
+            "vault": "/tmp/vault", "replace_loose": False, "trust_hooks": True}
+    monkeypatch.setattr(cp, "activation_state", lambda _home=None: lost)
+    revived = cp.revive_lost_waiter(home)
+    assert revived["status"] == "deferred" and revived["pid"] == 5151 and revived["why"] == "revived"
+    assert "died with the Codex that scheduled it" in revived["detail"]
+    record = json.loads(cp.activation_path(home).read_text(encoding="utf-8"))
+    assert record["state"] == "waiting" and record["version"] == "1+render.next"
+    assert record["vault"] == "/tmp/vault" and record["replace_loose"] is False and record["trust_hooks"] is True
+    # A living schedule, a finished one, none at all, or one without a version starts nothing.
+    for quiet in ({"state": "waiting", "pid": 4242, "version": "1+render.next"}, {"state": "done"}, None,
+                  {"state": "lost", "version": ""}):
+        monkeypatch.setattr(cp, "activation_state", lambda _home=None, record=quiet: record)
+        assert cp.revive_lost_waiter(home) is None
+    assert len(launched) == 1
 
 
 def test_spawn_waiter_reports_a_waiter_it_could_not_start(home: Path, monkeypatch) -> None:
@@ -1325,6 +1390,22 @@ def test_doctor_names_a_deferred_activation_without_calling_it_a_fault(home: Pat
 
     assert plugin["status"] == "pass"
     assert "v0.1+render.next activates once Codex has completely quit (codex pid 6820)" in plugin["detail"]
+
+
+def test_doctor_warns_when_a_deferred_activation_has_no_waiter(home: Path, fake_install, monkeypatch) -> None:
+    """`lost`: the waiter died with the Codex that scheduled it. For three days
+    the staged render sat there while doctor passed."""
+    _install(home)
+    _enabled(home)
+    _quiet(monkeypatch, _running(), _server(),
+           pending={"state": "lost", "version": "0.1+render.next", "pid": 4242})
+
+    plugin, server = cp.doctor_checks(home, vault=None)
+
+    assert plugin["status"] == "warn"
+    assert "the deferred activation of v0.1+render.next has no waiter" in plugin["detail"]
+    assert "codex-plugin install --vault <path> --trust-hooks --when-codex-exits" in plugin["hint"]
+    assert server["status"] == "pass", "one fault is named once"
 
 
 def test_doctor_warns_when_the_open_codex_cannot_run_the_hooks(home: Path, fake_install, monkeypatch) -> None:
