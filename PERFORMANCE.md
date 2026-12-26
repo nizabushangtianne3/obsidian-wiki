@@ -39,6 +39,19 @@ message.
   agree term-for-term across the real vault over six queries. Ranking 472
   pages 100 times went from `5.8 ms` to `3.1 ms`.
 
+- **Lint: one walk, one path parse per page.** `lint_vault` walked the vault
+  twice (`iter_md` + `iter_instruction_files`) and ran `relative_to` on every
+  instruction file and every page again inside `_parse_page`. It now walks
+  once via `iter_md_with_rel` / `iter_instruction_files` (which returns the
+  relative path the walk already computed) and passes that `rel` straight
+  into `_parse_page`. `test_lint.py` 77 cases all pass; `lint_vault` on the
+  real vault is ≈41 ms.
+
+- **Memory scan: one frontmatter split per page.** `scan_pages` ran
+  `split_frontmatter` once for the redirect check and again inside
+  `page_from_path`. It now splits once and passes the result through. All 154
+  memory tests pass; `sync_memory` on the real vault is ≈47 ms.
+
 - **One read per page, no `relative_to` in hot walks.** `iter_md_with_rel` and
   `graph_analysis.iter_page_entries` hand back the vault-relative path the walk
   already knows. `PurePath.relative_to` is a parse, and hot paths paid it two
