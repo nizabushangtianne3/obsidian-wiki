@@ -181,6 +181,10 @@ def iter_raw_pages(vault: Path) -> list[Path]:
     links are not part of the knowledge graph. A search that wants the
     original detail (`query --include-raw`) walks it explicitly.
     """
+    return [path for path, _rel in _raw_entries(vault)]
+
+
+def _raw_entries(vault: Path) -> list[tuple[Path, str]]:
     root = vault / RAW_DIR
     if not root.is_dir():
         return []
@@ -191,12 +195,21 @@ def iter_raw_pages(vault: Path) -> list[Path]:
     skip = SKIP_DIRS - {RAW_DIR}
     kept = []
     for path in iter_md_under(vault, root):
-        rel = rel_posix(path, root)
+        rel = rel_posix(path, vault)
         if rel is None:
-            rel = path.relative_to(root)
+            rel = path.relative_to(vault)
         if not skipped_dir(rel, skip):
-            kept.append(path)
+            kept.append((path, rel))
     return kept
+
+
+def iter_raw_pages_with_rel(vault: Path) -> list[tuple[Path, str]]:
+    """Every `.md` note under `<vault>/_raw/`, the ingest staging area.
+
+    Returns ``(path, vault-relative POSIX path)`` pairs so callers that need
+    both do not pay for a second path parse per note.
+    """
+    return _raw_entries(vault)
 
 def parse_vault_graph(vault: Path) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Parse all .md pages and return (outgoing_edges, page_tags).

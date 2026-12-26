@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
-from obsidian_wiki.graph_analysis import iter_raw_pages  # noqa: E402
+from obsidian_wiki.graph_analysis import iter_raw_pages, iter_raw_pages_with_rel  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
     body_fingerprint,
@@ -290,7 +290,7 @@ def load_raw_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord
     if not vault.is_dir():
         raise ContextError("vault_not_found", f"vault not found: {vault}")
     pages = []
-    for path in iter_raw_pages(vault):
+    for path, rel in iter_raw_pages_with_rel(vault):
         if path.name in SKIP_FILES:
             continue
         try:
@@ -300,7 +300,7 @@ def load_raw_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord
         split = split_frontmatter(text)
         if REDIRECTS_TO_RE.search(split[0]):
             continue
-        page = _page_from_path(path, vault, text, rel_posix(path, vault), split, raw=True)
+        page = _page_from_path(path, vault, text, rel, split, raw=True)
         if public_only and BLOCKED_PUBLIC_TAGS.intersection(page.tags):
             continue
         pages.append(page)
