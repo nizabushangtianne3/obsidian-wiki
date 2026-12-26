@@ -169,8 +169,8 @@ For local-only config, copy `.env.example` to `.env` and set `OBSIDIAN_VAULT_PAT
    - `~/.agents/skills/` — OpenCode, Aider, Factory Droid, Pi, and other `AGENTS.md`-aware agents
 4. **Project-local symlinks** — `.claude/skills/`, `.cursor/skills/`, `.windsurf/skills/`, `.agents/skills/`, `.kiro/skills/`
 5. **Always-on rule files** — `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, `.hermes.md`, `.cursor/rules/…`, `.windsurf/rules/…`, `.kiro/steering/…`, `.agent/rules/…`, `.agent/workflows/…`, `.github/copilot-instructions.md`
-6. **GitHub sync** (optional) — see [Configuration → Syncing your vault to GitHub](configuration.md#syncing-your-vault-to-github)
-7. **Timezone** (optional) — `--timezone America/Detroit`, or answer the one-time prompt for a new vault; every stamp the wiki writes then carries that zone. See [Memory Surface → Timestamps](memory.md#timestamps-and-the-vaults-timezone)
+6. **GitHub sync** (optional) — see [Configuration: Syncing your vault to GitHub](configuration.md#syncing-your-vault-to-github)
+7. **Timezone** (optional) — `--timezone America/Detroit`, or answer the one-time prompt for a new vault; every stamp the wiki writes then carries that zone. See [Memory Surface: Timestamps](memory.md#timestamps-and-the-vaults-timezone)
 
 On Windows the Python runtime ships no IANA zone database, so `zoneinfo` needs the `tzdata` package. The pip package declares it for Windows, so a normal `pip` / `uv` / `pipx` install carries it along; only an environment installed with `--no-deps` lacks it. If setup then rejects a valid zone such as `Asia/Shanghai` with "no time-zone database is available", run `pip install tzdata` in the same Python environment used to install the CLI, then retry.
 
@@ -225,7 +225,7 @@ Browse the full skill list at [skills.sh/ar9av/obsidian-wiki](https://skills.sh/
 
 ## Open in Obsidian
 
-Open your vault directory in Obsidian (File → Open Vault). The wiki pages, wikilinks, and graph view all work natively. Nothing about the vault is proprietary — it's markdown files with YAML frontmatter.
+Open your vault directory in Obsidian (File > Open Vault). The wiki pages, wikilinks, and graph view all work natively. Nothing about the vault is proprietary — it's markdown files with YAML frontmatter.
 
 ## Multiple vaults
 
@@ -271,10 +271,10 @@ obsidian-wiki hooks install    # wire them up later if you skipped
 obsidian-wiki codex-hooks status   # Codex equivalent; four handlers
 ```
 
-To get the same four handlers, every bundled skill, and the `wiki-memory` server as **one Codex plugin** — installed from a local marketplace, removed again with a single `codex plugin remove` — run `obsidian-wiki codex-plugin install --vault /path/to/brain --trust-hooks` instead of `setup --hooks-agent codex`. `codex-plugin status` says which copy the open Codex runs, whether a newer render is waiting for Codex to quit, and whether the hooks can run there; see [CLI → Codex plugin](cli.md#codex-plugin-everything-in-one-unit).
+To get the same four handlers, every bundled skill, and the `wiki-memory` server as **one Codex plugin** — installed from a local marketplace, removed again with a single `codex plugin remove` — run `obsidian-wiki codex-plugin install --vault /path/to/brain --trust-hooks` instead of `setup --hooks-agent codex`. `codex-plugin status` says which copy the open Codex runs, whether a newer render is waiting for Codex to quit, and whether the hooks can run there; see [CLI: Codex plugin](cli.md#codex-plugin-everything-in-one-unit).
 
-Without the hooks the vault, the CLI, and the MCP tools all still work — but nothing is injected when a session starts. `doctor` reports it either way. See [Memory Surface → Session lifecycle](memory.md#session-lifecycle).
+Without the hooks the vault, the CLI, and the MCP tools all still work — but nothing is injected when a session starts. `doctor` reports it either way. See [Memory Surface: Session lifecycle](memory.md#session-lifecycle).
 
 ## Agent rules
 
-`obsidian-wiki setup` also adds a marked block of rules to your agents' global instruction files, so every agent looks in the wiki first and saves finished work without being asked. It prints each file it changed. Pass `--no-rules` to skip them, or undo them with `obsidian-wiki rules remove`. Which file each agent gets: [CLI → Agent rules](cli.md#agent-rules).
+`obsidian-wiki setup` also adds a marked block of rules to your agents' global instruction files, so every agent looks in the wiki first and saves finished work without being asked. It prints each file it changed. Pass `--no-rules` to skip them, or undo them with `obsidian-wiki rules remove`. Which file each agent gets: [CLI: Agent rules](cli.md#agent-rules).
