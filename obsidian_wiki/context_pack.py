@@ -340,6 +340,9 @@ def _terms(topic: str) -> tuple[str, ...]:
 @functools.lru_cache(maxsize=1024)
 def _term_re(term: str) -> re.Pattern[str]:
     """Match a term only at a word start: "host" finds "hosting", "rent" skips "current"."""
+@functools.lru_cache(maxsize=None)
+def _term_re(term: str) -> re.Pattern[str]:
+    """Match a term only at a word start: "host" finds "hosting", "rent" skips "current"."""
     boundary = "" if _is_cjk(term[0]) else r"(?<!\w)"
     return re.compile(boundary + re.escape(term))
 

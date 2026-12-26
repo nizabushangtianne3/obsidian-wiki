@@ -51,6 +51,10 @@ message.
   `rel` the walk already computed instead of re-running `rel_posix`; the
   page's first line number is counted once from the already-read text. All
   77 lint tests pass.
+- **Ranking: one compiled pattern per term.** `_term_re` is `lru_cache`d, so
+  `_idf` and `_topic_score` no longer recompile the same term pattern per
+  page; a `budget cache packing` run over the demo vault serves 1161 pattern
+  lookups from cache with only 3 compiles. All 76 context-pack tests pass.
 
 - **Memory scan: one frontmatter split per page.** `scan_pages` ran
   `split_frontmatter` once for the redirect check and again inside
