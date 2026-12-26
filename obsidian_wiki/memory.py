@@ -459,11 +459,11 @@ def _contradicts_targets(values: dict) -> tuple:
     return tuple(cleaned)
 
 
-def page_from_path(path: Path, vault: Path, text: str | None = None, rel: str | None = None) -> PageInfo:
+def page_from_path(path: Path, vault: Path, text: str | None = None, rel: str | None = None, split: Optional[tuple[str, str]] = None) -> PageInfo:
     if text is None:
         text = path.read_text(encoding="utf-8", errors="replace")
     rel_path = rel if rel is not None else path.relative_to(vault).as_posix()
-    frontmatter, body = split_frontmatter(text)
+    frontmatter, body = split if split is not None else split_frontmatter(text)
     values = parse_frontmatter(frontmatter)
     tags_raw = values.get("tags", [])
     if isinstance(tags_raw, str):
@@ -504,7 +504,8 @@ def scan_pages(vault: Path) -> list:
         if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
             continue
         try:
-            pages.append(page_from_path(path, vault, text, rel))
+            split = split_frontmatter(text)
+            pages.append(page_from_path(path, vault, text, rel, split))
         except OSError:
             continue
     return pages
