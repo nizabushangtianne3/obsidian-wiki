@@ -332,7 +332,7 @@ def _undated_claims(body: str, first_line: int) -> list[dict[str, Any]]:
             continue
         if dated_level is not None:
             continue
-        prose = _INLINE_CODE_SPAN_RE.sub("", line)
+        prose = _INLINE_CODE_SPAN_RE.sub("", line) if "`" in line else line
         if _DATE_HINT_RE.search(prose):
             continue
         if _UNDATED_CLAIM_RE.search(prose) or _UNDATED_MONEY_RE.search(prose):
@@ -376,18 +376,19 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
             escaped_reason = "serialized tool call"
         elif _PASTED_TOOL_CALL_RE.search(strip_code(body_head[:500])):
             escaped_reason = "serialized tool call"
-    relative = rel_posix(path, vault)
-    if relative is None:
-        relative = path.relative_to(vault).as_posix()
-
     if rel is not None:
         relative = rel
+    else:
+        relative = rel_posix(path, vault)
+        if relative is None:
+            relative = path.relative_to(vault).as_posix()
     relative_parts = relative.split("/")
     dated_page = relative_parts[0] == "journal" or bool(_DATED_STEM_RE.match(path.stem))
+    first_line = text[: len(text) - len(body)].count("\n") + 1
     undated = (
         []
         if dated_page
-        else _undated_claims(body, text[: len(text) - len(body)].count("\n") + 1)
+        else _undated_claims(body, first_line)
     )
     fields = set(_FIELD_RE.findall(frontmatter))
     values = _parse_frontmatter_values(frontmatter)
