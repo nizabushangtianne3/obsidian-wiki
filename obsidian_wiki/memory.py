@@ -501,13 +501,10 @@ def scan_pages(vault: Path) -> list:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if REDIRECTS_TO_RE.search(split_frontmatter(text)[0]):
+        split = split_frontmatter(text)
+        if REDIRECTS_TO_RE.search(split[0]):
             continue
-        try:
-            split = split_frontmatter(text)
-            pages.append(page_from_path(path, vault, text, rel, split))
-        except OSError:
-            continue
+        pages.append(page_from_path(path, vault, text, rel, split))
     return pages
 
 
