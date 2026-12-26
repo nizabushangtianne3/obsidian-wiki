@@ -12,13 +12,12 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
-from obsidian_wiki.graph_analysis import iter_raw_pages, iter_raw_pages_with_rel  # noqa: E402
+from obsidian_wiki.graph_analysis import iter_raw_pages_with_rel  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
     body_fingerprint,
     REDIRECTS_TO_RE,
     iter_md_with_rel,
-    rel_posix,
     split_frontmatter,
 )
 from obsidian_wiki import clock  # noqa: E402
