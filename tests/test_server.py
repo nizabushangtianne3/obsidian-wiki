@@ -2512,7 +2512,7 @@ def test_write_warns_when_the_declared_project_has_no_project_page(client, tmp_p
     assert registered.json()["warnings"] == [], "a case-insensitive match to a registered page is fine"
 
     no_project = client.post("/v1/pages", json={
-        "title": "Plain", "category": "concepts", "content": "No project field at all.",
+        "title": "Plain", "category": "concepts", "content": "No project field at all.", "summary": "No project field.",
     })
     assert no_project.json()["warnings"] == [], "pages without a project: never warn"
 
@@ -2521,8 +2521,8 @@ def test_bulk_write_surfaces_project_warnings_per_page(client, tmp_path):
     """`written[i].warnings` is per page: one misplaced project must not be averaged away."""
     pages = [
         {"title": "A", "category": "_raw", "path": "_raw/a.md",
-         "content": "---\ntitle: A\ncategory: _raw\nproject: ghost-project\n---\nA.\n"},
-        {"title": "B", "category": "_raw", "path": "_raw/b.md", "content": "B body."},
+         "content": "---\ntitle: A\ncategory: _raw\nproject: ghost-project\nsummary: A.\n---\nA.\n"},
+        {"title": "B", "category": "_raw", "path": "_raw/b.md", "content": "B body.", "summary": "B."},
     ]
     response = client.post("/v1/pages/bulk", json=pages)  # the HTTP body is the bare list
     assert response.status_code == 200, response.text
@@ -2552,13 +2552,42 @@ def test_a_complete_document_with_a_partial_header_is_stored_as_sent_and_warns(c
 
     # A generated header is complete, and lint does not read `_raw/`: neither warns.
     generated = client.post("/v1/pages", json={
-        "title": "Plain", "category": "concepts", "content": "No header sent.",
+        "title": "Plain", "category": "concepts", "content": "No header sent.", "summary": "Sent without a header.",
     }).json()
     rough = client.post("/v1/pages", json={
         "title": "Scratch", "category": "_raw", "path": "_raw/scratch.md",
-        "content": "---\ntitle: Scratch\n---\n\nRough capture.\n",
+        "content": "---\ntitle: Scratch\nsummary: Rough capture.\n---\n\nRough capture.\n",
     }).json()
     assert generated["warnings"] == rough["warnings"] == []
+
+
+def test_a_page_with_no_summary_is_written_and_told_it_can_be_found_by_its_title_alone(client, tmp_path):
+    """Search scores title and summary, never the body. A page written with no
+    summary used to pass silently and surface later as lint's `missing_summaries`
+    (or `unsearchable_raw_notes` under `_raw/`); the warning names the finding."""
+    from obsidian_wiki.lint import lint_vault
+
+    page = client.post("/v1/pages", json={"title": "Hook health", "category": "concepts", "content": "Evidence."}).json()
+    note = client.post("/v1/pages", json={
+        "title": "Scratch", "category": "_raw", "path": "_raw/scratch.md",
+        "content": "---\ntitle: Scratch\n---\n\nRough capture.\n",
+    }).json()
+    assert page["warnings"] == [
+        "summary is empty: search scores a page's title and summary, never its body, so this page is found "
+        "by its title words alone (lint reports missing_summaries); send a summary"
+    ]
+    assert note["warnings"] == [
+        "summary is empty: search scores a page's title and summary, never its body, so this page is found "
+        "by its title words alone (lint reports unsearchable_raw_notes); send a summary"
+    ]
+    assert lint_vault(tmp_path)["findings"]["missing_summaries"] == ["concepts/hook-health.md"]
+    assert lint_vault(tmp_path)["findings"]["unsearchable_raw_notes"] == ["_raw/scratch.md"]
+
+    # A summary silences it, and so does a folder lint does not read for summaries.
+    quiet = client.post("/v1/pages", json={
+        "title": "With summary", "category": "concepts", "content": "Evidence.", "summary": "Has one.",
+    }).json()
+    assert quiet["warnings"] == []
 
 
 def test_memory_supersede_refusals_reach_the_agent_as_messages(client, tmp_path):

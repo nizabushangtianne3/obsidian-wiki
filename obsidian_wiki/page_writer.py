@@ -465,7 +465,7 @@ def page_warnings(rel: str, document: str, vault: Path | None = None) -> list[st
     problem while still holding the document. `vault` is the page's vault when
     it is not the one this module is bound to (the Python client's).
     """
-    return _project_warnings(document, vault) + _frontmatter_warnings(rel, document)
+    return _project_warnings(document, vault) + _frontmatter_warnings(rel, document) + _summary_warning(rel, document)
 
 
 def _project_warnings(document: str, vault: Path | None = None) -> list[str]:
@@ -507,6 +507,31 @@ def _frontmatter_warnings(rel: str, document: str) -> list[str]:
     if not missing:
         return []
     return [f"frontmatter names no {', '.join(missing)}; lint will report this page, add them to the header"]
+
+
+def _summary_warning(rel: str, document: str) -> list[str]:
+    """Say when the page can be found by its title words alone.
+
+    Search scores a page's title and summary, never its body, so a page with
+    no summary is invisible to every query that does not use its title. `lint`
+    reports it as `missing_summaries`, or as `unsearchable_raw_notes` for a
+    `_raw/` note that carries frontmatter; said here while the author still
+    holds the document. A note with no frontmatter at all is a rough capture by
+    design and warns nothing, as in lint.
+    """
+    from obsidian_wiki.lint import SKIP_DIRS as LINT_SKIP_DIRS
+
+    front = split_frontmatter(document)[0]
+    if not front:
+        return []
+    in_raw = rel.split("/", 1)[0] == "_raw"
+    if not in_raw and skipped_dir(rel, LINT_SKIP_DIRS):
+        return []
+    if str(parse_frontmatter(front).get("summary") or "").strip():
+        return []
+    finding = "unsearchable_raw_notes" if in_raw else "missing_summaries"
+    return [f"summary is empty: search scores a page's title and summary, never its body, so this page is found "
+            f"by its title words alone (lint reports {finding}); send a summary"]
 
 
 @dataclass

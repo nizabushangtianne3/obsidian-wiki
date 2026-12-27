@@ -521,11 +521,13 @@ class WriteResult(BaseModel):
     warnings: list[str] = Field(
         description=(
             "Non-fatal notes about the page as written; empty on a clean write. The page is on "
-            "disk regardless. Two kinds: the page's `project:` names no page under `projects/`, "
+            "disk regardless. Three kinds: the page's `project:` names no page under `projects/`, "
             "with the nearest registered name — fix the field or create the project page, then "
             "`memory raw` stops listing it; or a complete document sent with `path` names none "
             "of the frontmatter keys lint requires (`category`, `tags`, `sources`, `created`, "
-            "…) — the page is stored as sent, so add them to the header before `lint` fails on it."
+            "…) — the page is stored as sent, so add them to the header before `lint` fails on it; "
+            "or the page has no summary — search scores title and summary, never the body, so it "
+            "could be found by its title words alone. Send a summary."
         )
     )
 
@@ -858,6 +860,8 @@ _INSTRUCTIONS_WRITE = (
     "Omit tags, sources and summary on an update to keep what the page already has, and pass a list "
     "(even empty) to replace it; a body-only update must not wipe a summary search ranks on. If the "
     "owner's own rules already say how to save to this wiki, follow those and do not save twice. "
+    "Give every new page a summary in the words you will search for: search scores the title and "
+    "summary, never the body. "
     "Record stable facts about the owner with memory_profile (action set) only when they state them; "
     "track unfinished work with memory_todo. Archive an obsolete page with memory_forget rather than "
     "deleting it; it moves to _archives/forgotten and can be moved back. When a newer page replaces "
