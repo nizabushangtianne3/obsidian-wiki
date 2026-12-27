@@ -31,7 +31,7 @@ from obsidian_wiki import clock
 from obsidian_wiki.memory import atomic_write, parse_frontmatter
 from obsidian_wiki.page_names import page_path, page_stem
 from obsidian_wiki.staging import StagingError, resolve_in_vault
-from obsidian_wiki.vault import FRONTMATTER_RE, split_frontmatter
+from obsidian_wiki.vault import FRONTMATTER_RE, skipped_dir, split_frontmatter
 
 
 class WriteRejected(Exception):
@@ -424,7 +424,8 @@ def _store_page(rel: str, target: Path, title: str, document: str,
     from obsidian_wiki import memory as mem
 
     mem.append_log(VAULT, "API_WRITE", {"page": rel, "title": title})
-    return {"path": rel, "created": created, "updated": updated, "warnings": _project_warnings(document)}
+    return {"path": rel, "created": created, "updated": updated,
+            "warnings": _project_warnings(document) + _frontmatter_warnings(rel, document)}
 
 
 def _project_warnings(document: str) -> list[str]:
@@ -447,6 +448,25 @@ def _project_warnings(document: str) -> list[str]:
     nearest = _nearest(project, registered)
     hint = f"; nearest registered name is '{nearest}'" if nearest else "; no project page like it"
     return [f"project '{project}' has no page under projects/{hint}"]
+
+
+def _frontmatter_warnings(rel: str, document: str) -> list[str]:
+    """Name the frontmatter keys `lint` will report missing on the page as written.
+
+    A `path` write stores the document as sent, so a header without `category`,
+    `tags`, `sources` or `created` lands as written, and only a later `lint`
+    says so. Checked with lint's own rule, on the document as stored. A page in
+    a folder lint skips (`_raw/` is a rough capture by design) warns nothing.
+    """
+    from obsidian_wiki.lint import SKIP_DIRS as LINT_SKIP_DIRS
+    from obsidian_wiki.lint import missing_frontmatter_fields
+
+    if skipped_dir(rel, LINT_SKIP_DIRS) or not FRONTMATTER_RE.match(document):
+        return []
+    missing = missing_frontmatter_fields(split_frontmatter(document)[0])
+    if not missing:
+        return []
+    return [f"frontmatter names no {', '.join(missing)}; lint will report this page, add them to the header"]
 
 
 @dataclass

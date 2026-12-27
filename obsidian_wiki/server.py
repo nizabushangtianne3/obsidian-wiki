@@ -521,9 +521,11 @@ class WriteResult(BaseModel):
     warnings: list[str] = Field(
         description=(
             "Non-fatal notes about the page as written; empty on a clean write. The page is on "
-            "disk regardless. Today one kind: the page's `project:` names no page under "
-            "`projects/`, with the nearest registered name — fix the field or create the "
-            "project page, then `memory raw` stops listing it."
+            "disk regardless. Two kinds: the page's `project:` names no page under `projects/`, "
+            "with the nearest registered name — fix the field or create the project page, then "
+            "`memory raw` stops listing it; or a complete document sent with `path` names none "
+            "of the frontmatter keys lint requires (`category`, `tags`, `sources`, `created`, "
+            "…) — the page is stored as sent, so add them to the header before `lint` fails on it."
         )
     )
 

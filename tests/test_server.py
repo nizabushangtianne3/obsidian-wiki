@@ -2529,6 +2529,35 @@ def test_bulk_write_surfaces_project_warnings_per_page(client, tmp_path):
     assert "no project page like it" in written[0]["warnings"][0]
 
 
+def test_a_complete_document_with_a_partial_header_is_stored_as_sent_and_warns(client, tmp_path):
+    """A `path` write stores what it is given. A header without the keys lint
+    requires used to pass silently and fail `lint` later; the warning names
+    them in lint's words, so the header is fixed before the agent leaves."""
+    from obsidian_wiki.lint import lint_vault
+
+    document = "---\ntitle: Hook health\nsummary: Per-vault hook health records.\n---\n\nHook health evidence.\n"
+    written = client.post("/v1/pages", json={
+        "title": "Hook health", "category": "concepts", "path": "concepts/hook-health.md", "content": document,
+    }).json()
+    assert written["warnings"] == [
+        "frontmatter names no category, tags, sources, created, updated; lint will report this page, add them to the header"
+    ]
+    assert (tmp_path / "concepts/hook-health.md").read_text(encoding="utf-8") == document
+    assert lint_vault(tmp_path)["findings"]["missing_frontmatter"] == [
+        {"page": "concepts/hook-health.md", "missing": ["category", "tags", "sources", "created", "updated"]}
+    ]
+
+    # A generated header is complete, and lint does not read `_raw/`: neither warns.
+    generated = client.post("/v1/pages", json={
+        "title": "Plain", "category": "concepts", "content": "No header sent.",
+    }).json()
+    rough = client.post("/v1/pages", json={
+        "title": "Scratch", "category": "_raw", "path": "_raw/scratch.md",
+        "content": "---\ntitle: Scratch\n---\n\nRough capture.\n",
+    }).json()
+    assert generated["warnings"] == rough["warnings"] == []
+
+
 def test_memory_supersede_refusals_reach_the_agent_as_messages(client, tmp_path):
     """A refusal is only useful if the agent can read why.
 

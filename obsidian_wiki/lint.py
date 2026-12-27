@@ -80,6 +80,19 @@ ALLOWED_RELATIONSHIP_TYPES = frozenset(
 )
 
 _FIELD_RE = re.compile(r"^([A-Za-z_][\w-]*):", re.MULTILINE)
+
+
+def missing_frontmatter_fields(frontmatter: str) -> list[str]:
+    """The required keys a frontmatter block does not name, in REQUIRED_FRONTMATTER order.
+
+    The one rule for "which keys must a page's header carry": this lint's
+    `missing_frontmatter` finding and the write tools' warning both read it, so
+    a page the writer lets through is reported in the same words lint uses.
+    """
+    present = set(_FIELD_RE.findall(frontmatter))
+    return [field for field in REQUIRED_FRONTMATTER if field not in present]
+
+
 _WIKILINK_RE = re.compile(r"\[\[([^\]|#]+?)(?:[|#][^\]]*?)?\]\]")
 # `[[page#Heading]]` / `[[page#^block-id]]`: the page target and the anchor after the first `#`.
 _ANCHOR_LINK_RE = re.compile(r"\[\[([^\]|#]*?)#([^\]|]+?)(?:\|[^\]]*)?\]\]")
@@ -441,6 +454,7 @@ def _parse_page(path: Path, vault: Path, archived: dict[str, list[str]] | None =
         "summary": values.get("summary", "").strip(),
         "redirects_to": values.get("redirects_to", "").strip(),
         "fields": fields,
+        "frontmatter": frontmatter,
         "links": links,
         "relationships": _parse_relationships(frontmatter),
         "absolute_sources": _absolute_source_entries(frontmatter),
@@ -577,7 +591,7 @@ def lint_vault(
             escaped_frontmatter.append(
                 {"page": page["path"], "reason": page["escaped_frontmatter_reason"]}
             )
-        missing = [field for field in REQUIRED_FRONTMATTER if field not in page["fields"]]
+        missing = missing_frontmatter_fields(page["frontmatter"])
         if missing:
             missing_frontmatter.append({"page": page["path"], "missing": missing})
         missing_trust = [field for field in trust_fields if field not in page["fields"]]

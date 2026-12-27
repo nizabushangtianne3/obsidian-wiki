@@ -253,6 +253,17 @@ def test_lint_vault_fails_on_broken_links_and_missing_frontmatter(tmp_path: Path
     assert any(item["page"] == "concepts/beta.md" for item in report["findings"]["missing_frontmatter"])
 
 
+def test_missing_frontmatter_names_the_absent_keys_in_schema_order() -> None:
+    """The write tools read the same rule to warn at write time, so a folded
+    title counts as present and the keys come out in the schema's order."""
+    from obsidian_wiki.lint import missing_frontmatter_fields
+
+    assert missing_frontmatter_fields("") == ["title", "category", "tags", "sources", "created", "updated"]
+    assert missing_frontmatter_fields("updated: 2026-12-27\ntitle: >-\n  Hook health\n  records\nsummary: s\n") == [
+        "category", "tags", "sources", "created",
+    ]
+
+
 def test_lint_reports_a_second_frontmatter_block_and_fails(tmp_path: Path) -> None:
     """Two frontmatter blocks means every field in the second one is invisible.
 
