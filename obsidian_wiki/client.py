@@ -218,29 +218,37 @@ class Memory:
 
         relative = page_path(self.vault, category, title, _ascii_slug(title.rstrip(chr(46))))
         target = _mem.resolve_in_vault(self.vault, relative) if hasattr(_mem, "resolve_in_vault") else self.vault / relative
-        today = _mem.today(_clock.wiki_timezone(self.vault))
-        created = today
-        if target.is_file():
-            match = re.search(r"^created:\s*(\S+)", target.read_text(encoding="utf-8"), re.MULTILINE)
-            created = match.group(1) if match else today
+        # The same writer as the MCP tool and the CLI's `memory write`, so an
+        # update keeps every header key it is not asked about — this door used
+        # to wipe the page's tags, sources, summary and lifecycle — and a new
+        # page is born a draft. Body text gets the title as its heading, as
+        # before; a whole document keeps its own header, as for the MCP tool.
+        from obsidian_wiki import page_writer
+        from obsidian_wiki.vault import split_frontmatter
 
-        front = "\n".join([
-            "---",
-            f"title: {title}",
-            f"category: {category}",
-            "tags: [" + ", ".join(tags or []) + "]",
-            "sources: [" + ", ".join(sources or ["conversation"]) + "]",
-            f"summary: {summary or _summary_from(body)}",
-            f"created: {created}",
-            f"updated: {today}",
-            "---",
-            "",
-            f"# {title}",
-            "",
-        ])
-        _mem.atomic_write(target, front + body.rstrip() + "\n")
+        if page_writer.FRONTMATTER_RE.match(body):
+            supplied = _mem.parse_frontmatter(split_frontmatter(body)[0])
+            content = body
+            tags = tags if tags is not None else supplied.get("tags")
+            sources = sources if sources is not None else supplied.get("sources")
+            summary = summary or str(supplied.get("summary") or "")
+        else:
+            content = f"# {title}\n\n{body}"
+            # The client's defaults for a page that does not exist yet.
+            if sources is None and not target.is_file():
+                sources = ["conversation"]
+            if not summary and not target.is_file():
+                summary = _summary_from(body)
+        document, created, _updated = page_writer.compose_page(
+            title, category, content,
+            tags=list(tags) if tags is not None else None,
+            sources=list(sources) if sources is not None else None,
+            summary=summary or None, target=target,
+            today=_mem.today(_clock.wiki_timezone(self.vault)))
+        _mem.atomic_write(target, document)
 
-        result = {"path": relative, "title": title, "category": category, "created": created}
+        result = {"path": relative, "title": title, "category": category, "created": created,
+                  "warnings": page_writer.page_warnings(relative, document, self.vault)}
         if sync:
             result["sync"] = self.sync("MEMORY_ADD", page=relative)
         return result

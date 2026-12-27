@@ -250,7 +250,7 @@ The hosted workspace serves the same memory from the synced `hot.md`, `_meta/pro
 
 `memory_sync` returns **409** on an unmigrated vault rather than clobbering it, matching the CLI's refusal. Page writes through the API now go through the shared writer too, so they produce the same parseable log line as every other operation.
 
-An update keeps every header key it is not asked about: tags, sources and summary when they are omitted, and `lifecycle`, `base_confidence`, `superseded_by`, `aliases` or any other key always — only a complete document sent with `path` replaces the page wholesale. A complete document sent without `path` has its header merged into the generated one instead of being left in the body as a second frontmatter block (lint fails such a page: its real fields are invisible to every reader).
+An update keeps every header key it is not asked about: tags, sources and summary when they are omitted, and `lifecycle`, `base_confidence`, `superseded_by`, `aliases` or any other key always — only a complete document sent with `path` replaces the page wholesale. A complete document sent without `path` has its header merged into the generated one instead of being left in the body as a second frontmatter block (lint fails such a page: its real fields are invisible to every reader). A generated header that names no lifecycle anywhere is stamped `lifecycle: draft`, dated today: creation is the only moment the state machine sets that state, and a page without it sits outside the lifecycle ledger until someone remembers to stamp it. `base_confidence` is the author's estimate to send; the write result's `warnings` name what lint will miss.
 
 ## For skill authors
 

@@ -295,8 +295,24 @@ def _write_page_locked(rel, target, title, category, content, *, tags, sources, 
         return _store_page(rel, target, title, content,
                            created=str(metadata.get("created") or ""),
                            updated=str(metadata.get("updated") or ""))
+    document, created, updated = compose_page(title, category, content, tags=tags, sources=sources,
+                                               summary=summary, target=target)
+    return _store_page(rel, target, title, document, created=created, updated=updated)
+
+
+def compose_page(title, category, content, *, tags, sources, summary, target: Path,
+                 today: str = "") -> tuple[str, str, str]:
+    """The page a body-only write becomes: ``(document, created, updated)``.
+
+    Shared by every write door — the MCP tool, the CLI's `memory write` and the
+    Python client — so one contract holds wherever a page is written: omitted
+    tags, sources and summary keep the page's, every other key on the page
+    stays, and a header that names no lifecycle is stamped `draft`. `target` is
+    the page's path; `today` is the vault's date, taken from the bound vault
+    when omitted (a client with a vault of its own passes its own).
+    """
     supplied_front = ""
-    if not path and FRONTMATTER_RE.match(content):
+    if FRONTMATTER_RE.match(content):
         # A whole document sent without `path`. Its header is not body text:
         # kept verbatim it becomes a second frontmatter block under the
         # generated one, hiding the page's fields from every reader (lint's
@@ -305,9 +321,7 @@ def _write_page_locked(rel, target, title, category, content, *, tags, sources, 
         supplied_front, content = split_frontmatter(content)
         content = content.lstrip("\r\n")
     tags, sources, summary = _carry_over_metadata(target, tags, sources, summary)
-    document, created, updated = _generated_page(title, category, content, tags, sources, summary, target,
-                                                  supplied_front)
-    return _store_page(rel, target, title, document, created=created, updated=updated)
+    return _generated_page(title, category, content, tags, sources, summary, target, supplied_front, today)
 
 
 def _refuse_escaped_document(content: str, path: str) -> None:
@@ -364,6 +378,14 @@ def _carry_over_metadata(target: Path, tags, sources, summary) -> tuple[list[str
 #: update that does not name it must leave it on the page.
 _MANAGED_KEYS = frozenset({"title", "category", "tags", "sources", "summary", "created", "updated"})
 
+#: What a page is until a person moves it. The state machine lets only creation
+#: set `draft` (trust.ILLEGAL_TRANSITIONS), so the write door stamps it on a
+#: header that names no lifecycle, rather than leave the page outside the
+#: lifecycle ledger until someone remembers. A literal, like
+#: sources.SUPERSEDED_LIFECYCLE: this is the core-only fallback door and must
+#: not import `trust`; a test pins that both are in trust.ALLOWED_LIFECYCLES.
+DRAFT_LIFECYCLE = "draft"
+
 
 def _unmanaged_blocks(front: str) -> list[tuple[str, str]]:
     """``(key, text)`` for every entry of a frontmatter block this module does
@@ -390,12 +412,14 @@ def _unmanaged_blocks(front: str) -> list[tuple[str, str]]:
 
 
 def _generated_page(title, category, content, tags, sources, summary, target,
-                    supplied_front: str = "") -> tuple[str, str, str]:
+                    supplied_front: str = "", today: str = "") -> tuple[str, str, str]:
     """The page as written: this module's header, then what the caller's
     document carried that the header does not cover, then what the existing
     page had. The caller's keys win over the page's; a key named nowhere else
-    keeps its place and its text."""
-    today = clock.today(clock.wiki_timezone(VAULT))
+    keeps its place and its text. A header that names no lifecycle anywhere
+    is stamped `draft`, dated today: the author's own value, sent in a
+    document or already on the page, always wins."""
+    today = today or clock.today(clock.wiki_timezone(VAULT))
     created = str(parse_frontmatter(supplied_front).get("created") or "") if supplied_front else ""
     kept = _unmanaged_blocks(supplied_front)
     if target.exists():
@@ -405,12 +429,18 @@ def _generated_page(title, category, content, tags, sources, summary, target,
         named = {key for key, _ in kept}
         kept += [block for block in _unmanaged_blocks(front) if block[0] not in named]
     created = created or today
+    stamped = []
+    if not any(key == "lifecycle" for key, _ in kept):
+        stamped.append(f"lifecycle: {DRAFT_LIFECYCLE}")
+        if not any(key == "lifecycle_changed" for key, _ in kept):
+            stamped.append(f"lifecycle_changed: {today}")
     front = "\n".join([
         "---", _folded("title", title), f"category: {_category_slug(category)}",
         "tags: [" + ", ".join(tags or []) + "]",
         "sources: [" + ", ".join(sources or []) + "]",
         _folded("summary", summary) if summary else "summary:",
         f"created: {created}", f"updated: {today}",
+        *stamped,
         *(text for _, text in kept),
         "---", "", "",
     ])
@@ -425,10 +455,20 @@ def _store_page(rel: str, target: Path, title: str, document: str,
 
     mem.append_log(VAULT, "API_WRITE", {"page": rel, "title": title})
     return {"path": rel, "created": created, "updated": updated,
-            "warnings": _project_warnings(document) + _frontmatter_warnings(rel, document)}
+            "warnings": page_warnings(rel, document)}
 
 
-def _project_warnings(document: str) -> list[str]:
+def page_warnings(rel: str, document: str, vault: Path | None = None) -> list[str]:
+    """What `lint` will say about the page as written, in lint's own words.
+
+    Every write door returns these with the page, so the author sees the
+    problem while still holding the document. `vault` is the page's vault when
+    it is not the one this module is bound to (the Python client's).
+    """
+    return _project_warnings(document, vault) + _frontmatter_warnings(rel, document)
+
+
+def _project_warnings(document: str, vault: Path | None = None) -> list[str]:
     """Warn when the page's `project:` names no page under `projects/`.
 
     Checked on the document as written, not on a parameter: `project:` travels
@@ -442,7 +482,7 @@ def _project_warnings(document: str) -> list[str]:
     project = str(parse_frontmatter(split_frontmatter(document)[0]).get("project") or "").strip()
     if not project or project.lower() == "null":
         return []
-    registered = registered_projects(VAULT)
+    registered = registered_projects(vault or VAULT)
     if project in registered or project.casefold() in {name.casefold() for name in registered}:
         return []
     nearest = _nearest(project, registered)

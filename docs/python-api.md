@@ -43,7 +43,7 @@ Omit `vault` to use the Config Resolution Protocol: `OBSIDIAN_VAULT_PATH`, then 
 
 | Method | Returns |
 |---|---|
-| `add(content, *, title, category, tags, sources, summary, sync=True)` | `{path, title, category, created}` |
+| `add(content, *, title, category, tags, sources, summary, sync=True)` | `{path, title, category, created, warnings}` |
 | `search(query, *, limit=8)` | list of `{path, title, summary, score, tier, should_read}` |
 | `get(path)` | the page as markdown |
 | `context(topic, *, budget=8000, recent=False, as_of="", include_historical=False, include_raw=True)` | a token-bounded slice for a prompt |
@@ -51,7 +51,7 @@ Omit `vault` to use the Config Resolution Protocol: `OBSIDIAN_VAULT_PATH`, then 
 
 `content` is a string or OpenAI-shaped messages (`[{"role": ..., "content": ...}]`). Messages are rendered verbatim — summarising is the caller's job.
 
-Writing an existing title updates that page and keeps its original `created` date. `add` does not distil, dedupe, or cross-link; `/wiki-ingest` and `cross-linker` are the passes that do.
+Writing an existing title updates that page and keeps its original `created` date — and every header key the call does not name: tags, sources and summary when they are omitted, and `lifecycle`, `base_confidence` or any other key always. This is the same writer as the MCP `memory_write` tool and the CLI's `memory write`; a page with no lifecycle anywhere is born `lifecycle: draft`, and `base_confidence` is yours to send. `warnings` says what `lint` will report about the page as written (empty on a clean write). `add` does not distil, dedupe, or cross-link; `/wiki-ingest` and `cross-linker` are the passes that do.
 
 `add` ends by syncing — appending to `log.md` and rebuilding `index.md` and `hot.md`, which walks every page, so each add costs more as the vault grows: about 90 ms a page at 300 pages, against 3 ms with `sync=False`. When adding many pages, pass `sync=False` and call `sync("BULK")` once at the end; that one call rebuilds in about 35 ms at 300 pages by scanning the page set once for both products.
 

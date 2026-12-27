@@ -521,8 +521,11 @@ def test_body_only_write_with_an_escaped_frontmatter_in_the_body_is_still_allowe
 def test_update_keeps_the_frontmatter_it_does_not_set(client, tmp_path):
     body = {"title": "Raft", "category": "concepts", "content": "old", "tags": ["a"], "summary": "s"}
     page = tmp_path / client.post("/v1/pages", json=body).json()["path"]
-    extra = 'lifecycle: verified\nbase_confidence: 0.8\naliases:\n- Raft: the paper\n  - "x"\nnote: >-\n  tags: not a field\n'
-    page.write_text(page.read_text(encoding="utf-8").replace("\n---\n", f"\n{extra}---\n", 1), encoding="utf-8")
+    extra = 'base_confidence: 0.8\naliases:\n- Raft: the paper\n  - "x"\nnote: >-\n  tags: not a field\n'
+    # The page is born `lifecycle: draft`; a person then moves it on and adds keys of their own.
+    page.write_text(page.read_text(encoding="utf-8")
+                    .replace("lifecycle: draft\n", "lifecycle: verified\n", 1)
+                    .replace("\n---\n", f"\n{extra}---\n", 1), encoding="utf-8")
     for _ in range(2):  # a second update must not pile up copies
         client.post("/v1/pages", json={**body, "content": "new", "tags": ["b"], "summary": "t"})
     front, text = page.read_text(encoding="utf-8").split("\n---\n", 1)

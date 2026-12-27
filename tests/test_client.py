@@ -24,6 +24,12 @@ def memory(tmp_path: Path) -> Memory:
     return Memory(str(tmp_path / "brain"), create=True)
 
 
+def _body_of(text: str) -> str:
+    """The page below its frontmatter block: an update keeps the summary it
+    was not asked about, so only the body shows what the write replaced."""
+    return text.split("\n---\n", 1)[1] if text.startswith("---\n") else text
+
+
 # --------------------------------------------------------------------------
 # construction
 # --------------------------------------------------------------------------
@@ -158,7 +164,7 @@ def test_rewriting_a_title_updates_and_preserves_created(memory: Memory) -> None
     first = memory.add("Version one.", title="Note")
     memory.add("Version two.", title="Note")
     body = memory.get(first["path"])
-    assert "Version two." in body and "Version one." not in body
+    assert "Version two." in _body_of(body) and "Version one." not in _body_of(body)
     assert f"created: {first['created']}" in body
 
 
@@ -257,7 +263,7 @@ def test_random_titles_get_one_page_per_title_key_and_keep_it(memory: Memory) ->
     for n, title in enumerate(titles):
         assert memory.add(f"second {n}.", title=title, sync=False)["path"] == paths[title], "an update moved"
     for members in by_key.values():
-        body = memory.get(paths[titles[members[0]]])
+        body = _body_of(memory.get(paths[titles[members[0]]]))
         assert f"second {members[-1]}." in body and "first" not in body
 
 
@@ -588,3 +594,40 @@ def test_title_helper_stays_short_and_marks_truncation() -> None:
     assert _title_from("Short one.") == "Short one"
     long = _title_from("one two three four five six seven eight nine ten eleven")
     assert long.endswith("...") and len(long) <= 51
+
+
+def test_a_new_page_is_born_a_draft_and_a_later_update_never_demotes_it(memory: Memory) -> None:
+    """Creation is the only moment the state machine sets `draft`, so the write
+    door stamps it on a header that names none; before, every page it wrote
+    lacked a key lint asks for. The author's own value wins, on a new page and
+    on an update, and a person's `reviewed` survives a body-only update."""
+    from obsidian_wiki.lint import lint_vault
+    from obsidian_wiki.memory import parse_frontmatter
+    from obsidian_wiki.vault import split_frontmatter
+
+    header = lambda text: parse_frontmatter(split_frontmatter(text)[0])
+
+    born = memory.add("First body.", title="Raft", category="concepts",
+                      tags=["distributed"], sources=["paper:raft"], summary="Consensus.")["path"]
+    front = header(memory.get(born))
+    assert (front["lifecycle"], front["lifecycle_changed"]) == ("draft", front["updated"])
+    # An update that names none of tags, sources and summary keeps all three:
+    # this door used to rewrite the whole header and wipe them.
+    memory.add("Second body.", title="Raft", category="concepts")
+    front = header(memory.get(born))
+    assert (front["tags"], front["sources"], front["summary"]) == (["distributed"], ["paper:raft"], "Consensus.")
+    assert "Second body." in _body_of(memory.get(born)) and "First body." not in _body_of(memory.get(born))
+    # `base_confidence` is the author's estimate to send; lifecycle is no longer what lint misses.
+    missing = {item["page"]: item["missing"] for item in lint_vault(memory.vault)["findings"]["confidence_missing_fields"]}
+    assert missing == {born: ["base_confidence"]}
+
+    own = memory.add("---\ntitle: Paxos\nlifecycle: reviewed\n---\nBody.", title="Paxos", category="concepts")["path"]
+    assert header(memory.get(own))["lifecycle"] == "reviewed" and "lifecycle_changed" not in header(memory.get(own))
+
+    (memory.vault / "concepts" / "two-phase.md").write_text(
+        "---\ntitle: Two-phase\nlifecycle: reviewed\nlifecycle_changed: 2026-12-20\n---\n\nOld.\n", encoding="utf-8")
+    assert memory.add("New body.", title="Two-phase", category="concepts")["path"] == "concepts/two-phase.md"
+    front = header(memory.get("concepts/two-phase.md"))
+    assert (front["lifecycle"], front["lifecycle_changed"]) == ("reviewed", "2026-12-20")
+    report = lint_vault(memory.vault)["findings"]
+    assert report["trust_metadata_errors"] == [] and report["illegal_lifecycle_transitions"] == []

@@ -240,6 +240,9 @@ def test_supersede_output_is_a_lifecycle_the_trust_check_accepts(vault: Path) ->
     supersede_page(vault, "references/trusted-old.md", "references/trusted-new.md")
 
     assert sources.SUPERSEDED_LIFECYCLE in trust.ALLOWED_LIFECYCLES
+    from obsidian_wiki import page_writer
+
+    assert page_writer.DRAFT_LIFECYCLE in trust.ALLOWED_LIFECYCLES
     report = lint_vault(vault)
     assert report["findings"]["trust_metadata_errors"] == []
     assert report["findings"]["illegal_lifecycle_transitions"] == []
