@@ -51,6 +51,11 @@ from obsidian_wiki.page_names import page_path
 DEFAULT_CATEGORY = "references"
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s")
+# For summaries only: a Chinese sentence ends at 。！？ with no space after it,
+# where an English one ends at `.!?` before a space (`3.14` is not an end).
+# Titles keep `_SENTENCE_END_RE`: a derived title names the page, and changing
+# it would make an existing page written under the old title unfindable.
+_SUMMARY_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*")
 
 Content = Union[str, Sequence[dict]]
 
@@ -85,8 +90,14 @@ def _title_from(text: str, *, limit: int = 48, words: int = 8) -> str:
 
 
 def _summary_from(text: str, *, limit: int = 180) -> str:
-    """The opening sentence, for the `summary:` field the index reads."""
-    first = " ".join(_SENTENCE_END_RE.split(text.strip(), 1)[0].split())
+    """The opening sentence of the first line of prose, for the `summary:` field
+    the index reads.
+
+    `memory` finds that line the same way when it shows a page that has no
+    summary, so the two never disagree about where a page begins; a note that
+    opens with `## 结论` is not summarised as exactly that.
+    """
+    first = " ".join(_SUMMARY_SENTENCE_END_RE.split(_mem.summary_from_body(text), 1)[0].split())
     return first if len(first) <= limit else first[:limit].rsplit(" ", 1)[0] + "..."
 
 

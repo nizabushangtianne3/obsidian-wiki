@@ -16,7 +16,7 @@ import pytest
 
 from obsidian_wiki import Memory
 from obsidian_wiki import memory as mem
-from obsidian_wiki.client import MemoryError_, _title_from
+from obsidian_wiki.client import MemoryError_, _summary_from, _title_from
 
 
 @pytest.fixture()
@@ -594,6 +594,17 @@ def test_title_helper_stays_short_and_marks_truncation() -> None:
     assert _title_from("Short one.") == "Short one"
     long = _title_from("one two three four five six seven eight nine ten eleven")
     assert long.endswith("...") and len(long) <= 51
+
+
+def test_summary_derivation_skips_headings_and_ends_a_chinese_sentence() -> None:
+    """A note that opened with `## 结论` used to be summarised as exactly that,
+    and a Chinese body as its first 180 characters; search ranks on the summary."""
+    assert _summary_from("## 结论\n\n- 用 cargo clippy 审计：unwrap 45。其余略。") == "用 cargo clippy 审计：unwrap 45。"
+    assert _summary_from("First sentence. Second sentence.") == "First sentence."
+    assert _summary_from("3.14 is not the end. This is.") == "3.14 is not the end."
+    assert _summary_from("## 只有标题\n") == ""
+    long = _summary_from("word " * 100)
+    assert long.endswith("...") and len(long) <= 183
 
 
 def test_a_new_page_is_born_a_draft_and_a_later_update_never_demotes_it(memory: Memory) -> None:

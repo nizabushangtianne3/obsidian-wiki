@@ -418,7 +418,13 @@ class PageInfo:
     created: str = ""
 
 
-def _summary_from_body(body: str) -> str:
+def summary_from_body(body: str) -> str:
+    """The first line of prose in `body`, its Markdown decorations removed.
+
+    Headings, quotes, tables and images are not where a page begins. The index
+    shows this for a page without a `summary`, and the Python client derives a
+    new page's summary from it, so the two agree on what the page opens with.
+    """
     for line in body.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith(("#", ">", "---", "|", "!", "*[")):
@@ -473,7 +479,7 @@ def page_from_path(path: Path, vault: Path, text: str | None = None, rel: str | 
     else:
         tags = tuple(str(tag).strip().lstrip("#") for tag in tags_raw if str(tag).strip())
     title = str(values.get("title") or "").strip() or path.stem.replace("-", " ")
-    summary = str(values.get("summary") or "").strip() or _summary_from_body(body)
+    summary = str(values.get("summary") or "").strip() or summary_from_body(body)
     return PageInfo(
         path=rel_path,
         category=rel_path.split("/", 1)[0] if "/" in rel_path else "",
