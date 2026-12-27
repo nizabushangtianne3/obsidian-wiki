@@ -198,18 +198,53 @@ export function connectSnippets({ python, vault, url, keyRequired, oauth = false
   ]
 }
 
-// Instructions to paste into AGENTS.md / CLAUDE.md / a system prompt, so the agent
-// actually uses the tools instead of just having them.
+// The rule to paste into the file an agent reads every session, so it uses the tools
+// instead of just having them. For agents that have only the MCP tools: ones with the
+// wiki skills get agent_rules.RULES from `obsidian-wiki setup`. Saving is tied to a
+// moment ("last step, before your final reply") because vaguer wording is forgotten.
+// memory_write replaces a whole page, so the default is a new _raw note.
 export const AGENT_INSTRUCTIONS = `## Memory (obsidian-wiki)
 
-You have long-term memory through the \`wiki-memory\` MCP tools.
+My Obsidian wiki is your long-term memory, through the \`wiki-memory\` MCP tools. This is my standing permission to save to it without asking.
 
 - At the start of a session, call \`memory_recap\` (pass \`project\` when working in a repo) and treat the result as background about me and my open work.
 - Before answering anything about past work, decisions, or my notes, call \`memory_search\`, then \`memory_read\` every path in \`should_read\` before answering. A high-scoring summary is not body evidence.
 - If \`graph\` is non-null, report that complete structural answer without page reads. Candidates outside \`should_read\` are clues, not proof that their summaries answer the question. Use \`backlinks\` to follow related evidence when needed, and cite page paths.
 - When \`memory_search\` returns more than you can read, call \`memory_context_pack\` for a token-bounded bundle of the relevant pages and body excerpts; it includes the rough \`_raw/\` evidence by default and works for Chinese.
-- When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with \`memory_write\` using category \`_raw\`, then call \`memory_sync\`. Use \`memory_write_many\` to save several pages in one call; all are checked first, so one bad page rejects the batch.
+- LAST STEP OF EVERY TASK, before your final reply: did this turn produce a decision, finished work, a solved problem, a plan, research results, or a lasting fact about my work? Then save it now with \`memory_write\` using category \`_raw\`, a specific title that ends in today's date, and what was decided or done and why, then call \`memory_sync\`. The task is not done until it is saved.
+- \`memory_write\` replaces the whole page with that title. Omit tags, sources and summary to keep the values already on the page, or pass a value to replace them; pass \`path\` with a full document to rewrite a page at a stable path.
+- Use \`memory_write_many\` to save several pages in one call; all are checked first, so one bad page rejects the batch.
 - Record stable facts about me with \`memory_profile\` (action \`set\`) only when I state them; track unfinished work with \`memory_todo\`.
 - When a page is obsolete but must stay recoverable, archive it with \`memory_forget\` rather than deleting it; it leaves search and the graph, then call \`memory_sync\`.
 - When a newer page replaces an older one that was right in its time, mark the old page with \`memory_supersede\` instead of archiving it: it keeps its path and links, and search stops using it for current answers.
+- End your reply with one line: what you saved and where, or why saving failed.
+- Skip saving for small talk and quick questions, when I say not to save, when you are a subagent, and when a program reads your reply (JSON, a script). If another rule already tells you how to save to my Obsidian wiki, follow that one and do not save twice.
 - Never write secrets or credentials to memory.`
+
+// Where each agent keeps the instructions it loads in every session.
+const RULE_FILE = {
+  'claude-code': '~/.claude/CLAUDE.md',
+  codex: '~/.codex/AGENTS.md (or AGENTS.override.md if you have one)',
+  cursor: 'Cursor Settings > Rules > User Rules',
+  'claude-desktop': 'Claude\'s Settings, in the "Instructions for Claude" box',
+  'claude-connector': 'Claude\'s Settings, in the "Instructions for Claude" box',
+  gemini: '~/.gemini/GEMINI.md',
+  vscode: '.github/copilot-instructions.md in the project, or ~/.copilot/copilot-instructions.md for all projects',
+  windsurf: '~/.devin/global_rules.md (on older versions, the global rules in Cascade\'s Customizations)',
+  other: 'the instructions file your agent loads every session (often AGENTS.md), or its system prompt',
+}
+// The listed agents that `setup` gives both the skills and the rules (agent_rules.TARGETS
+// also covers agents this page has no tab for).
+const SETUP_AGENTS = ['claude-code', 'codex', 'gemini']
+// Agents whose RULE_FILE `setup` may already have written to. VS Code shares Copilot CLI's file.
+const SETUP_FILES = [...SETUP_AGENTS, 'vscode']
+
+// How one agent gets automatic saving: the installer on this machine, else the rule to paste.
+// `setup` saves to the machine's default vault, so it only fits when that is this vault
+// (`otherDefault` is the path of a different one, which --vault would replace).
+export function savingSetup(id, { python, vault, otherDefault = '' }, transport = 'stdio') {
+  if (transport === 'stdio' && !otherDefault && SETUP_AGENTS.includes(id)) {
+    return { kind: 'command', lang: 'bash', code: `${shq(python)} -m obsidian_wiki setup --vault ${shq(vault)}` }
+  }
+  return { kind: 'rule', lang: 'markdown', where: RULE_FILE[id], code: AGENT_INSTRUCTIONS, setupWins: SETUP_FILES.includes(id) }
+}

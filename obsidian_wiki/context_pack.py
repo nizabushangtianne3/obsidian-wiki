@@ -15,7 +15,10 @@ from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 from obsidian_wiki.graph_analysis import iter_raw_pages_with_rel  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
+    CJK_CHARS,
+    CJK_RE,
     body_fingerprint,
+    cjk_split,
     REDIRECTS_TO_RE,
     iter_md_with_rel,
     split_frontmatter,
@@ -323,7 +326,7 @@ def _stem(raw: str) -> str:
 def _terms(topic: str) -> tuple[str, ...]:
     # Sentence punctuation is not part of a word: "why." would otherwise be a
     # rare term that matches almost nothing and so gets a huge weight.
-    stripped = (raw.rstrip(".,:;!?") for raw in _TOKEN_RE.findall(topic))
+    stripped = (raw.rstrip(".,:;!?") for raw in cjk_split(_TOKEN_RE.findall(topic)))
     words = (raw for raw in stripped if raw and raw.casefold() not in _QUERY_STOP_WORDS)
     terms = []
     for raw in words:
@@ -339,12 +342,13 @@ def _terms(topic: str) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=1024)
 def _term_re(term: str) -> re.Pattern[str]:
-    """Match a term only at a word start: "host" finds "hosting", "rent" skips "current"."""
-@functools.lru_cache(maxsize=None)
-def _term_re(term: str) -> re.Pattern[str]:
-    """Match a term only at a word start: "host" finds "hosting", "rent" skips "current"."""
-    boundary = "" if _is_cjk(term[0]) else r"(?<!\w)"
-    return re.compile(boundary + re.escape(term))
+    """Match a term only at a word start: "host" finds "hosting", "rent" skips "current".
+
+    CJK text has no spaces, so a CJK term matches anywhere and a Latin one may
+    also start right after a CJK character — "钩子stop" has to find "stop"
+    while "bed" still stays inside "embedding".
+    """
+    return re.compile(("" if CJK_RE.match(term) else rf"(?<![^\W{CJK_CHARS}])") + re.escape(term))
 
 
 def _idf(pages: list[PageRecord], terms: Iterable[str], bodies: list[str] | None = None) -> dict[str, float]:
@@ -852,6 +856,18 @@ def _is_cjk(char: str) -> bool:
     )
 
 
+def _is_cjk_term(term: str) -> bool:
+    """Whether a whole term is CJK — asked of a term, never of its first character.
+
+    "MCP检索" opens with a Latin letter, so judging a term by ``term[0]`` put it
+    in the Latin group and it matched nowhere: `_term_re` demanded a word
+    boundary that never comes, the length floor measured letters, and the
+    in-page bonus was withheld from a term the page holds verbatim. The same
+    word is split by runs in `_query_terms`, so the two must agree on it.
+    """
+    return bool(term) and bool(CJK_RE.fullmatch(term))
+
+
 def _bigrams(word: str) -> set[str]:
     """CJK bigrams of an unspaced run; a single character yields nothing."""
     return {word[i : i + 2] for i in range(len(word) - 1)} if len(word) > 1 else set()
@@ -916,7 +932,7 @@ def recall_brief(
     terms: set[str] = set()
     dropped: list[dict[str, str]] = []
     for term in sorted(_query_terms(prompt)):
-        if len(term) < (2 if _is_cjk(term[0]) else 3):
+        if len(term) < (2 if _is_cjk_term(term) else 3):
             dropped.append({"term": term, "why": "too short"})
         elif term in _RECALL_STOP_WORDS:
             dropped.append({"term": term, "why": "a stop word"})
@@ -946,7 +962,7 @@ def recall_brief(
         page_cjk = title | tags | summary
         hits = [
             (5.0 if term in title else 0.0) + (3.0 if term in tags else 0.0) + (2.0 if term in summary else 0.0)
-            + (2.0 if _is_cjk(term[0]) and term in page_cjk else 0.0)
+            + (2.0 if _is_cjk_term(term) and term in page_cjk else 0.0)
             for term in sorted(terms)
         ]
         score = sum(hits)
@@ -975,7 +991,7 @@ def recall_brief(
                         "title": term in title,
                         "tags": term in tags,
                         "summary": term in summary,
-                        "cjk": _is_cjk(term[0]) and term in page_cjk,
+                        "cjk": _is_cjk_term(term) and term in page_cjk,
                         "points": hit,
                     }
                     for term, hit in zip(sorted(terms), hits)

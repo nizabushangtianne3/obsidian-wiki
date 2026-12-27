@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Badge, Box, Button, Card, CardBody, CardHeader, Code, Divider, Flex, HStack, Heading, Input, Link, SimpleGrid, Skeleton,
+  Badge, Box, Button, Card, CardBody, CardHeader, Checkbox, Code, Divider, Flex, HStack, Heading, Input, Link, SimpleGrid, Skeleton,
   Stack, Stat, StatHelpText, StatLabel, StatNumber, Tab, TabList, TabPanel, TabPanels, Table, TableContainer, Tabs, Tag, Tbody, Td, Text, Th, Thead, Tr, Wrap,
-  useBreakpointValue, useClipboard,
+  useBreakpointValue, useClipboard, useToast,
   useColorModeValue, useToken,
 } from '@chakra-ui/react'
 import { EmptyState, Property, PropertyList } from '@saas-ui/react'
@@ -12,7 +12,7 @@ import ForceGraph2D from 'react-force-graph-2d'
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import { api, go, useVault } from './main.jsx'
 import { NextActions } from './tools.jsx'
-import { AGENT_INSTRUCTIONS, assetUrl, connectSnippets, isRemote, parseEmbed, parseLog, resolveAsset, splitFrontmatter, withLinks } from './lib.js'
+import { assetUrl, connectSnippets, isRemote, parseEmbed, parseLog, resolveAsset, savingSetup, splitFrontmatter, withLinks } from './lib.js'
 
 // --- building blocks -------------------------------------------------------
 export const pageHref = (path) => `#/page/${encodeURIComponent(path)}`
@@ -77,7 +77,7 @@ export function DataTable({ head, rows, empty = 'Nothing to show.' }) {
   return (
     <TableContainer>
       <Table size="sm">
-        <Thead><Tr>{head.map((h) => <Th key={h}>{h}</Th>)}</Tr></Thead>
+        <Thead><Tr>{head.map((h, i) => <Th key={i}>{h}</Th>)}</Tr></Thead>
         <Tbody>{rows.map((r, i) => <Tr key={i}>{r.map((c, j) => <Td key={j} whiteSpace="normal">{c}</Td>)}</Tr>)}</Tbody>
       </Table>
     </TableContainer>
@@ -519,20 +519,67 @@ export function HealthView() {
 }
 
 export function StagingView() {
-  const st = useFetch('/v1/staging')
+  const [tick, setTick] = useState(0)
+  const st = useFetch('/v1/staging', [tick])
+  const { reload } = useVault()
+  const toast = useToast()
+  const [picked, setPicked] = useState(new Set())
+  const [busy, setBusy] = useState(false)
+  const items = st.data?.items ?? []
+  const chosen = items.filter((it) => picked.has(it.staged_path))
+  const toggle = (path, on) => setPicked((p) => { const n = new Set(p); on ? n.add(path) : n.delete(path); return n })
+  // Pinned to the revisions this listing showed, so a page changed since is refused rather than clobbered.
+  const decide = async (action, list) => {
+    const risky = action === 'promote' ? list.filter((it) => it.risks?.length) : []
+    if (risky.length && !window.confirm(`Promote anyway?\n\n${risky.map((it) => `${it.live_path}\n${it.risks.map((r) => `  - ${r}`).join('\n')}`).join('\n\n')}`)) return
+    setBusy(true)
+    const failed = []
+    for (const it of list) {
+      await api.post(`/v1/staging/${action}`, { staged_path: it.staged_path, staged_revision: it.staged_revision, live_revision: it.live_revision })
+        .catch((e) => failed.push(`${it.live_path}: ${e.message}`))
+    }
+    const done = list.length - failed.length
+    if (done) toast({ status: 'success', title: action === 'promote' ? `Promoted ${done}` : `Sent ${done} back to _raw/`, description: action === 'discard' ? 'Saved there as rejected-*.md; remove them from the Inbox if you don\'t want them.' : undefined })
+    if (failed.length) toast({ status: 'error', title: `${failed.length} not ${action === 'promote' ? 'promoted' : 'discarded'}`, description: failed.join('\n'), duration: 9000 })
+    setPicked(new Set()); setBusy(false); setTick((t) => t + 1); reload()
+  }
   return (
     <>
-      <Header title="Staging" description="Agent writes waiting for review. Promote or discard with /wiki-stage-commit." />
+      <Header title="Staging" description="Agent writes waiting for review. Promote a page to go live, or discard it back to _raw/. Patches need /wiki-stage-commit to merge." />
       <Body>
         {st.error ? <ErrorState message={st.error} /> : !st.data ? <Loading /> : !st.data.count
           ? <EmptyState title="Nothing staged" description="Skills that stage writes (wiki-playbook-review, staged ingests) park them in _staging/ for you to approve." py="12" />
-          : <Stack spacing="3">{st.data.items.map((it) => (
-            <Section key={it.staged_path} title={<HStack><Badge>{it.kind}</Badge><span>{it.live_path}</span></HStack>}>
-              <Box as="pre" fontSize="xs" overflowX="auto" maxH="96">{(it.diff || '(identical)').split('\n').map((l, i) => (
-                <Box key={i} color={l.startsWith('+') ? 'green.500' : l.startsWith('-') ? 'red.400' : undefined}>{l || ' '}</Box>
-              ))}</Box>
-            </Section>
-          ))}</Stack>}
+          : <Stack spacing="3">
+            <HStack spacing="3" wrap="wrap">
+              <Checkbox isChecked={chosen.length === items.length} isIndeterminate={chosen.length > 0 && chosen.length < items.length}
+                onChange={(e) => setPicked(new Set(e.target.checked ? items.map((it) => it.staged_path) : []))}>
+                <Text fontSize="sm">{chosen.length ? `${chosen.length} selected` : 'Select all'}</Text>
+              </Checkbox>
+              {chosen.length > 0 && <>
+                <Button size="sm" colorScheme="purple" isLoading={busy} isDisabled={chosen.every((it) => it.kind === 'patch')}
+                  onClick={() => decide('promote', chosen.filter((it) => it.kind !== 'patch'))}>Promote {chosen.filter((it) => it.kind !== 'patch').length}</Button>
+                <Button size="sm" variant="outline" colorScheme="red" isLoading={busy}
+                  onClick={() => window.confirm(`Discard ${chosen.length} staged file${chosen.length > 1 ? 's' : ''} back to _raw/?`) && decide('discard', chosen)}>Discard {chosen.length}</Button>
+              </>}
+            </HStack>
+            {items.map((it) => (
+              <Section key={it.staged_path} title={<HStack>
+                <Checkbox isChecked={picked.has(it.staged_path)} onChange={(e) => toggle(it.staged_path, e.target.checked)} aria-label={`Select ${it.live_path}`} />
+                <Badge>{it.kind}</Badge><span>{it.live_path}</span>
+                <Box flex="1" />
+                <Button size="xs" textTransform="none" colorScheme="purple" variant="outline" isDisabled={busy || it.kind === 'patch'} title={it.kind === 'patch' ? 'Merge patches with /wiki-stage-commit' : undefined}
+                  onClick={() => decide('promote', [it])}>Promote</Button>
+                <Button size="xs" textTransform="none" variant="ghost" colorScheme="red" isDisabled={busy} onClick={() => decide('discard', [it])}>Discard</Button>
+              </HStack>}>
+                {it.risks?.length > 0 && <Box as="ul" mb="2" ps="4" fontSize="sm" aria-label="Check before promoting">
+                  {it.risks.map((r) => <li key={r}>{r}</li>)}
+                </Box>}
+                <Box as="pre" fontSize="xs" overflowX="auto" maxH="96">{(it.diff || '(identical)').split('\n').map((l, i) => (
+                  <Box key={i} color={l.startsWith('+') ? 'green.500' : l.startsWith('-') ? 'red.400' : undefined}>{l || ' '}</Box>
+                ))}</Box>
+              </Section>
+            ))}
+          </Stack>}
       </Body>
     </>
   )
@@ -584,9 +631,28 @@ export function CodeBlock({ code, label, lang, wrap }) {
   )
 }
 
+// Per agent, in its own tab: the installer or the rule, never both, or work is saved twice.
+function SavingStep({ agent, info, transport }) {
+  if (transport === 'http' && info.access === 'read') {
+    return <Text fontSize="sm">You opened this page with the read-only key, which cannot save. Open it with <Code fontSize="xs">WIKI_API_KEY</Code> to get the saving rule.</Text>
+  }
+  const save = savingSetup(agent.id, { python: info.python, vault: info.vault, otherDefault: info.other_default }, transport)
+  return (
+    <>
+      <Text fontSize="sm" mb="2">{save.kind === 'command'
+        ? <>Run this once in a terminal. It installs the wiki skills and adds a rule to the global instructions of every supported agent on this computer: look things up in the wiki, and save finished work without being asked.{agent.id === 'claude-code' && ' For Claude Code it also adds session hooks that load your recap and remind it to save.'}</>
+        : <>Paste this rule into <Text as="span" fontWeight="medium">{save.where}</Text>. The agent then saves finished work without being asked.</>}</Text>
+      <CodeBlock code={save.code} label={`${agent.label} saving ${save.kind}`} lang={save.lang} wrap />
+      <Text fontSize="xs" color="muted" mt="2">{save.kind === 'command'
+        ? <>It uses this vault as your default. In a project whose <Code fontSize="xs">.env</Code> sets <Code fontSize="xs">OBSIDIAN_VAULT_PATH</Code>, work is saved to that vault instead. Undo the rule with <Code fontSize="xs">obsidian-wiki rules remove</Code>.</>
+        : <>If the agent asks before using <Code fontSize="xs">memory_write</Code> or <Code fontSize="xs">memory_sync</Code>, choose to always allow them, or it cannot save on its own.</>}</Text>
+      {save.setupWins && <Text fontSize="xs" color="muted" mt="2">If that file already has the rules from <Code fontSize="xs">obsidian-wiki setup</Code>, they win and work goes to that computer's default vault, or the one a project's <Code fontSize="xs">.env</Code> names. To save here instead, first run <Code fontSize="xs">obsidian-wiki rules remove</Code> there; it removes them from every agent on that computer.</Text>}
+    </>
+  )
+}
+
 const MORE = [
   ['Install the wiki skills into every agent', 'Adds /wiki-query, /wiki-capture, /wiki-ingest and the rest to Claude Code, Codex, Cursor, Gemini, Windsurf and 10+ more, plus the bootstrap files that point them at this vault.', 'obsidian-wiki setup'],
-  ['Automatic recall in Claude Code', 'Injects your recap at session start and asks for a capture at session end, with no tool calls needed.', 'obsidian-wiki hooks install'],
   ['Agents without MCP', 'Paste the recap into any chat, or let a shell-capable agent call the CLI.', 'obsidian-wiki memory recap --max-words 350\nobsidian-wiki query "what did I decide about X"'],
   ['From your own code', 'In-process, no server or key.', 'from obsidian_wiki import Memory\nmemory = Memory("~/brain")\nmemory.recap()\nmemory.search("postgres")'],
 ]
@@ -627,14 +693,13 @@ export function ConnectView() {
                   <CodeBlock code={s.code} label={`${s.label} config`} lang={s.lang} />
                   {s.note && <Text fontSize="xs" color="muted" mt="2">{s.note}</Text>}
                   {s.lang === 'json' && <Text fontSize="xs" color="muted" mt="2">If the file already exists, merge this server into its existing block rather than replacing the file.</Text>}
+                  <Box mt="6">
+                    <Heading as="h3" size="sm" mb="3">{step(2, 'Make it save on its own')}</Heading>
+                    <SavingStep agent={s} info={info.data} transport={transport} />
+                  </Box>
                 </TabPanel>
               ))}</TabPanels>
             </Tabs>
-          </Section>
-
-          <Section title={step(2, 'Tell it to use the memory')}>
-            <Text fontSize="sm" color="muted" mb="3">Having the tools isn't the same as using them. Paste this into the agent's instructions (<Code fontSize="xs">AGENTS.md</Code>, <Code fontSize="xs">CLAUDE.md</Code>, <Code fontSize="xs">GEMINI.md</Code>, Cursor rules, or a system prompt).</Text>
-            <CodeBlock code={AGENT_INSTRUCTIONS} label="agent instructions" lang="markdown" wrap />
           </Section>
 
           <Section title={step(3, 'Check it works')}>

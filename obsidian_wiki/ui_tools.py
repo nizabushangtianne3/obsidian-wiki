@@ -73,6 +73,21 @@ def known_vaults(startup: Path) -> list[dict[str, Any]]:
     return out
 
 
+def other_default_vault(current: Path) -> str:
+    """The machine's default vault when it is not ``current``, else empty.
+
+    `obsidian-wiki setup` makes agents save to the default vault, so the Connect
+    page must not offer it for another one.
+    """
+    from obsidian_wiki.cli import _read_config_file
+
+    raw = _read_config_file(config_dir() / "config").get("OBSIDIAN_VAULT_PATH", "")
+    if not raw or raw == "/path/to/your/vault":
+        return ""
+    path = Path(raw).expanduser().resolve()
+    return "" if path == current.expanduser().resolve() else str(path)
+
+
 def pick_vault(startup: Path, path: str) -> Path:
     """Only vaults the user has configured can be opened, never an arbitrary path."""
     for vault in known_vaults(startup):
@@ -528,9 +543,18 @@ def list_jobs() -> list[dict[str, Any]]:
         return sorted((dict(j) for j in _jobs.values()), key=lambda j: j["started"], reverse=True)[:20]
 
 
-def start_job(vault: Path, task: str) -> dict[str, Any]:
+def start_job(vault: Path, task: str, files: list[str] | None = None) -> dict[str, Any]:
     if task not in AGENT_TASKS:
         raise UiError(400, f"unknown task: {task}")
+    if files and task != "ingest":
+        raise UiError(400, "only an ingest takes a file list")
+    # The names go into the agent's prompt, so only exact names now waiting in _raw/ pass,
+    # and none may carry a control character that could start a new prompt line.
+    if files and any(ch < " " or ch == "\x7f" for name in files for ch in name):
+        raise UiError(400, "file names may not contain control characters")
+    waiting = {item["name"] for item in list_inbox(vault)}
+    if files and not set(files) <= waiting:
+        raise UiError(404, f"not in _raw/: {', '.join(sorted(set(files) - waiting))}")
     claude = shutil.which("claude")
     if not claude:
         raise UiError(409, "agent jobs need Claude Code installed; run the command in your own agent instead")
@@ -543,6 +567,9 @@ def start_job(vault: Path, task: str) -> dict[str, Any]:
         if any(j["status"] == "running" and j["vault"] == str(vault) for j in _jobs.values()):
             raise UiError(409, "a job is already running on this vault")
         label, prompt = AGENT_TASKS[task]
+        if files:
+            label = f"Ingest {len(files)} from _raw/"
+            prompt = "/wiki-ingest Raw mode: process only these files at the top level of _raw/ and leave the rest: " + json.dumps(files, ensure_ascii=False)
         job = {
             "id": uuid.uuid4().hex[:8], "task": task, "label": label, "prompt": prompt,
             "vault": str(vault), "status": "running", "output": "", "cost_usd": None,

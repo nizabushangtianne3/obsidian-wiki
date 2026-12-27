@@ -19,24 +19,17 @@ from obsidian_wiki.batch import (
     plan_batches,
 )
 
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 @pytest.fixture
 def vault(tmp_path):
     v = tmp_path / "vault"
     v.mkdir()
     return v
 
-
 @pytest.fixture
 def source_dir(tmp_path):
     d = tmp_path / "sources"
     d.mkdir()
     return d
-
 
 def _write(path: Path, content: str = "x", size: int | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -46,13 +39,11 @@ def _write(path: Path, content: str = "x", size: int | None = None) -> Path:
         path.write_text(content)
     return path
 
-
 def _symlink(target: Path, link: Path) -> None:
     try:
         link.symlink_to(target)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"this host does not allow symlinks: {exc}")
-
 
 # ---------------------------------------------------------------------------
 # _classify
@@ -76,7 +67,6 @@ class TestClassify:
 
     def test_skip_lockfile(self, tmp_path):
         assert _classify(tmp_path / "poetry.lock") == "skip"
-
 
 # ---------------------------------------------------------------------------
 # discover_sources
@@ -124,7 +114,6 @@ class TestDiscoverSources:
         files = discover_sources(source_dir, vault=vault)
         assert files[0]["size_bytes"] == 512
 
-
 # ---------------------------------------------------------------------------
 # discover_sources — git repo awareness
 # ---------------------------------------------------------------------------
@@ -133,14 +122,12 @@ def _git(repo_dir: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo_dir), *args], check=True,
                     capture_output=True)
 
-
 @pytest.fixture
 def git_repo(source_dir):
     _git(source_dir, "init", "-q")
     _git(source_dir, "config", "user.email", "test@example.com")
     _git(source_dir, "config", "user.name", "Test")
     return source_dir
-
 
 class TestDiscoverSourcesGitAware:
     def test_respects_gitignore_for_custom_dirs(self, git_repo, vault):
@@ -169,7 +156,6 @@ class TestDiscoverSourcesGitAware:
         _write(source_dir / "doc.md")
         files = discover_sources(source_dir, vault=vault)
         assert len(files) == 1
-
 
 # ---------------------------------------------------------------------------
 # _make_batches
@@ -204,7 +190,6 @@ class TestMakeBatches:
         batches = _make_batches(files, max_batch_bytes=10_000_000, max_batch_files=10)
         total = sum(len(b) for b in batches)
         assert total == 47
-
 
 # ---------------------------------------------------------------------------
 # plan_batches
@@ -262,7 +247,6 @@ class TestPlanBatches:
         _write(source_dir / "doc.md")
         result = plan_batches(source_dir, vault)
         json.dumps(result)  # must not raise
-
 
 # ---------------------------------------------------------------------------
 # Sources that are not regular files
@@ -330,7 +314,6 @@ class TestUnreadableSources:
         assert self._planned(result) == [str(locked)]
         assert result["stats"]["skipped_unchanged"] == 1, "one unreadable file must not turn the skip off for all"
 
-
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -367,7 +350,6 @@ class TestBatchPlanCLI:
         data = json.loads(proc.stdout)
         # 5 files with max 2 per batch → 3 batches
         assert data["stats"]["batch_count"] == 3
-
 
 class TestOkignore:
     def _sources(self, root):
@@ -463,3 +445,47 @@ class TestOkignore:
         assert stats["total_files"] == 20
         assert stats["to_ingest"] == 20
         assert stats["skipped_okignored"] == 0
+
+# ---------------------------------------------------------------------------
+# Entries that are not regular files
+# ---------------------------------------------------------------------------
+
+class TestNonRegularEntries:
+    """A dead symlink or a named pipe is not a source and must not be planned.
+
+    A FIFO has a text-looking name and a size of 0, so it used to reach the
+    batch plan; hashing it for the manifest then blocked on ``open`` until
+    something wrote to the pipe, and the command never returned.
+    """
+
+    def test_plan_skips_a_dead_symlink(self, tmp_path):
+        vault = tmp_path / "vault"
+        vault.mkdir()
+        sources = tmp_path / "sources"
+        sources.mkdir()
+        (sources / "real.md").write_text("real\n", encoding="utf-8")
+        (sources / "gone.md").symlink_to(tmp_path / "missing.md")
+
+        stats = plan_batches(sources, vault)["stats"]
+        assert stats["total_files"] == 1
+        assert stats["to_ingest"] == 1
+        assert stats["skipped_unreadable"] == 1
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a POSIX named pipe")
+    def test_plan_does_not_open_a_named_pipe(self, tmp_path):
+        vault = tmp_path / "vault"
+        vault.mkdir()
+        sources = tmp_path / "sources"
+        sources.mkdir()
+        (sources / "real.md").write_text("real\n", encoding="utf-8")
+        os.mkfifo(sources / "pipe.txt")
+
+        # A subprocess, so a regression times out here instead of hanging the run.
+        proc = subprocess.run(
+            [sys.executable, "-m", "obsidian_wiki.cli", "batch-plan", str(vault), str(sources)],
+            capture_output=True, text=True, timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        stats = json.loads(proc.stdout)["stats"]
+        assert stats["total_files"] == 1
+        assert stats["skipped_unreadable"] == 1

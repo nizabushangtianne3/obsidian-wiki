@@ -55,7 +55,7 @@ from obsidian_wiki.page_writer import PageWrite as PageWriteData
 from obsidian_wiki.page_writer import WriteResult as WriteResultData
 from obsidian_wiki.page_writer import write_page as _write_page_core
 from obsidian_wiki.vault import (
-    iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored, rel_posix,
+    iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored, rel_posix, split_frontmatter,
 )
 
 API_KEY = os.environ.get("WIKI_API_KEY", "")
@@ -362,13 +362,6 @@ def forget_page(
         # So the vault's own log can answer "what happened to this page, and where is it now?"
         mem.append_log(VAULT, "API_FORGET", done)
     return ForgetResult(forgotten=done["page"], archived_to=done["archived_to"])
-
-
-
-
-
-
-
 
 
 
@@ -854,10 +847,15 @@ _INSTRUCTIONS_READ = (
 _INSTRUCTIONS_WRITE = (
     _INSTRUCTIONS_READ
     + " Before writing, search for an existing page and update it rather than adding a duplicate. "
-    "When a session produces a reusable finding (a fix, a gotcha, a decision and why), save it with "
-    "memory_write using category '_raw', then call memory_sync once to refresh index.md and hot.md. "
+    "LAST STEP OF EVERY TASK, before your final reply: if it produced a decision, finished work, a "
+    "solved problem, a plan, research results or a reusable finding (a fix, a gotcha, a decision and "
+    "why), save it with memory_write using category '_raw' and a specific title that ends in today's "
+    "date, then call memory_sync once to refresh index.md and hot.md. "
     "Use memory_write_many for several pages at once; all are checked first, so one bad page rejects "
     "the batch and a partial write cannot masquerade as a complete capture. "
+    "Omit tags, sources and summary on an update to keep what the page already has, and pass a list "
+    "(even empty) to replace it; a body-only update must not wipe a summary search ranks on. If the "
+    "owner's own rules already say how to save to this wiki, follow those and do not save twice. "
     "Record stable facts about the owner with memory_profile (action set) only when they state them; "
     "track unfinished work with memory_todo. Archive an obsolete page with memory_forget rather than "
     "deleting it; it moves to _archives/forgotten and can be moved back. When a newer page replaces "
@@ -1425,7 +1423,7 @@ def vault_health() -> dict[str, Any]:
 
 
 def staging() -> dict[str, Any]:
-    """Staged pages, each with a unified diff against the live page (if any).
+    """Staged pages, each with its risks and a unified diff against the live page (if any).
 
     difflib emits plain text and the UI inserts it as textContent, so
     agent-authored markdown never reaches the browser as HTML.
@@ -1435,9 +1433,19 @@ def staging() -> dict[str, Any]:
             return []
         return path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
 
+    from obsidian_wiki import staging as stage
+    from obsidian_wiki.cli import _read_config_value
+
+    raw = os.environ.get("WIKI_REVIEW_MIN_CONFIDENCE") or _read_config_value("WIKI_REVIEW_MIN_CONFIDENCE")
+    try:
+        floor = stage.review_floor(raw)
+    except ValueError:  # a typo must not hide the review page; `staging list` reports it
+        floor = stage.REVIEW_MIN_CONFIDENCE
+
     items = []
     for entry in list_staged(VAULT):
         item = entry.as_dict()
+        item["risks"] = stage.risks(VAULT, entry.staged_path, min_confidence=floor)
         item["diff"] = "".join(
             difflib.unified_diff(
                 lines(VAULT / entry.live_path),
@@ -1459,7 +1467,6 @@ def graph() -> dict[str, Any]:
     from obsidian_wiki.graph_analysis import iter_page_entries
     from obsidian_wiki.link_provenance import link_provenance
     from obsidian_wiki.lint import _parse_frontmatter_values
-    from obsidian_wiki.vault import split_frontmatter
 
     def build_titles() -> dict[str, str]:
         # One read per page, shared with every later call until a page changes.
@@ -1574,6 +1581,7 @@ async def http_connect(request: Request) -> dict[str, Any]:
         "access": access,
         "oauth": OAUTH,
         "public_url": PUBLIC_URL,
+        "other_default": ui_tools.other_default_vault(VAULT),
         "tools": [{"name": t.name, "description": t.description or ""} for t in await server.list_tools()],
     }
 
@@ -1597,6 +1605,41 @@ def http_vault_health() -> dict[str, Any]:
 @app.get("/v1/staging", dependencies=[Depends(require_key)])
 def http_staging() -> dict[str, Any]:
     return staging()
+
+
+class StagingDecision(BaseModel):
+    """One staged file, pinned to the revisions the reviewer saw in the listing."""
+
+    staged_path: str
+    staged_revision: str | None = None
+    live_revision: str | None = None
+
+
+@app.post("/v1/staging/{action}", dependencies=[Depends(require_write_key)])
+def http_staging_decide(action: str, body: StagingDecision) -> dict[str, Any]:
+    """Promote a staged page to its live path, or discard it back to _raw/ as rejected-*."""
+    from obsidian_wiki import staging as stage
+
+    if action not in ("promote", "discard"):
+        raise HTTPException(404, f"no such staging action: {action}")
+    try:
+        with _tree_lock():
+            if action == "promote":
+                result = stage.promote(
+                    VAULT, body.staged_path,
+                    expected_staged_revision=body.staged_revision,
+                    expected_live_revision=body.live_revision,
+                    pin_live_absent=body.live_revision is None,
+                )
+            else:
+                result = stage.discard(VAULT, body.staged_path)
+    except stage.StagingConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except StagingError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    # append_log takes the memory lock itself, which _tree_lock already held above.
+    stage.log_decisions(VAULT, [result])
+    return result
 
 
 # --- viewer tools: vault switching, inbox, settings, ask, agent jobs ------------
@@ -1647,6 +1690,7 @@ class AskRequest(BaseModel):
 
 class JobRequest(BaseModel):
     task: str
+    files: list[str] | None = None
 
 
 @app.get("/v1/vaults", dependencies=[Depends(require_key)])
@@ -1674,7 +1718,8 @@ def http_inbox_add(body: InboxItem) -> dict[str, Any]:
 
 @app.post("/v1/inbox/remove", dependencies=[Depends(require_write_key)])
 def http_inbox_remove(body: InboxRemove) -> dict[str, Any]:
-    _ui(ui_tools.remove_from_inbox, VAULT, body.name)
+    with _tree_lock():
+        _ui(ui_tools.remove_from_inbox, VAULT, body.name)
     return {"removed": body.name}
 
 
@@ -1711,7 +1756,7 @@ def http_jobs() -> dict[str, Any]:
 
 @app.post("/v1/jobs", dependencies=[Depends(require_write_key)])
 def http_job_start(body: JobRequest) -> dict[str, Any]:
-    return _ui(ui_tools.start_job, VAULT, body.task)
+    return _ui(ui_tools.start_job, VAULT, body.task, body.files)
 
 
 @app.post("/v1/git/sync", dependencies=[Depends(require_write_key)])

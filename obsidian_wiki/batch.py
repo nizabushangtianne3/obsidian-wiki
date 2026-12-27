@@ -188,10 +188,12 @@ def _discover(
             continue
         if kind == "code" and not include_code:
             continue
-        # Only a regular file is a source. A FIFO with a document's extension
-        # would block the manifest hashing for good (open() waits for a
-        # writer), and a dead symlink cannot be read. `stat` follows symlinks
-        # and opens nothing.
+        # A dead symlink, a FIFO, a socket or a directory is not a source, and
+        # reading one either fails or never returns: a named pipe blocks on
+        # open until something writes to it, and `compute_hash` would hang the
+        # whole plan. Only a regular file is a source; `stat` follows symlinks
+        # and opens nothing, and a path that cannot even be stated (a broken
+        # symlink on some platforms raises ValueError) counts as unreadable.
         try:
             st = p.stat()
         except (OSError, ValueError):

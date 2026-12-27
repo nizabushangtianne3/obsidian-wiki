@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 import functools
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +60,10 @@ from obsidian_wiki.provenance import archive_wikilink_relpath  # noqa: E402
 from obsidian_wiki.raw_ranking import demote_raw_candidate_against, term_sets  # noqa: E402
 from obsidian_wiki.vault import (  # noqa: E402
     BLOCK_SCALAR_RE,
+    CJK_CHARS,
+    CJK_RE,
     body_fingerprint,
+    cjk_split,
     rel_posix,
 )
 from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
@@ -254,15 +257,29 @@ _TIER_WEIGHT = {"core": 1.3, "supporting": 1.0, "peripheral": 0.7}
 MIN_MATCHED_TERMS = 2
 
 
-def _score(slug: str, entry: dict, terms: list[str]) -> float:
-    return _score_parts(slug, entry, terms)["score"]
+def _cjk_pairs(terms: Iterable[str]) -> frozenset[str]:
+    """The terms `classify_query` cut out of a longer CJK run.
+
+    A run of *n* characters yields *n*-1 overlapping bigrams, so one Chinese
+    word arrives as a cluster that all says the same thing. Upstream counts
+    those at half weight; the run itself, which is the term a page can quote
+    verbatim, keeps full weight. A term that is a CJK run in its own right
+    (nothing was cut from it) is not in here.
+    """
+    runs = {run for term in terms for run in CJK_RE.findall(term)}
+    return frozenset(term for term in terms if CJK_RE.match(term) and term not in runs)
 
 
-def _matched_terms(entry: dict, terms: list[str]) -> set[str]:
+def _score(slug: str, entry: dict, terms: list[str], pairs: frozenset[str] = frozenset()) -> float:
+    return _score_parts(slug, entry, terms, pairs)["score"]
+
+
+def _matched_terms(entry: dict, terms: list[str], pairs: frozenset[str] = frozenset()) -> set[str]:
     """The query terms this page actually matched (title / tags / summary).
 
     Two pages who share a matched term are competing for the same question;
-    two pages that match disjoint terms are just both in the index.
+    two pages that match disjoint terms are just both in the index. Weights
+    play no part: a bigram that was cut from a run still names a field.
     """
     title_lower = entry["title"].lower()
     summary_lower = entry["summary"].lower()
@@ -270,11 +287,17 @@ def _matched_terms(entry: dict, terms: list[str]) -> set[str]:
     hits: set[str] = set()
     for term in terms:
         t = term.lower()
-        if _is_cjk(t[:1]):
-            if t in title_lower or any(t in tag for tag in tags_lower) or t in summary_lower:
+        if CJK_RE.match(t):
+            # A CJK run has no word boundaries for `\b` to fire between two
+            # ideographs, and a Latin term may also start right after one.
+            if (
+                t in title_lower
+                or any(t in tag for tag in tags_lower)
+                or t in summary_lower
+            ):
                 hits.add(t)
             continue
-        pattern = re.compile(rf"\b{re.escape(t)}")
+        pattern = _prefix_re(t)
         if (
             t == entry.get("title", "").lower()
             or pattern.search(title_lower)
@@ -285,7 +308,19 @@ def _matched_terms(entry: dict, terms: list[str]) -> set[str]:
     return hits
 
 
-def _score_parts(slug: str, entry: dict, terms: list[str]) -> dict[str, Any]:
+def _prefix_re(term: str) -> re.Pattern[str]:
+    """A Latin term matched at a word start, which a CJK character also opens.
+
+    Prefix (not `\\b...\\b`) so inflected and plural forms ("Tags" vs "tag")
+    still match, and the `(?<=[CJK])` arm so "钩子stop" matches "stop" without
+    letting a short function word hit inside an unrelated longer word.
+    """
+    return re.compile(rf"(?:\b|(?<=[{CJK_CHARS}]))" + re.escape(term))
+
+
+def _score_parts(
+    slug: str, entry: dict, terms: list[str], pairs: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """One page's score, term by term: the one computation the answer and its explanation share.
 
     ``hits`` names the field each matched term was found in and what that was
@@ -293,6 +328,10 @@ def _score_parts(slug: str, entry: dict, terms: list[str]) -> dict[str, Any]:
     No body is read here. A page is found through its title, tags and summary
     alone, which is the first thing to check when a page that clearly covers
     the question does not show up.
+
+    `pairs` are the bigrams cut from a longer CJK run. They count half, since
+    one Chinese word yields several and would otherwise outvote every Latin
+    term in the question by size alone.
     """
     hits: list[dict[str, Any]] = []
     title_lower = entry["title"].lower()
@@ -300,21 +339,23 @@ def _score_parts(slug: str, entry: dict, terms: list[str]) -> dict[str, Any]:
     tags_lower = [t.lower() for t in entry["tags"]]
     for term in terms:
         t = term.lower()
-        if _is_cjk(t[:1]):
+        if CJK_RE.match(t):
             # CJK runs have no word boundaries (`\b` never fires between two
             # ideographs), so a CJK term is matched anywhere it occurs.
+            weight = 0.5 if t in pairs else 1.0
             if t in title_lower:
-                hits.append({"term": t, "field": "title", "points": 6.0})
+                hits.append({"term": t, "field": "title", "points": 6.0 * weight})
             elif any(t in tag for tag in tags_lower):
-                hits.append({"term": t, "field": "tags", "points": 4.0})
+                hits.append({"term": t, "field": "tags", "points": 4.0 * weight})
             elif t in summary_lower:
-                hits.append({"term": t, "field": "summary", "points": 2.0})
+                hits.append({"term": t, "field": "summary", "points": 2.0 * weight})
             continue
         # Prefix word-boundary match: `\b{t}` rather than a bare substring, so
         # a short function word ("ich", "den") can't hit inside an unrelated
         # longer word ("tatsächlich", "Herausfinden"). Prefix (not `\bt\b`) is
-        # kept so inflected/plural forms ("Tags" vs "tag") still match.
-        pattern = re.compile(rf"\b{re.escape(t)}")
+        # kept so inflected/plural forms ("Tags" vs "tag") still match, and a
+        # Latin term may also start right after a CJK character.
+        pattern = _prefix_re(t)
         if t == slug or t == title_lower:
             hits.append({"term": t, "field": "exact", "points": 10.0})
         elif pattern.search(title_lower):
@@ -372,10 +413,15 @@ def rank_candidates(
     exactly when it occurs in any of them. On the maintainer's real vault,
     ranking 472 pages 100 times went from 5.8 ms to 3.1 ms, result dicts
     compared key-for-key over six queries.
+
+    `terms` are the ones `classify_query` produced. A caller holding raw text
+    splits it with `cjk_split` first, so a page is ranked from the same term
+    shape either way.
     """
+    pairs = _cjk_pairs(terms)
     scored = []
     for slug, entry in index.items():
-        parts = _score_parts(slug, entry, terms)
+        parts = _score_parts(slug, entry, terms, pairs)
         scored.append({
             "slug": slug,
             "page": entry["path"],
@@ -419,9 +465,10 @@ def _trace_ranking(
         candidate["page"]: {"rank": position, "score": candidate["score"], "in_top": position <= top_n}
         for position, candidate in enumerate(ordered, start=1)
     }
+    pairs = _cjk_pairs(terms)
     rows = []
     for candidate in ordered[:_EXPLAIN_ROWS]:
-        parts = _score_parts(candidate["slug"], index[candidate["slug"]], terms)
+        parts = _score_parts(candidate["slug"], index[candidate["slug"]], terms, pairs)
         place = trace["ranked"][candidate["page"]]
         rows.append({
             "rank": place["rank"],
@@ -1024,7 +1071,7 @@ def query(
     # hub is a hub regardless of what is current), the emitted list does not.
     degree = {s: len(e["in_links"]) + len(e["out_links"]) for s, e in index.items()}
     god_slugs = sorted(degree, key=lambda s: -degree[s])[:10]
-    term_set = {t.lower() for t in terms}
+    term_set = {t.lower() for t in terms} | {t.lower() for t in cjk_split(terms)}
     god_relevant = [
         index[s]["path"] for s in god_slugs
         if s in retrievable
@@ -1283,6 +1330,7 @@ def _explain_page(
             verdict["detail"] = "no page of that name in the vault"
         return verdict
     entry = index[slug]
+    pairs = _cjk_pairs(terms)
     if slug not in current:
         fields = _temporal_fields(entry)
         until = fields.get("valid_until")
@@ -1297,9 +1345,9 @@ def _explain_page(
         verdict["verdict"] = "out of scope"
         verdict["detail"] = f"outside the folder --path-prefix {prefix}/ limits the search to"
         return verdict
-    parts = _score_parts(slug, entry, terms)
+    parts = _score_parts(slug, entry, terms, pairs)
     verdict.update(score=round(parts["score"], 2), hits=parts["hits"],
-                   matched=sorted(_matched_terms(entry, terms)))
+                   matched=sorted(_matched_terms(entry, terms, pairs)))
     place = trace.get("ranked", {}).get(entry["path"])
     if place is None:
         verdict["verdict"] = "no match"

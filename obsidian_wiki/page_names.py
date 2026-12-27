@@ -55,7 +55,8 @@ def page_path(vault: Path, folder: str, title: str, ascii_stem: str) -> str:
     """Vault-relative path to write `title` to.
 
     Pages used to be named by `ascii_stem` alone. One still there under the same
-    title stays the page for that title, so an update doesn't fork it.
+    title stays the page for that title, so an update doesn't fork it — even
+    once another title has taken the plain name.
 
     A name leaves symbols out, so `C++` and `C#` are both `c`. The first page
     keeps that name; the other title gets a digest of its own after the stem,
@@ -64,12 +65,11 @@ def page_path(vault: Path, folder: str, title: str, ascii_stem: str) -> str:
     """
     stem = page_stem(title, ascii_stem)
     path, old = f"{folder}/{stem}.md", f"{folder}/{ascii_stem}.md"
-    if path != old and not (vault / path).exists() and _has_title(vault / old, title):
-        return old
     own = f"{folder}/{stem}-{_digest(title)}.md"
-    if (vault / own).exists() and _has_title(vault / own, title):
-        return own
-    if not (vault / path).exists() or _has_title(vault / path, title):
+    for page in (own, path) if path == old else (own, path, old):
+        if _has_title(vault / page, title):
+            return page
+    if not (vault / path).exists():
         return path
     # The plain name is another title's. The digest name would be taken only
     # by a title that literally reads like `<stem>-<digest>`; number on until

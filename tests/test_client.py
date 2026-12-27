@@ -261,40 +261,6 @@ def test_random_titles_get_one_page_per_title_key_and_keep_it(memory: Memory) ->
         assert f"second {members[-1]}." in body and "first" not in body
 
 
-@pytest.mark.parametrize("first, second", [
-    ("What's new?", "What’s New"),
-    ("Kafka: offsets", "Kafka - Offsets."),
-    ("🚀 Launch", "Launch"),
-    ('"Quoted" title', "Quoted title"),
-    ("[Draft] plan", "Draft plan"),
-    ("Line one\nline two", "Line one line two"),
-])
-def test_case_and_punctuation_still_do_not_make_a_new_page(memory: Memory, first: str, second: str) -> None:
-    path = memory.add("Version one.", title=first)["path"]
-    assert memory.add("Version two.", title=second)["path"] == path
-    assert memory.add("Version three.", title=first)["path"] == path
-
-
-@pytest.mark.parametrize("name, text", [
-    ("c.md", "---\ntitle: C\n---\n\nBy hand.\n"),
-    ("C.md", "By hand.\n"),  # no title; on macOS and Windows `c.md` is this same file
-])
-def test_a_page_made_by_hand_is_not_replaced_by_another_title(memory: Memory, name: str, text: str) -> None:
-    page = memory.vault / "references" / name
-    page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(text, encoding="utf-8")
-    written = memory.add("Sharp.", title="C#")["path"]
-    assert page.read_text(encoding="utf-8") == text
-    assert "Sharp." in memory.get(written)
-
-
-def test_a_page_without_a_title_is_still_updated_by_its_file_name(memory: Memory) -> None:
-    page = memory.vault / "references" / "db-choice.md"
-    page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text("Old body.\n", encoding="utf-8")
-    assert memory.add("New body.", title="DB choice")["path"] == "references/db-choice.md"
-
-
 @pytest.mark.parametrize("title, stem", [
     ("DB choice", "db-choice"),
     ("C++ / Rust: a_b", "c-rust-a-b"),
@@ -355,6 +321,55 @@ def test_a_page_saved_under_its_old_ascii_name_is_still_updated(memory: Memory) 
     same = memory.add("New body.", title="JWT 저장 위치")
     assert (same["path"], same["created"]) == ("references/jwt.md", "2020-01-02")
     assert "New body." in old.read_text(encoding="utf-8")
+
+
+def test_an_old_ascii_name_is_still_updated_when_another_title_has_the_plain_name(memory: Memory) -> None:
+    """The plain name is taken by another title, so the page under it stays the
+    one it always was: an update to the title it was written for lands there
+    instead of forking a new page beside it."""
+    old = memory.vault / "references" / "note.md"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text("---\ntitle: 로그인#\n---\n\nOld body.\n", encoding="utf-8")
+    plain = memory.add("Plain.", title="로그인")["path"]
+    assert memory.add("New body.", title="로그인#")["path"] == "references/note.md"
+    assert "New body." in old.read_text(encoding="utf-8")
+    assert "Plain." in memory.get(plain)
+
+
+@pytest.mark.parametrize("first, second", [
+    ("What's new?", "What’s New"),
+    ("Kafka: offsets", "Kafka - Offsets."),
+    ("🚀 Launch", "Launch"),
+    ("\"Quoted\" title", "Quoted title"),
+    ("[Draft] plan", "Draft plan"),
+    ("Line one\nline two", "Line one line two"),
+])
+def test_case_and_punctuation_still_do_not_make_a_new_page(memory: Memory, first: str, second: str) -> None:
+    path = memory.add("Version one.", title=first)["path"]
+    assert memory.add("Version two.", title=second)["path"] == path
+    assert memory.add("Version three.", title=first)["path"] == path
+
+
+@pytest.mark.parametrize("name, text", [
+    ("c.md", "---\ntitle: C\n---\n\nBy hand.\n"),
+    ("C.md", "By hand.\n"),  # no title; on macOS and Windows `c.md` is this same file
+    ("c-951a4d36.md", "By hand.\n"),  # the name `C#` gets when `c.md` is taken
+])
+def test_a_page_made_by_hand_is_not_replaced_by_another_title(memory: Memory, name: str, text: str) -> None:
+    page = memory.vault / "references" / name
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(text, encoding="utf-8")
+    memory.add("Plus.", title="C++")
+    written = memory.add("Sharp.", title="C#")["path"]
+    assert page.read_text(encoding="utf-8") == text
+    assert "Sharp." in memory.get(written)
+
+
+def test_a_page_without_a_title_is_still_updated_by_its_file_name(memory: Memory) -> None:
+    page = memory.vault / "references" / "db-choice.md"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("Old body.\n", encoding="utf-8")
+    assert memory.add("New body.", title="DB choice")["path"] == "references/db-choice.md"
 
 
 def test_add_refuses_empty_content(memory: Memory) -> None:
