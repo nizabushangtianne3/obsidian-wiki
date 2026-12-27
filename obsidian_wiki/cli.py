@@ -507,23 +507,37 @@ def _read_config() -> dict[str, str]:
     return values
 
 
-def resolve_vault_path(cli_vault: str | None) -> str:
-    if cli_vault:
-        return os.path.expanduser(cli_vault)
-    from_env = _env_vault()
-    if from_env:
-        return os.path.expanduser(from_env)
-    existing = _read_config_value("OBSIDIAN_VAULT_PATH")
-    if existing and existing != "/path/to/your/vault":
-        return existing
-    if sys.stdin.isatty():
+def resolve_vault_path(cli_vault: str | None, *, project_env: bool = True) -> str:
+    """The vault a command operates on, as a path; empty when none is named.
+
+    The same order as every other command, through the same `_locate_vault`:
+    `@name`, a path, the environment, the nearest `.env`, the global config,
+    then a prompt. `setup` passes `project_env=False`: it writes the global
+    default, and a project `.env` adopted there would make one project's vault
+    every later command's default. Until this read `@name` and walked up too,
+    `sync` from a project with its own `.env` pushed the global vault instead,
+    and an empty project `.env` did not stop it.
+    """
+    located = _locate_vault(cli_vault, project_env=project_env)
+    if located is None:
+        return ""
+    value, _config, source = located
+    if value and value != "/path/to/your/vault":
+        return os.path.expanduser(value)
+    if source.endswith(".env"):
+        _report_empty_local_vault(source)
+        return ""
+    # The prompt is for a first run with nothing configured. A name or path
+    # that resolved to nothing is the caller's error to report, not an
+    # invitation to type a different vault.
+    if source == str(GLOBAL_CONFIG) and sys.stdin.isatty():
         try:
             entered = input("  Where is your Obsidian vault? (absolute path): ").strip()
         except EOFError:
             entered = ""
         if entered:
             return os.path.expanduser(entered)
-    return existing
+    return ""
 
 
 def bundled_skills_digest() -> str:
@@ -1275,28 +1289,36 @@ def run_doctor(*, vault_override: str | None = None, project_dir: str | None = N
         hint="" if config_present else "run: obsidian-wiki setup --vault /path/to/your/vault",
     )
 
-    vault_path = ""
-    if vault_override:
-        vault_path = os.path.expanduser(vault_override)
-    elif config_present:
-        vault_path = config.get("OBSIDIAN_VAULT_PATH", "")
-
-    if not vault_path:
+    # The vault every command here resolves to, by the one lookup: a project
+    # `.env`, `OBSIDIAN_VAULT_PATH` or `@work` included. Until this read the
+    # global config alone, `doctor` passed a setup whose writes went elsewhere.
+    located = _locate_vault(vault_override)
+    vault_path, vault_source = (located[0], located[2]) if located else ("", "")
+    if not vault_path or vault_path == "/path/to/your/vault":
+        vault = None
+        if vault_source.endswith(".env"):
+            detail = f"OBSIDIAN_VAULT_PATH is empty in {vault_source}"
+            hint = "set it, delete the line, or pass --vault /path/to/vault"
+        elif vault_source not in (str(GLOBAL_CONFIG), "explicit-vault"):
+            detail = f"{vault_source} does not set OBSIDIAN_VAULT_PATH"
+            hint = "set it there, or pass --vault /path/to/vault"
+        else:
+            detail = "OBSIDIAN_VAULT_PATH is not set"
+            hint = "run: obsidian-wiki setup --vault /path/to/your/vault"
         _doctor_add(
             checks,
             name="vault-config",
             status="fail",
-            detail="OBSIDIAN_VAULT_PATH is not set",
-            hint="run: obsidian-wiki setup --vault /path/to/your/vault",
+            detail=detail,
+            hint=hint,
         )
-        vault = None
     else:
         vault = Path(vault_path).expanduser().resolve()
         _doctor_add(
             checks,
             name="vault-config",
             status="pass",
-            detail=str(vault),
+            detail=str(vault) if vault_source == "explicit-vault" else f"{vault}  (from {vault_source})",
             hint="",
         )
 
@@ -1745,7 +1767,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     print("║         obsidian-wiki — Agent Setup              ║")
     print("╚══════════════════════════════════════════════════╝\n")
 
-    vault_path = resolve_vault_path(args.vault)
+    vault_path = resolve_vault_path(args.vault, project_env=False)
     write_config(vault_path)
     writing_profile = ensure_global_writing_profile()
     if not vault_path:
@@ -1891,20 +1913,9 @@ def _sync_from_hook(vault: Path, wait: float = 300) -> int:
 def cmd_sync(args: argparse.Namespace) -> int:
     from obsidian_wiki.sync import run_sync
 
-    if getattr(args, "hook", False):
-        if args.vault and args.vault.startswith("@"):
-            context = _resolve_schema_command_context(args.vault)
-            return _sync_from_hook(context[0], args.wait) if context else 0
-        vault_str = resolve_vault_path(args.vault)
-        return _sync_from_hook(Path(vault_str).expanduser(), args.wait) if vault_str else 0
-    if args.vault and args.vault.startswith("@"):
-        context = _resolve_schema_command_context(args.vault)
-        if context is None:
-            return 1
-        code, message = run_sync(context[0], wait=30)
-        print(message)
-        return code
     vault_str = resolve_vault_path(args.vault)
+    if getattr(args, "hook", False):
+        return _sync_from_hook(Path(vault_str).expanduser(), args.wait) if vault_str else 0
     if not vault_str:
         print("error: no vault configured — pass --vault or run `obsidian-wiki setup` first", file=sys.stderr)
         return 1
@@ -2564,45 +2575,68 @@ def _report_empty_local_vault(env_file: Path | str) -> None:
     )
 
 
+def _nearest_env_config() -> tuple[dict[str, str], Path | None]:
+    """The nearest `.env` from the working directory up to `$HOME` that names
+    `OBSIDIAN_VAULT_PATH`, as ``(its values, its path)``; ``({}, None)`` when
+    none does. A file naming it empty is returned, not skipped: that is the
+    deliberate block of the global vault."""
+    current = Path.cwd().resolve()
+    home = HOME.resolve()
+    while True:
+        candidate = current / ".env"
+        local = _read_config_file(candidate)
+        if "OBSIDIAN_VAULT_PATH" in local:
+            return local, candidate
+        if current == home or current.parent == current:
+            return {}, None
+        current = current.parent
+
+
+def named_vault_file(name: str) -> Path | None:
+    """`<config dir>/config.<name>` for a name that can be a file, else None.
+
+    Read by the Python client as well as the CLI, so `@name` is one vault at
+    every door. Says nothing: the caller knows what to tell its own user."""
+    return GLOBAL_CONFIG_DIR / f"config.{name}" if name and re.fullmatch(r"[A-Za-z0-9_-]+", name) else None
+
+
+def _locate_vault(cli_vault: str | None, *, project_env: bool = True) -> tuple[str, dict[str, str], str] | None:
+    """Which vault was named, the values of the file that named it, and that source.
+
+    One order for every command: `@name`, a path, `OBSIDIAN_VAULT_PATH` in the
+    environment, the nearest `.env`, the global config. None — after saying why
+    — only for a malformed `@name`. The value may be empty: a file that names
+    the vault and leaves it blank says "no vault here", and the caller decides
+    what that means for its command. A path is returned as given: `setup`
+    creates the directory, so existence is not checked here.
+    """
+    if cli_vault is not None and cli_vault.startswith("@"):
+        path = named_vault_file(cli_vault[1:])
+        if path is None:
+            print("error: named vault must use @ followed by letters, digits, _ or -", file=sys.stderr)
+            return None
+        config = _read_config_file(path)
+        return config.get("OBSIDIAN_VAULT_PATH", ""), config, str(path)
+    if cli_vault is not None:
+        return cli_vault, {}, "explicit-vault"
+    from_env = _env_vault()
+    if from_env:
+        return from_env, {"OBSIDIAN_VAULT_PATH": from_env}, "environment"
+    if project_env:
+        local, env_file = _nearest_env_config()
+        if env_file is not None:
+            return local.get("OBSIDIAN_VAULT_PATH", ""), local, str(env_file)
+    config = _read_config_file(GLOBAL_CONFIG)
+    return config.get("OBSIDIAN_VAULT_PATH", ""), config, str(GLOBAL_CONFIG)
+
+
 def _resolve_schema_command_context(
     vault_arg: str | None,
 ) -> tuple[Path, dict[str, str], str] | None:
-    config: dict[str, str]
-    config_source: str
-    if vault_arg and vault_arg.startswith("@"):
-        name = vault_arg[1:]
-        if not name or re.fullmatch(r"[A-Za-z0-9_-]+", name) is None:
-            print("error: named vault must use @ followed by letters, digits, _ or -", file=sys.stderr)
-            return None
-        path = GLOBAL_CONFIG_DIR / f"config.{name}"
-        config = _read_config_file(path)
-        config_source = str(path)
-        resolved = config.get("OBSIDIAN_VAULT_PATH", "")
-    elif vault_arg is not None:
-        config = {}
-        config_source = "explicit-vault"
-        resolved = vault_arg
-    elif _env_vault():
-        config = {"OBSIDIAN_VAULT_PATH": _env_vault()}
-        config_source = "environment"
-        resolved = config["OBSIDIAN_VAULT_PATH"]
-    else:
-        current = Path.cwd().resolve()
-        config = {}
-        config_source = str(GLOBAL_CONFIG)
-        while True:
-            candidate = current / ".env"
-            local = _read_config_file(candidate)
-            if "OBSIDIAN_VAULT_PATH" in local:
-                config = local
-                config_source = str(candidate)
-                break
-            if current == HOME or current.parent == current:
-                break
-            current = current.parent
-        if not config:
-            config = _read_config_file(GLOBAL_CONFIG)
-        resolved = config.get("OBSIDIAN_VAULT_PATH", "")
+    located = _locate_vault(vault_arg)
+    if located is None:
+        return None
+    resolved, config, config_source = located
     if not resolved:
         if config_source.endswith(".env"):
             _report_empty_local_vault(config_source)
@@ -3018,25 +3052,11 @@ def cmd_snapshots_apply(args: argparse.Namespace) -> int:
 
 
 def _resolve_command_vault(vault_arg: str | None) -> Path | None:
-    resolved = (
-        vault_arg
-        if vault_arg is not None
-        else _env_vault() or _read_config_value("OBSIDIAN_VAULT_PATH")
-    )
-    if not resolved:
-        print("error: vault not configured; pass a path or run obsidian-wiki setup", file=sys.stderr)
-        return None
-    vault = Path(resolved).expanduser().resolve()
-    if not vault.is_dir():
-        print(f"error: vault not found: {vault}", file=sys.stderr)
-        return None
-    return vault
-
-
-def _resolve_context_pack_vault(vault_arg: str | None) -> Path | None:
-    """The same resolution as every other command, `@name` and the environment
-    included: this one used to walk up for a `.env` on its own and treat an
-    `@name` as a path."""
+    """The same resolution as every other command, `@name` and the nearest
+    `.env` included. `context-pack` used to walk up for a `.env` on its own and
+    treat an `@name` as a path; `raw expire` and the `decide` screens read the
+    global config directly, so `--vault @work` looked for a directory literally
+    named `@work` and a project `.env` was never consulted."""
     context = _resolve_schema_command_context(vault_arg)
     return None if context is None else context[0]
 
@@ -4159,6 +4179,11 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     except MemoryError_ as exc:
         print(f"obsidian-wiki mcp: {exc}", file=sys.stderr)
         return 1
+    # A mistyped path used to start a server over nothing and answer every
+    # tool call with a not-found; `serve` already refused, this did not.
+    if not vault.is_dir():
+        print(f"obsidian-wiki mcp: vault not found: {vault}", file=sys.stderr)
+        return 1
     os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
     # stdio opens no network listener, so the HTTP server's API key guards nothing here.
     os.environ["WIKI_ALLOW_ANONYMOUS"] = "1"
@@ -4189,6 +4214,9 @@ def cmd_ui(args: argparse.Namespace) -> int:
         vault = resolve_vault(args.vault)
     except MemoryError_ as exc:
         print(f"obsidian-wiki ui: {exc}", file=sys.stderr)
+        return 1
+    if not vault.is_dir():
+        print(f"obsidian-wiki ui: vault not found: {vault}", file=sys.stderr)
         return 1
     os.environ["OBSIDIAN_VAULT_PATH"] = str(vault)
     # Loopback is the guard here, so no key is needed unless one is already set.
@@ -4636,7 +4664,7 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
 def cmd_context_pack(args: argparse.Namespace) -> int:
     from obsidian_wiki.context_pack import ContextError, build_context_pack, render_markdown
 
-    vault = _resolve_context_pack_vault(args.vault)
+    vault = _resolve_command_vault(args.vault)
     if vault is None:
         return 1
     try:
@@ -4673,7 +4701,7 @@ def cmd_recall(args: argparse.Namespace) -> int:
         except json.JSONDecodeError:
             return 0
         prompt = str(payload.get("prompt", "")) if isinstance(payload, dict) else ""
-    vault = _resolve_context_pack_vault(args.vault)
+    vault = _resolve_command_vault(args.vault)
     if vault is None:
         return 1
     try:
@@ -4794,11 +4822,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="configure GitHub sync for your vault (git init, .gitignore, remote)",
     )
     ssp.add_argument("remote", help="GitHub (or any git host) repo URL, e.g. https://github.com/you/my-wiki.git")
-    ssp.add_argument("--vault", metavar="PATH", help="absolute path to your Obsidian vault")
+    ssp.add_argument("--vault", metavar="PATH|@NAME", help="vault path or @name (defaults via CWD .env, then global config)")
     ssp.set_defaults(func=cmd_sync_setup)
 
     syp = sub.add_parser("sync", help="commit, pull and push vault changes (notes merge; collisions become conflict copies)")
-    syp.add_argument("--vault", metavar="PATH", help="vault path or @name (a named vault from config.<name>)")
+    syp.add_argument("--vault", metavar="PATH|@NAME", help="vault path or @name (defaults via CWD .env, then global config)")
     syp.add_argument("--hook", action="store_true",
                      help="run from the auto-sync hook: quiet, waits for a running sync, never fails; logs to .git/obsidian-wiki-sync.log")
     syp.add_argument("--wait", type=float, default=300, metavar="SECONDS",
@@ -4806,7 +4834,7 @@ def build_parser() -> argparse.ArgumentParser:
     syp.set_defaults(func=cmd_sync)
 
     udp = sub.add_parser("undo", help="revert the vault's last git commit (or --pending changes); never pushes")
-    udp.add_argument("--vault", metavar="PATH", help="absolute path to your Obsidian vault")
+    udp.add_argument("--vault", metavar="PATH|@NAME", help="vault path or @name (defaults via CWD .env, then global config)")
     udp.add_argument("--pending", action="store_true", help="undo uncommitted changes (checkpointed locally first, so recoverable)")
     udp.set_defaults(func=cmd_undo)
 
@@ -4879,7 +4907,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="for a source file: which existing pages to update, whether it duplicates one, or a new page",
     )
     dct.add_argument("source", help="the source file to ingest (or a vault page, for dedup)")
-    dct.add_argument("--vault", help="vault path (defaults to the configured vault)")
+    dct.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     dct.add_argument("--top", type=int, default=8, help="candidate pages to judge (default: 8)")
     dct.add_argument("--max-source-chars", type=int, default=1500,
                      help="characters of the source sent to the backend (default: 1500)")
@@ -4890,7 +4918,7 @@ def build_parser() -> argparse.ArgumentParser:
         "contradictions",
         help="pairs of sections about the same entity, ranked for reading; never decides",
     )
-    dcc.add_argument("--vault", help="vault path (defaults to the configured vault)")
+    dcc.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     dcc.add_argument("--entity", help="only this entity page (default: every page under entities/)")
     dcc.add_argument("--max-pairs", type=int, default=40, help="cap on section pairs screened (default: 40)")
     dcc.add_argument("--max-section-chars", type=int, default=1200,
@@ -5153,7 +5181,7 @@ def build_parser() -> argparse.ArgumentParser:
         "raw-expire",
         help="archive (or delete) unpromoted _raw/ notes past their `expires:` date; dry run unless --apply",
     )
-    rx.add_argument("--vault", dest="vault", help="vault path (defaults via CWD .env, then global config)")
+    rx.add_argument("--vault", dest="vault", help="vault path or @name (defaults via CWD .env, then global config)")
     rx.add_argument("--apply", action="store_true", help="act on expired notes (default: only list them)")
     rx.add_argument("--delete", action="store_true", help="delete instead of moving to _raw/_expired/")
     rx.add_argument("--today", metavar="YYYY-MM-DD", help="override today's date (testing)")
@@ -5330,7 +5358,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="query the configured vault without passing the raw path each time",
     )
     qq.add_argument("question", help="question to ask against the vault index")
-    qq.add_argument("--vault", help="override OBSIDIAN_VAULT_PATH for this query")
+    qq.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     qq.add_argument("--top", type=int, default=8, help="number of candidate pages to rank (default: 8)")
     qq.add_argument("--max-read", type=int, default=3, help="max pages to return in should_read (default: 3)")
     qq.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -5392,7 +5420,7 @@ def build_parser() -> argparse.ArgumentParser:
         "eval",
         help="score the vault query index against a gold set (recall@k, MRR, intent accuracy)",
     )
-    ev.add_argument("--vault", help="override OBSIDIAN_VAULT_PATH")
+    ev.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     ev.add_argument(
         "--gold",
         metavar="FILE",
@@ -5497,11 +5525,11 @@ def build_parser() -> argparse.ArgumentParser:
     ru.set_defaults(func=cmd_rules)
 
     mc = sub.add_parser("mcp", help="serve the vault's memory tools over stdio (needs the [server] extra)")
-    mc.add_argument("--vault", help="vault path (default: resolved from .env or the global config)")
+    mc.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     mc.set_defaults(func=cmd_mcp)
 
     ui = sub.add_parser("ui", help="browse the vault in a local web viewer (needs the [server] extra)")
-    ui.add_argument("--vault", help="vault path (default: resolved from .env or the global config)")
+    ui.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     ui.add_argument("--port", type=int, default=3114, help="port on 127.0.0.1 (default: 3114)")
     ui.add_argument("--no-open", action="store_true", help="don't open a browser tab")
     ui.set_defaults(func=cmd_ui)
@@ -5518,7 +5546,7 @@ def build_parser() -> argparse.ArgumentParser:
   obsidian-wiki serve --sync-interval 300               two-way git sync every 5 minutes""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    sv.add_argument("--vault", help="vault path (default: resolved from .env or the global config)")
+    sv.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     sv.add_argument("--host", help="interface to bind (default: $WIKI_HOST or 127.0.0.1)")
     sv.add_argument("--port", type=int, help="port (default: $WIKI_PORT or 8080)")
     sv.add_argument(
@@ -5685,7 +5713,7 @@ need quoting: query="how do transformers work".""",
         help="compile a token-bounded vault slice for a downstream agent",
     )
     cp.add_argument("topic", nargs="?", help="topic to retrieve; omit only with --recent")
-    cp.add_argument("--vault", help="override OBSIDIAN_VAULT_PATH")
+    cp.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     cp.add_argument(
         "--budget",
         type=int,
@@ -5727,7 +5755,7 @@ need quoting: query="how do transformers work".""",
         help="print up to a few vault notes relevant to a prompt, or nothing when none clearly are",
     )
     rc.add_argument("prompt", nargs="?", help="the prompt to match; omit with --hook")
-    rc.add_argument("--vault", help="override OBSIDIAN_VAULT_PATH")
+    rc.add_argument("--vault", help="vault path or @name (defaults via CWD .env, then global config)")
     rc.add_argument("--hook", action="store_true", help="read a Claude Code UserPromptSubmit payload from stdin")
     rc.add_argument("--max-notes", type=int, default=4, help="most notes to list (default: 4)")
     rc.add_argument("--max-chars", type=int, default=900, help="character budget for the brief (default: 900)")
@@ -5757,7 +5785,8 @@ need quoting: query="how do transformers work".""",
 def _add_setup_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--vault-only", action="store_true",
                     help="initialize vault and shared wiki config only; no agent installs, hooks or sync")
-    sp.add_argument("--vault", metavar="PATH", help="absolute path to your Obsidian vault")
+    sp.add_argument("--vault", metavar="PATH|@NAME",
+                    help="absolute path to your Obsidian vault, or @name to make a named vault the default")
     sp.add_argument(
         "--project",
         nargs="?",

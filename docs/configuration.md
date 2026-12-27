@@ -2,7 +2,7 @@
 
 ## How config is resolved
 
-Skills resolve the vault path in this order:
+Skills and every CLI command resolve the vault path in this order:
 
 0. **Inline vault override (`@name`)** — an `@<name>` token anywhere in a request resolves `<config dir>/config.<name>` directly, overriding everything below, **for that request only**.
 1. **An explicit path** — `--vault <path>` on a CLI command, or the path an agent names for the Python client.
@@ -10,6 +10,12 @@ Skills resolve the vault path in this order:
 3. **Walk up from CWD** — look for a `.env` in the current directory, then each parent, up to `$HOME`. Stop at the first one containing `OBSIDIAN_VAULT_PATH`.
 4. **Global config** — `<config dir>/config`.
 5. **Prompt setup** — if none of these exists, you'll be told to run setup.
+
+One lookup answers for all of them: `sync`, `undo`, `sync-setup`, `doctor`, `raw-expire` and the `decide` screens follow the project `.env` and `@name` exactly as `memory` and `query` do, and the Python client, `mcp`, `ui` and `serve` read `@name` too — `mcp --vault @work` and `Memory("@work")` are the same vault as `sync --vault @work`. Three details worth knowing:
+
+- A `.env` holding `OBSIDIAN_VAULT_PATH=` with nothing after it stops the lookup right there: nothing falls through to the global vault, and the error names that file. A project that says "no vault here" must not have its writes land elsewhere — and a copied `.env.example` does the same by accident, so set it or delete the line.
+- `setup` is the one command that skips step 3. It writes the global default, and a project `.env` adopted there would make one project's vault every later command's default.
+- `mcp` and `ui` refuse a `--vault` that is not a directory before starting the server, as `serve` does; a mistyped path used to serve an empty vault and answer every tool call with a not-found.
 
 ### Where the global config lives
 

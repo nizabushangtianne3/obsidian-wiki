@@ -117,29 +117,41 @@ def _render_messages(messages: Sequence[dict]) -> str:
 
 
 def resolve_vault(explicit: Optional[str] = None) -> Path:
-    """Explicit path, then ``OBSIDIAN_VAULT_PATH``, then the Config Resolution
-    Protocol: a ``.env`` up the tree, then the global config."""
+    """``@name`` or an explicit path, then ``OBSIDIAN_VAULT_PATH``, then the
+    Config Resolution Protocol: a ``.env`` up the tree, then the global config.
+    A ``.env`` that names the vault and leaves it empty blocks the global
+    config, as it does for the CLI: a project that says "no vault here" must
+    not have its writes land in the global one. ``@name`` reads the same
+    ``config.<name>`` file the CLI does, so ``mcp --vault @work`` and
+    ``Memory("@work")`` are one vault."""
     if explicit:
+        if explicit.startswith("@"):
+            return _named_vault(explicit)
         return Path(explicit).expanduser().resolve()
 
     from_env = os.environ.get("OBSIDIAN_VAULT_PATH", "").strip()
     if from_env:
         return Path(from_env).expanduser().resolve()
 
-    def read(path: Path) -> str:
+    def read(path: Path) -> tuple[bool, str]:
         if not path.is_file():
-            return ""
+            return False, ""
         for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
             line = raw.strip()
             if line.startswith("OBSIDIAN_VAULT_PATH="):
-                return line.split("=", 1)[1].strip().strip("'\"")
-        return ""
+                return True, line.split("=", 1)[1].strip().strip("'\"")
+        return False, ""
 
     current, home = Path.cwd().resolve(), Path.home().resolve()
     while True:
-        found = read(current / ".env")
+        found, value = read(current / ".env")
         if found:
-            return Path(found).expanduser().resolve()
+            if not value:
+                raise MemoryError_(
+                    f"{current / '.env'} sets OBSIDIAN_VAULT_PATH to empty, which blocks the "
+                    "global config. Set it, delete the line, or pass Memory('/path/to/vault')."
+                )
+            return Path(value).expanduser().resolve()
         if current == home or current.parent == current:
             break
         current = current.parent
@@ -148,14 +160,27 @@ def resolve_vault(explicit: Optional[str] = None) -> Path:
     legacy = Path.home() / ".obsidian-wiki"
     if legacy.is_dir() and not config_dir.exists():
         config_dir = legacy
-    found = read(config_dir / "config")
-    if found:
-        return Path(found).expanduser().resolve()
+    found, value = read(config_dir / "config")
+    if found and value:
+        return Path(value).expanduser().resolve()
 
     raise MemoryError_(
         "No vault configured. Pass Memory('/path/to/vault'), set "
         "OBSIDIAN_VAULT_PATH, or run `obsidian-wiki setup`."
     )
+
+
+def _named_vault(token: str) -> Path:
+    from obsidian_wiki.cli import _read_config_file, named_vault_file
+
+    path = named_vault_file(token[1:])
+    value = _read_config_file(path).get("OBSIDIAN_VAULT_PATH", "") if path is not None else ""
+    if not value:
+        raise MemoryError_(
+            f"No vault is {token!r}. A named vault is OBSIDIAN_VAULT_PATH in "
+            "<config dir>/config.<name>, where <name> is letters, digits, _ or - only."
+        )
+    return Path(value).expanduser().resolve()
 
 
 class Memory:

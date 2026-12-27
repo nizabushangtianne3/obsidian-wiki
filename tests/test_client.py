@@ -77,6 +77,39 @@ def test_a_dot_env_up_the_tree_configures_the_vault(tmp_path: Path, monkeypatch:
     assert Memory().vault == vault.resolve()
 
 
+def test_an_empty_dot_env_vault_blocks_the_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project that says "no vault here" must not have its writes land in the
+    global one. The CLI already refused; the client used to walk past the line."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("OBSIDIAN_VAULT_PATH=\n", encoding="utf-8")
+    monkeypatch.delenv("OBSIDIAN_VAULT_PATH", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.chdir(project)
+    with pytest.raises(MemoryError_, match="sets OBSIDIAN_VAULT_PATH to empty"):
+        Memory()
+
+
+def test_a_named_vault_configures_the_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`@name` reads the same `config.<name>` file the CLI does, so
+    `mcp --vault @work` and `Memory("@work")` are one vault. The client used to
+    take it as a path."""
+    from obsidian_wiki import cli
+
+    vault = tmp_path / "work"
+    Memory(str(vault), create=True)
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    monkeypatch.setattr(cli, "GLOBAL_CONFIG_DIR", config_dir)
+    (config_dir / "config.work").write_text(f'OBSIDIAN_VAULT_PATH="{vault}"\n', encoding="utf-8")
+
+    assert Memory("@work").vault == vault.resolve()
+    with pytest.raises(MemoryError_, match="No vault is '@nobody'"):
+        Memory("@nobody")
+    with pytest.raises(MemoryError_, match="No vault is '@bad name!'"):
+        Memory("@bad name!")
+
+
 # --------------------------------------------------------------------------
 # add / search — the round trip that has to work
 # --------------------------------------------------------------------------
