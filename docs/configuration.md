@@ -5,9 +5,11 @@
 Skills resolve the vault path in this order:
 
 0. **Inline vault override (`@name`)** — an `@<name>` token anywhere in a request resolves `<config dir>/config.<name>` directly, overriding everything below, **for that request only**.
-1. **Walk up from CWD** — look for a `.env` in the current directory, then each parent, up to `$HOME`. Stop at the first one containing `OBSIDIAN_VAULT_PATH`.
-2. **Global config** — `<config dir>/config`.
-3. **Prompt setup** — if neither exists, you'll be told to run setup.
+1. **An explicit path** — `--vault <path>` on a CLI command, or the path an agent names for the Python client.
+2. **Environment** — `OBSIDIAN_VAULT_PATH` set in the shell comes before any file. The Python client and the server bind to it, and so does every CLI command; until they did, a vault named there was honored by one door and ignored by another. An empty value means unset.
+3. **Walk up from CWD** — look for a `.env` in the current directory, then each parent, up to `$HOME`. Stop at the first one containing `OBSIDIAN_VAULT_PATH`.
+4. **Global config** — `<config dir>/config`.
+5. **Prompt setup** — if none of these exists, you'll be told to run setup.
 
 ### Where the global config lives
 
