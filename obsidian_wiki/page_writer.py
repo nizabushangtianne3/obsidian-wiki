@@ -31,7 +31,13 @@ from obsidian_wiki import clock
 from obsidian_wiki.memory import atomic_write, parse_frontmatter
 from obsidian_wiki.page_names import page_path, page_stem
 from obsidian_wiki.staging import StagingError, resolve_in_vault
-from obsidian_wiki.vault import FRONTMATTER_RE, skipped_dir, split_frontmatter
+from obsidian_wiki.vault import (
+    FRONTMATTER_RE,
+    PAGE_HEALTH_SKIP_DIRS,
+    missing_frontmatter_fields,
+    skipped_dir,
+    split_frontmatter,
+)
 
 
 class WriteRejected(Exception):
@@ -477,11 +483,13 @@ def _project_warnings(document: str, vault: Path | None = None) -> list[str]:
     before its project page, and refusing it would make the normal order
     impossible. `memory raw` reports the same fact for pages already on disk.
     """
-    from obsidian_wiki.raw_status import _nearest, registered_projects
-
     project = str(parse_frontmatter(split_frontmatter(document)[0]).get("project") or "").strip()
     if not project or project.lower() == "null":
         return []
+    # Imported only for the page that names a project: most name none, and a
+    # write does not otherwise load the module.
+    from obsidian_wiki.raw_status import _nearest, registered_projects
+
     registered = registered_projects(vault or VAULT)
     if project in registered or project.casefold() in {name.casefold() for name in registered}:
         return []
@@ -498,10 +506,7 @@ def _frontmatter_warnings(rel: str, document: str) -> list[str]:
     says so. Checked with lint's own rule, on the document as stored. A page in
     a folder lint skips (`_raw/` is a rough capture by design) warns nothing.
     """
-    from obsidian_wiki.lint import SKIP_DIRS as LINT_SKIP_DIRS
-    from obsidian_wiki.lint import missing_frontmatter_fields
-
-    if skipped_dir(rel, LINT_SKIP_DIRS) or not FRONTMATTER_RE.match(document):
+    if skipped_dir(rel, PAGE_HEALTH_SKIP_DIRS) or not FRONTMATTER_RE.match(document):
         return []
     missing = missing_frontmatter_fields(split_frontmatter(document)[0])
     if not missing:
@@ -519,13 +524,11 @@ def _summary_warning(rel: str, document: str) -> list[str]:
     holds the document. A note with no frontmatter at all is a rough capture by
     design and warns nothing, as in lint.
     """
-    from obsidian_wiki.lint import SKIP_DIRS as LINT_SKIP_DIRS
-
     front = split_frontmatter(document)[0]
     if not front:
         return []
     in_raw = rel.split("/", 1)[0] == "_raw"
-    if not in_raw and skipped_dir(rel, LINT_SKIP_DIRS):
+    if not in_raw and skipped_dir(rel, PAGE_HEALTH_SKIP_DIRS):
         return []
     if str(parse_frontmatter(front).get("summary") or "").strip():
         return []

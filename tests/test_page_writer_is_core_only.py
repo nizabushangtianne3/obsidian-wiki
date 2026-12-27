@@ -65,3 +65,30 @@ def test_page_writer_imports_with_the_server_extra_blocked() -> None:
                           timeout=60)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip().endswith("obsidian_wiki.page_writer")
+
+
+def test_a_plain_write_imports_neither_lint_nor_raw_status() -> None:
+    """The write doors' warnings read lint's rules from `vault`, and the project
+    warning imports `raw_status` only for a page that names a project. Each
+    stands alone at about 60 ms of import time, but most of that is shared
+    with what a write already loads: end to end, a CLI `memory write` went
+    from about 155 ms to about 145 ms when they left the path (2026-12-27).
+    This keeps them out of it."""
+    import os
+
+    probe = (
+        "import pathlib, sys, tempfile\n"
+        "from obsidian_wiki import page_writer\n"
+        "with tempfile.TemporaryDirectory() as d:\n"
+        "    page_writer.VAULT = pathlib.Path(d)\n"
+        "    page_writer.write_page(title='T', category='concepts', content='Body.', summary='s')\n"
+        "loaded = sorted(m for m in sys.modules if m in ('obsidian_wiki.lint', 'obsidian_wiki.raw_status'))\n"
+        "assert not loaded, loaded\n"
+        "print('OK')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                          cwd=str(PACKAGE.parent),
+                          env={**os.environ, "OBSIDIAN_VAULT_PATH": os.devnull},
+                          timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().endswith("OK")

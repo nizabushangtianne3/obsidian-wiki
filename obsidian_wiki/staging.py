@@ -274,7 +274,7 @@ def risks(vault: Path, rel: str, *, min_confidence: float = REVIEW_MIN_CONFIDENC
     An update is compared with its live page: a dispute someone already accepted
     does not hold every later edit.
     """
-    from obsidian_wiki.lint import REQUIRED_FRONTMATTER
+    from obsidian_wiki.vault import REQUIRED_FRONTMATTER
     from obsidian_wiki.memory import _contradicts_targets, parse_frontmatter
 
     vault = Path(vault)

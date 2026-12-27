@@ -35,8 +35,30 @@ SKIP_DIRS = frozenset({
     ".obsidian", ".git", "venv", "node_modules", "__pycache__",
 })
 
+#: Folders the page-health rules leave alone: the tool state above plus
+#: `_bootstrap`, which holds installed copies of skills and instructions —
+#: graph pages (`duplicate_stems` reads them) but not authored knowledge. lint
+#: skips them, and so do the write doors' warnings, so neither reports a page
+#: the other does not.
+PAGE_HEALTH_SKIP_DIRS = SKIP_DIRS | {"_bootstrap"}
+
 #: CRLF-tolerant so a vault edited on Windows parses the same as one from Unix.
 FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", re.DOTALL)
+
+
+#: The keys every page header carries. `missing_frontmatter_fields` is the one
+#: rule for which of them a header lacks: lint's `missing_frontmatter` finding
+#: and the write doors' warnings both read it, so a page the writer lets through
+#: is reported in the same words lint uses. It lives here, below both, so that
+#: writing a page never imports `lint` for it.
+REQUIRED_FRONTMATTER = ("title", "category", "tags", "sources", "created", "updated")
+FIELD_RE = re.compile(r"^([A-Za-z_][\w-]*):", re.MULTILINE)
+
+
+def missing_frontmatter_fields(frontmatter: str) -> list[str]:
+    """The required keys a frontmatter block does not name, in REQUIRED_FRONTMATTER order."""
+    present = set(FIELD_RE.findall(frontmatter))
+    return [field for field in REQUIRED_FRONTMATTER if field not in present]
 # A bare `>`, `>-`, `>+`, `|`, `|-`, `|+` (optionally followed by an indent
 # indicator digit) marks a YAML block scalar — the real value lives on the
 # following indented lines, not on this line.

@@ -22,12 +22,14 @@ from obsidian_wiki.provenance import (
     invert_pages,
     parse_snapshots_field,
 )
-from obsidian_wiki.vault import SKIP_DIRS as VAULT_SKIP_DIRS
 from obsidian_wiki.vault import (
+    FIELD_RE as _FIELD_RE,
+    PAGE_HEALTH_SKIP_DIRS,
     _NESTED_FRONTMATTER_RE,
     iter_instruction_files,
     iter_md,
     iter_md_with_rel,
+    missing_frontmatter_fields,
     okignore_patterns,
     okignored,
     rel_posix,
@@ -47,20 +49,10 @@ from obsidian_wiki.trust import (
     validate_trust_metadata,
 )
 
-#: Tool state (`_meta`, `_readouts`) lives in `vault.SKIP_DIRS`, shared with
-#: every other reader. `_bootstrap` is different: those are installed copies of
-#: skills and instructions, so they *are* graph pages — `duplicate_stems` reads
-#: them through `iter_graph_pages` and must keep doing so — but they are not
-#: authored knowledge, so the page-health rules leave them alone.
-SKIP_DIRS = VAULT_SKIP_DIRS | {"_bootstrap"}
-REQUIRED_FRONTMATTER = (
-    "title",
-    "category",
-    "tags",
-    "sources",
-    "created",
-    "updated",
-)
+#: Tool state and `_bootstrap` (installed skill copies: graph pages, not
+#: authored knowledge) are left alone by every page-health rule; the set is
+#: `vault`'s so the write doors' warnings skip the same folders.
+SKIP_DIRS = PAGE_HEALTH_SKIP_DIRS
 # Introduced by the trust-ledger rollout (#28, #132). Legacy pages that predate
 # the schema are missing these by construction; enforcement is staged behind
 # lint_vault's strict_trust switch so upgrading obsidian-wiki doesn't fail-close
@@ -78,20 +70,6 @@ OVERSIZED_PAGE_BYTES = 1_000_000
 ALLOWED_RELATIONSHIP_TYPES = frozenset(
     {"extends", "implements", "contradicts", "derived_from", "uses", "replaces", "related_to"}
 )
-
-_FIELD_RE = re.compile(r"^([A-Za-z_][\w-]*):", re.MULTILINE)
-
-
-def missing_frontmatter_fields(frontmatter: str) -> list[str]:
-    """The required keys a frontmatter block does not name, in REQUIRED_FRONTMATTER order.
-
-    The one rule for "which keys must a page's header carry": this lint's
-    `missing_frontmatter` finding and the write tools' warning both read it, so
-    a page the writer lets through is reported in the same words lint uses.
-    """
-    present = set(_FIELD_RE.findall(frontmatter))
-    return [field for field in REQUIRED_FRONTMATTER if field not in present]
-
 
 _WIKILINK_RE = re.compile(r"\[\[([^\]|#]+?)(?:[|#][^\]]*?)?\]\]")
 # `[[page#Heading]]` / `[[page#^block-id]]`: the page target and the anchor after the first `#`.
