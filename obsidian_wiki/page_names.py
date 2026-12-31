@@ -13,7 +13,7 @@ from pathlib import Path
 
 from obsidian_wiki.links import GLYPH_SELECTORS
 from obsidian_wiki.memory import parse_frontmatter
-from obsidian_wiki.vault import split_frontmatter
+from obsidian_wiki.vault import is_device_name, split_frontmatter
 
 # File systems cap a name at 255 bytes, and one Hangul or Han letter takes 3.
 # 180 leaves room for `.md` and the temp-file and conflict-copy affixes.
@@ -23,31 +23,10 @@ MAX_STEM_BYTES = 180
 # of the punctuation a sentence may gain or lose does not.
 _KEY_SYMBOLS = "#%&*@"
 
-# Windows opens a device, not a file, for these names in any folder: a write to
-# `con.md` goes to the console and one to `nul.md` to the bit bucket — both
-# report success and no page lands; `aux.md` fails with "no such file"; and a
-# read of `con.md` blocks. Refused in one spelling on every platform, so a vault
-# made on a Mac stays in step with its Windows copy. `com0` is a port nobody
-# has, not a device; `¹²³` are too.
-_DEVICE_NAMES = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"{kind}{digit}" for kind in ("com", "lpt") for digit in "123456789¹²³"}
-)
-
-
 def _in_name(char: str) -> bool:
     # Combining marks spell vowels in Hindi, Thai and others. U+FE0E and U+FE0F are
     # marks too, but belong to the emoji before them, which isn't kept either.
     return char.isalnum() or (unicodedata.category(char) in ("Mn", "Mc") and char not in "\ufe0e\ufe0f")
-
-
-def is_device_name(name: str) -> bool:
-    """True for `con`, `aux.md`, `COM1`, `lpt¹.txt`: a segment Windows turns into a device.
-
-    The test is on the part before the first dot, as Windows does it, so
-    `con.notes.md` is the console too and `console.md` is a page.
-    """
-    return name.split(".", 1)[0].rstrip(" ").lower() in _DEVICE_NAMES
 
 
 def page_stem(title: str, ascii_stem: str) -> str:

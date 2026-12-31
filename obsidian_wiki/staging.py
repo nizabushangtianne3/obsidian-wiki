@@ -26,9 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from obsidian_wiki.links import _FENCE_RE, strip_code
-from obsidian_wiki.page_names import is_device_name
 from obsidian_wiki.temporal import superseded_target
-from obsidian_wiki.vault import iter_md_under, okignore_patterns, okignored, split_frontmatter
+from obsidian_wiki.vault import iter_md_under, is_device_name, okignore_patterns, okignored, split_frontmatter
 
 STAGING_DIR = "_staging"
 RAW_DIR = "_raw"

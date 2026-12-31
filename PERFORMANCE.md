@@ -90,6 +90,14 @@ message.
   non-archive links before allocating snapshot forms. `bundled_skills_digest`
   walks once with `os.walk` instead of `rglob` and hashes each file's bytes
   directly, dropping the warm digest from 18.8 ms to 14.7 ms on Windows.
+- **The device-name check lives in the `vault` leaf.** `staging.resolve_in_vault`
+  refuses Windows device names on every staged write, and it took the check from
+  `page_names` — which imports `memory` for `parse_frontmatter`, a module
+  `staging` had deliberately kept out of its import (two lazy uses inside
+  functions). That put `memory` back on the path: `import obsidian_wiki.staging`
+  went 61.8 ms → 47.7 ms once the check moved to `vault`, and
+  `test_import_cost` pins that `staging` loads neither `memory` nor
+  `page_names`.
 
 ## Reproducing
 

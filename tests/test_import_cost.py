@@ -88,6 +88,22 @@ def test_hook_events_do_not_load_the_runtime_probe_executor() -> None:
     assert proc.stdout.strip().splitlines()[-1] == "[]"
 
 
+def test_staging_import_does_not_load_memory() -> None:
+    """`staging` keeps its two uses of `memory` inside functions on purpose, and
+    `resolve_in_vault` is reached by every staged write. Importing the device-name
+    check from `page_names` (which needs `memory` for `parse_frontmatter`) put
+    ~30 ms back on that path; the check lives in the `vault` leaf instead."""
+    code = (
+        "import sys\n"
+        "import obsidian_wiki.staging\n"
+        "print(sorted(m for m in sys.modules if m in ('obsidian_wiki.memory', 'obsidian_wiki.page_names')))\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True, cwd=REPO_ROOT)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "[]"
+
+
 def test_building_the_parser_does_not_load_importlib_metadata() -> None:
     """`action="version"` formats its string when the parser is built, and the
     parser is built first thing in `main()` — so `-V` used to be paid for by

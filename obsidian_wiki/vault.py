@@ -358,3 +358,25 @@ def is_redirect_stub(path: Path) -> bool:
         return False
     frontmatter = split_frontmatter(text)[0]
     return bool(REDIRECTS_TO_RE.search(frontmatter))
+
+
+# Windows opens a device, not a file, for these names in any folder: a write to
+# `con.md` goes to the console and one to `nul.md` to the bit bucket — both
+# report success and no page lands; `aux.md` fails with "no such file"; and a
+# read of `con.md` blocks. Refused in one spelling on every platform, so a vault
+# made on a Mac stays in step with its Windows copy. `com0` is a port nobody
+# has, not a device; `¹²³` are too. Lives here, a leaf, so that `staging` can
+# refuse such a path without importing `page_names` (and through it `memory`).
+_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"{kind}{digit}" for kind in ("com", "lpt") for digit in "123456789¹²³"}
+)
+
+
+def is_device_name(name: str) -> bool:
+    """True for `con`, `aux.md`, `COM1`, `lpt¹.txt`: a segment Windows turns into a device.
+
+    The test is on the part before the first dot, as Windows does it, so
+    `con.notes.md` is the console too and `console.md` is a page.
+    """
+    return name.split(".", 1)[0].rstrip(" ").lower() in _DEVICE_NAMES
