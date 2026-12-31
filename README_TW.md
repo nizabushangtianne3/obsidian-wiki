@@ -1,6 +1,6 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/logo.png" alt="obsidian-wiki logo" width="96" height="96"></p>
 <h1 align="center">obsidian-wiki</h1>
-<!-- mcp-name: io.github.Ar9av/obsidian-wiki -->
+<!-- mcp-name: io.github.nizabushangtianne3/obsidian-wiki -->
 
 <p align="center"><b>一個由 AI agent 陪你一起養大的數位大腦。</b></p>
 

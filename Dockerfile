@@ -5,7 +5,7 @@
 FROM python:3.12-slim
 
 # Ownership proof for the MCP Registry (server.json); must match its "name".
-LABEL io.modelcontextprotocol.server.name="io.github.Ar9av/obsidian-wiki"
+LABEL io.modelcontextprotocol.server.name="io.github.nizabushangtianne3/obsidian-wiki"
 
 # git: obsidian_wiki/sync.py shells out to it for vault backup and two-way sync
 # (WIKI_GIT_REMOTE). openssh-client: for git@ remotes with a mounted deploy key.

@@ -74,8 +74,9 @@ they belong to whoever owns the name, not to whoever runs the workflow:
   that owns the `obsidian-wiki` project there; a fork's push would fail with
   `invalid-publisher`.
 - `MCP_REGISTRY_PUBLISH=true` — list the release in the MCP Registry
-  (`mcp-registry.yml`). It verifies ownership of the `io.github.Ar9av/*`
-  namespace and waits for the PyPI package and the GHCR image.
+  (`mcp-registry.yml`). It verifies ownership of the `io.github/<owner>/*`
+  namespace of this repository and waits for its GHCR image; `server.json` lists the
+  image and the remote only — the PyPI project belongs to upstream.
 
 Without the variables both jobs are skipped, so a tag is green end to end.
 

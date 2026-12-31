@@ -194,15 +194,14 @@ refuses to deploy until a volume is mounted at `/vault`. Add the volume and `WIK
 ## MCP Registry
 
 The server is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as
-`io.github.Ar9av/obsidian-wiki`, from [`server.json`](../server.json). Clients that browse the
-registry (VS Code, Copilot) can install it three ways:
+`io.github.nizabushangtianne3/obsidian-wiki`, from [`server.json`](../server.json). Clients that browse the
+registry (VS Code, Copilot) can install it two ways:
 
-- the PyPI package over stdio: `uvx --with fastapi --with mcp obsidian-wiki mcp`
 - the image over stdio, with your vault mounted
 - a remote entry pointing at your own host
 
 Every release tag re-publishes it from `.github/workflows/mcp-registry.yml` when the repository
-variable `MCP_REGISTRY_PUBLISH` is `true`, once PyPI and GHCR have the new version. The registry
+variable `MCP_REGISTRY_PUBLISH` is `true`, once GHCR has the new version. The registry
 checks ownership against the `mcp-name:` comment in the README and the image's
 `io.modelcontextprotocol.server.name` label.
 

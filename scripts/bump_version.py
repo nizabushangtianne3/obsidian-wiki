@@ -70,10 +70,21 @@ def _set_plugin(version: str) -> None:
     PLUGIN.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _server_versions() -> tuple[str, str, str]:
+def _server_versions() -> dict[str, str]:
+    """server.json's version and each listed package's, keyed for `check`.
+
+    Only the OCI package is listed: `obsidian-wiki` on PyPI is the upstream
+    repository's build, so a PyPI entry here would name a package this fork
+    does not publish. A `pypi` entry is still read if one is ever added back.
+    """
     data = json.loads(SERVER.read_text(encoding="utf-8"))
-    packages = {package["registryType"]: package for package in data["packages"]}
-    return data["version"], packages["pypi"]["version"], packages["oci"]["identifier"]
+    versions = {"server.json": data["version"]}
+    for package in data["packages"]:
+        if package["registryType"] == "pypi":
+            versions["server.json pypi"] = package["version"]
+        elif package["registryType"] == "oci":
+            versions["server.json oci"] = package["identifier"].rsplit(":v", 1)[-1]
+    return versions
 
 
 def _set_server(version: str) -> None:
@@ -132,15 +143,12 @@ def check(expected: str | None = None) -> int:
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
-    server, pypi, oci = _server_versions()
     sources = {
         "pyproject.toml": _pyproject_version(),
         ".claude-plugin/plugin.json": _plugin_version(),
-        "server.json": server,
-        "server.json pypi": pypi,
-        "server.json oci": oci.rsplit(":v", 1)[-1],
         "obsidian_wiki/_version.py": _source_version(),
     }
+    sources.update(_server_versions())
     if UV_LOCK.is_file():  # a source tree built without uv has no lock to agree with
         sources["uv.lock"] = _lock_version()
     wrong = {name: value for name, value in sources.items() if value != expected}

@@ -54,7 +54,7 @@ def test_release_versions_agree() -> None:
 
     assert plugin["version"] == version
     assert server["version"] == version
-    assert packages["pypi"]["version"] == version
+    assert "pypi" not in packages  # the PyPI project is upstream's; test_deploy_templates says why
     assert packages["oci"]["identifier"].endswith(f":v{version}")
     assert re.search(rf'^__version__ = "{re.escape(version)}"$', source, re.MULTILINE)
     # `uv lock --check` fails on a lock whose root package is not the static version

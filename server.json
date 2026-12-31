@@ -1,38 +1,15 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.Ar9av/obsidian-wiki",
+  "name": "io.github.nizabushangtianne3/obsidian-wiki",
   "title": "obsidian-wiki",
   "description": "Memory for agents in a markdown vault you own: search, read, write, recap, context packs.",
   "repository": {
-    "url": "https://github.com/Ar9av/obsidian-wiki",
+    "url": "https://github.com/nizabushangtianne3/obsidian-wiki",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md",
+  "websiteUrl": "https://github.com/nizabushangtianne3/obsidian-wiki/blob/main/docs/deployment.md",
   "version": "1.0.0",
   "packages": [
-    {
-      "registryType": "pypi",
-      "registryBaseUrl": "https://pypi.org",
-      "identifier": "obsidian-wiki",
-      "version": "1.0.0",
-      "runtimeHint": "uvx",
-      "transport": { "type": "stdio" },
-      "runtimeArguments": [
-        { "type": "named", "name": "--with", "value": "fastapi>=0.115", "description": "MCP server dependency (the [server] extra)" },
-        { "type": "named", "name": "--with", "value": "mcp>=2.0", "description": "MCP server dependency (the [server] extra)" }
-      ],
-      "packageArguments": [
-        { "type": "positional", "value": "mcp" }
-      ],
-      "environmentVariables": [
-        {
-          "name": "OBSIDIAN_VAULT_PATH",
-          "description": "Vault to serve. Defaults to the vault obsidian-wiki setup configured.",
-          "format": "filepath",
-          "isRequired": false
-        }
-      ]
-    },
     {
       "registryType": "oci",
       "identifier": "ghcr.io/nizabushangtianne3/obsidian-wiki:v1.0.0",

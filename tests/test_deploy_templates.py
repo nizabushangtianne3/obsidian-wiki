@@ -24,15 +24,32 @@ def test_registry_ownership_markers_match_the_server_name():
 
 
 def test_registry_packages_point_at_what_we_publish():
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     packages = {p["registryType"]: p for p in SERVER_JSON["packages"]}
-    assert packages["pypi"]["identifier"] == re.search(r'^name = "([^"]+)"', pyproject, re.M).group(1)
-    assert packages["pypi"]["packageArguments"] == [{"type": "positional", "value": "mcp"}]
+    # No PyPI package: `obsidian-wiki` there is the upstream repository's build, and a
+    # registry entry naming it would install upstream's server under this fork's name.
+    assert set(packages) == {"oci"}
     assert packages["oci"]["identifier"].startswith(f"{IMAGE}:")
-    # The uvx --with list must cover the [server] extra that `obsidian-wiki mcp` imports.
-    withs = {a["value"].split(">=")[0] for a in packages["pypi"]["runtimeArguments"]}
-    assert {"fastapi", "mcp"} <= withs
+    assert packages["oci"]["packageArguments"] == [
+        {"type": "positional", "value": "obsidian-wiki"},
+        {"type": "positional", "value": "mcp"},
+    ]
     assert SERVER_JSON["remotes"][0]["url"].endswith("/mcp/")
+
+
+def test_registry_entry_is_this_repository_s():
+    """server.json names the namespace this repository's owner controls, and the
+    registry workflow publishes this repository's image. As inherited from upstream
+    it named `io.github.Ar9av/*` — unverifiable by this account — and, worse, the
+    workflow waited for this repository's image but stamped the OCI identifier back
+    to upstream's, so a publish would have listed upstream's server."""
+    from obsidian_wiki import update_check
+
+    assert NAME == f"io.github.{update_check.REPO}"
+    assert SERVER_JSON["repository"]["url"] == update_check.FORK_URL
+    assert SERVER_JSON["websiteUrl"].startswith(f"{update_check.FORK_URL}/")
+    workflow = (ROOT / ".github" / "workflows" / "mcp-registry.yml").read_text(encoding="utf-8")
+    assert "ar9av" not in workflow.lower() and "pypi.org" not in workflow
+    assert 'ghcr.io/${GITHUB_REPOSITORY,,}' in workflow
 
 
 def test_every_template_runs_the_image_this_repository_publishes():
