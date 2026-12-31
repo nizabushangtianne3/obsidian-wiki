@@ -48,7 +48,10 @@ jobs:
           twine check dist/*
           wheel=$(ls dist/*.whl)
           echo "Inspecting $wheel"
-          if ! python -m zipfile -l "$wheel" | grep -q "obsidian_wiki/_data/skills/wiki-setup/SKILL.md"; then
+          # Listed first, then searched: under pipefail a `cmd | grep -q` whose grep
+          # exits on the first match can fail cmd with EPIPE and fail the build.
+          listing=$(python -m zipfile -l "$wheel")
+          if ! grep -q "obsidian_wiki/_data/skills/wiki-setup/SKILL.md" <<< "$listing"; then
             echo "::error::wheel is missing bundled skills under obsidian_wiki/_data/skills/"
             exit 1
           fi

@@ -59,14 +59,14 @@ jobs:
         run: |
           set -euo pipefail
           image_ref="ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"
-          for i in $(seq 1 60); do
+          for attempt in $(seq 1 60); do
             pypi=$(curl -fsS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/obsidian-wiki/$VERSION/json" || true)
             image=0
             docker manifest inspect "$image_ref" >/dev/null 2>&1 && image=1
             if [ "$pypi" = "200" ] && [ "$image" = "1" ]; then
               echo "PyPI $VERSION and $image_ref are both live"; exit 0
             fi
-            echo "waiting (pypi=$pypi image=$image)..."; sleep 20
+            echo "waiting (attempt $attempt: pypi=$pypi image=$image)..."; sleep 20
           done
           echo "::error::PyPI $VERSION or image $image_ref never appeared; re-run with workflow_dispatch once they exist"
           exit 1
