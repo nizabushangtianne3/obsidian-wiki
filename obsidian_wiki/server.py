@@ -17,6 +17,8 @@ import functools
 import hmac
 import json
 import os
+import shlex
+import subprocess
 import sys
 import threading
 import time
@@ -31,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from obsidian_wiki import __version__
 from obsidian_wiki.cache import _iter_entries
@@ -55,6 +57,7 @@ from obsidian_wiki.page_writer import VAULT, WriteRejected, _VAULT_WRITE_LOCK, _
 from obsidian_wiki.page_writer import PageWrite as PageWriteData
 from obsidian_wiki.page_writer import WriteResult as WriteResultData
 from obsidian_wiki.page_writer import write_page as _write_page_core
+from obsidian_wiki._proc import no_window_flags
 from obsidian_wiki.vault import (
     iter_md, iter_md_under, iter_md_with_rel, okignore_patterns, okignored, rel_posix, split_frontmatter,
 )
@@ -124,6 +127,10 @@ class SearchCandidate(BaseModel):
 
 
 class SearchResult(BaseModel):
+    # `graph_query` may grow fields (and the search hook adds one); keep them
+    # instead of silently dropping what the builder actually returned.
+    model_config = ConfigDict(extra="allow")
+
     scope: SearchScope = Field(description="What was searched, so 'nothing there' is distinguishable from 'wrong folder'.")
     answer_type: str = Field(
         description="Which shape the rest of the reply takes. `direct` (lexical: read `candidates`), "
@@ -179,11 +186,37 @@ def search(
     # The cached graph is built with include_raw=True and no visibility
     # filter, so only the matching search may reuse it.
     cached = None if public_only else _graph_index_cached()
-    raw = graph_query(VAULT, q, top_n=limit, path_prefix=path_prefix,
-                      public_only=public_only,
-                      explain=explain or bool(explain_page), explain_page=explain_page,
-                      index=cached)
+    command = _search_hook_command()
+    outcome: dict[str, str] = {}
+    ranker = None
+    if command:
+
+        def ranker(prefix: str, allowed: set[str]) -> list[str] | None:
+            paths, reason = _search_hook(command, q, limit, prefix)
+            if paths:
+                valid = [path for path in dict.fromkeys(paths) if path in allowed]
+                if not valid:
+                    # Most likely an adapter printing `qmd://...` or absolute paths; "no results" would hide that.
+                    paths, reason = None, "no returned path is a page this search could return"
+                else:
+                    paths = valid
+            outcome.update({"status": "ok"} if paths is not None else {"status": "fallback", "reason": reason})
+            return paths
+
+    raw = graph_query(
+        VAULT,
+        q,
+        top_n=limit,
+        path_prefix=path_prefix,
+        public_only=public_only,
+        explain=explain or bool(explain_page),
+        explain_page=explain_page,
+        index=cached,
+        ranker=ranker,
+    )
     raw.setdefault("explain", None)  # the one key the builder emits only on request
+    if outcome:
+        raw["search_hook"] = outcome
     return SearchResult.model_validate(raw)
 
 
@@ -388,19 +421,48 @@ def forget_page(
 
 
 
+HOOK_TIMEOUT = 10
 
 
+def _run_hook(command: str, payload: dict[str, Any]) -> subprocess.CompletedProcess[bytes]:
+    """Run an operator's hook command (no shell, in the vault) with `payload` as JSON on stdin."""
+    # POSIX shlex would eat the backslashes in `C:\tools\hook.exe`; Windows parses the string itself.
+    argv = command if os.name == "nt" else shlex.split(command)
+    # Bytes in and out: `text=True` would use the locale codec (cp1252 on Windows), which garbles
+    # a UTF-8 hook's output or, on bytes it can't map, leaves stdout None.
+    return subprocess.run(argv, input=json.dumps(payload).encode("utf-8"), capture_output=True,
+                          timeout=HOOK_TIMEOUT, cwd=VAULT, creationflags=no_window_flags())
 
 
+def _search_hook_command() -> str:
+    return os.environ.get("WIKI_SEARCH_HOOK", "").strip()
 
 
+def _search_hook(command: str, q: str, limit: int, prefix: str) -> tuple[list[str] | None, str]:
+    """Ask the operator's `WIKI_SEARCH_HOOK` to rank pages: (paths best first, "") or (None, why not).
 
-
-
-
-
-
-
+    It only orders pages, so unlike the write hook it fails open: the caller falls
+    back to the built-in ranking. The reason reaches any client with a read key, so
+    the hook's own stderr goes to the server log instead.
+    """
+    try:
+        proc = _run_hook(command, {"op": "search", "query": q, "limit": limit, "path_prefix": prefix})
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        reason, detail = f"hook failed ({type(exc).__name__})", str(exc)
+    else:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0:
+            reason = f"hook exited with status {proc.returncode}"
+        else:
+            try:
+                paths = json.loads(proc.stdout.decode("utf-8"))["paths"]
+            except (ValueError, TypeError, KeyError):
+                paths = None
+            if isinstance(paths, list) and all(isinstance(p, str) for p in paths):
+                return paths, ""
+            reason = 'hook output must be {"paths": ["<page path>", ...]}'
+    print(f"search hook: {reason}; used the built-in search. {detail[:300]}", file=sys.stderr, flush=True)
+    return None, reason
 
 
 class PackScope(BaseModel):
@@ -1192,8 +1254,11 @@ def http_search(q: str, limit: int = 8, path_prefix: str = "", public_only: bool
                 explain_page: str = "") -> dict[str, Any]:
     # `search` returns a model so MCP can publish an output schema; HTTP wants the
     # plain object. Same data, two transports.
-    return search(q, limit, path_prefix, public_only=public_only,
-                  explain=explain, explain_page=explain_page).model_dump()
+    result = search(q, limit, path_prefix, public_only=public_only,
+                    explain=explain, explain_page=explain_page).model_dump()
+    if result.get("search_hook") is None:
+        result.pop("search_hook", None)
+    return result
 
 
 @app.get("/v1/pages/{path:path}", dependencies=[Depends(require_key)])

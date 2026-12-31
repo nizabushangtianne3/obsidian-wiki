@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 import functools
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 
 # ---------------------------------------------------------------------------
@@ -411,26 +411,11 @@ def current_pages(index: dict[str, dict], as_of: Any = None) -> dict[str, dict]:
     return current_entries(index, when)
 
 
-def rank_candidates(
-    index: dict[str, dict],
-    terms: list[str],
-    top_n: int = 8,
-    trace: dict[str, Any] | None = None,
-) -> list[dict]:
-    """One scoring pass per page: score and matched terms share the computation.
+def _scored(index: dict[str, dict], terms: list[str]) -> list[dict]:
+    """Every page in `index` with its word-match score, unsorted.
 
-    Before, every page was scored with `_score_detail` and then matched again
-    with `_matched_terms` — two passes over the same fields, with regex
-    patterns compiled twice per term. The two matchers agree: `_score_parts`
-    stops at the first field a term hits (title before tags before summary),
-    `_matched_terms` ORs the fields in that order, so both accept a term
-    exactly when it occurs in any of them. On the maintainer's real vault,
-    ranking 472 pages 100 times went from 5.8 ms to 3.1 ms, result dicts
-    compared key-for-key over six queries.
-
-    `terms` are the ones `classify_query` produced. A caller holding raw text
-    splits it with `cjk_split` first, so a page is ranked from the same term
-    shape either way.
+    The ranker path keeps the reply shape unchanged when an external hook
+    reorders the result. It uses the same CJK-aware terms as built-in ranking.
     """
     pairs = _cjk_pairs(terms)
     scored = []
@@ -447,6 +432,17 @@ def rank_candidates(
             "body_fingerprint": entry.get("body_fingerprint", ""),
             "matched_terms": parts["matched"],
         })
+    return scored
+
+
+def rank_candidates(
+    index: dict[str, dict],
+    terms: list[str],
+    top_n: int = 8,
+    trace: dict[str, Any] | None = None,
+) -> list[dict]:
+    """One scoring pass per page; `_scored` builds and `_order` ranks it."""
+    scored = _scored(index, terms)
     demotions: dict[str, float] = {}
     ordered = _order_candidates(scored, demotions)
     if trace is not None:
@@ -1023,7 +1019,15 @@ def query(
     explain: bool = False,
     explain_page: str = "",
     index: dict[str, dict] | None = None,
+    ranker: Callable[[str, set[str]], list[str] | None] | None = None,
 ) -> dict[str, Any]:
+    """Answer `question` from the vault index.
+
+    `ranker(prefix, paths)` may replace the word ranking: it gets the pages
+    this query could return and gives page paths back, best first, or None to
+    keep the built-in ranking. It only orders: a path outside `paths` is
+    dropped. A structural graph answer is complete, so the ranker is not used.
+    """
     if index is None:
         index = build_index(vault, include_raw=include_raw, public_only=public_only)
     prefix = path_prefix.strip().strip("/")
@@ -1130,7 +1134,17 @@ def query(
 
     # `trace` is what `--explain` reads: the ranking records itself while it runs.
     trace: dict[str, Any] | None = {} if explain else None
-    candidates = rank_candidates(retrievable, terms, top_n=top_n, trace=trace)
+    ranked = None
+    if ranker is not None and graph_answer is None:  # a structural answer is complete; nothing to rank
+        ranked = ranker(prefix, {e["path"] for e in retrievable.values()})
+    if ranked is None:
+        candidates = rank_candidates(retrievable, terms, top_n=top_n, trace=trace)
+    else:
+        # Scored as usual, zeros included, so the reply keeps its shape; the order is the ranker's.
+        by_path = {c["page"]: c for c in _scored(retrievable, terms)}
+        candidates = [by_path[p] for p in dict.fromkeys(ranked) if p in by_path][:top_n]
+        if trace is not None:
+            _trace_ranking(trace, candidates, retrievable, terms, top_n, {})
 
     # Structural answers are computed from the graph. A lexical summary is
     # retrieval metadata, not proof that a multi-term question is answered:
@@ -1143,10 +1157,18 @@ def query(
         c["page"] for c in candidates
         if len(c.get("matched_terms") or ()) >= required_matches
     }
+    if ranked is not None:
+        strong_pages.update(c["page"] for c in candidates)
     should_read: list[str] = []
     reading_skipped: dict[str, str] = {}
     limit = 0
-    if not index_only:
+    if ranked is not None:
+        # The ranker's order is the answer: a zero-score page it named is still
+        # a page to read, and body-deduplication would drop it for sharing a
+        # stub body with a stronger hit.
+        should_read = [c["page"] for c in candidates[:max_should_read]]
+        limit = max_should_read
+    elif not index_only:
         reading_candidates = [c for c in candidates if c["page"] in strong_pages]
         if path_result:
             by_page = {c["page"]: c for c in candidates}
