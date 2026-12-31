@@ -28,7 +28,7 @@ docker run -d --name wiki -p 127.0.0.1:8080:8080 \
 
 The vault lives in the named volume `wiki-data`. To serve a vault you already have, swap the volume
 for a bind mount (`/path/to/your/vault:/vault`). From a checkout, `docker compose up --build` builds
-the image from source instead. Pin a release with `WIKI_VERSION=1.0.0` in `.env`.
+the image from source instead. Pin a release with `WIKI_VERSION=v1.0.0` in `.env` (the image tag is the git tag, `v` included).
 
 The compose file publishes the port on **loopback only**: until TLS sits in front, the API key
 travels in plain HTTP. Set `WIKI_PUBLISH=8080` to reach it from your LAN anyway, or read

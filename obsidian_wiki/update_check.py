@@ -1,7 +1,8 @@
 """Tell the user when a newer release of this repository is out.
 
 Checks the GitHub Releases of this repository at most once a day and caches
-the answer next to the global config. Every failure is silent: no network, a
+the answer next to the global config — through the web redirect of
+``/releases/latest``, not the REST API (see ``_fetch_latest``). Every failure is silent: no network, a
 slow GitHub or an unreadable cache only mean no notice, never a broken
 command. Set
 ``OBSIDIAN_WIKI_NO_UPDATE_CHECK=1`` to switch the check off; CI runs skip it too.
@@ -19,6 +20,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -30,7 +32,7 @@ FORK_URL = f"https://github.com/{REPO}"
 # three accept a PEP 508 direct reference with an extra, and `--force` keeps the
 # existing tool venv instead of adding a second install.
 FORK_GIT = f"git+{FORK_URL}"
-LATEST_RELEASE_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+LATEST_RELEASE_URL = f"https://github.com/{REPO}/releases/latest"
 CHECK_INTERVAL = 24 * 60 * 60
 TIMEOUT = 2.0
 # `.dev4`, `.dev4+gabc1234`, `+gabc1234`, `+dev`: built from a source checkout
@@ -105,13 +107,32 @@ def install_kind() -> str:
         return "installed"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """``/releases/latest`` answers 302 to the release's page; the tag is in the Location."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _fetch_latest() -> str:
-    req = urllib.request.Request(
-        LATEST_RELEASE_URL,
-        headers={"User-Agent": "obsidian-wiki-update-check", "Accept": "application/vnd.github+json"},
-    )
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-        return str(json.load(resp)["tag_name"]).lstrip("v")
+    """The tag of the release GitHub marks as this repository's latest.
+
+    Read from the redirect of ``/releases/latest``, not the REST API: the API's
+    anonymous quota is 60 requests an hour per source address, and one shared
+    proxy address exhausts it — measured as a 403 through a local proxy at the
+    moment this fork's first release went out, while the web endpoint answered
+    the same question in half a second. No releases yet is a 404, like before.
+    """
+    request = urllib.request.Request(LATEST_RELEASE_URL, headers={"User-Agent": "obsidian-wiki-update-check"})
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=TIMEOUT) as response:
+            response.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code != 302 or not exc.headers.get("Location"):
+            raise
+        return str(exc.headers["Location"]).rsplit("/", 1)[-1].lstrip("v")
+    raise ValueError(f"{LATEST_RELEASE_URL} did not redirect to a release")
 
 
 def latest_version(cache_file: Path, now: float | None = None) -> str:

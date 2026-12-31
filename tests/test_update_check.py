@@ -4,6 +4,7 @@ import io
 import json
 import re
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -137,28 +138,45 @@ def test_a_fork_release_is_never_pointed_at_pypi(
 
 
 def test_fetch_latest_reads_the_latest_github_release_tag(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The feed is the repository's latest release; its tag carries the version."""
+    """The feed is the repository's latest release page: GitHub answers `/releases/latest`
+    with a 302 whose Location names the tag. Not the REST API — its anonymous quota
+    is 60 an hour per address, and the shared proxy this was measured behind had
+    spent it, so the check went silent exactly when a release went out."""
     seen: list[str] = []
 
-    class _Response:
-        def __enter__(self) -> "_Response":
-            return self
+    def opener_with(status: int, location: str | None):
+        class _Opener:
+            def open(self, request, timeout):
+                seen.append(request.full_url)
+                assert timeout == update_check.TIMEOUT
+                assert request.get_header("User-agent") == "obsidian-wiki-update-check"
+                if status == 200:
+                    return io.BytesIO(b"<html>no redirect</html>")
+                raise urllib.error.HTTPError(
+                    request.full_url, status, "Found", {"Location": location} if location else {}, None,
+                )
 
-        def __exit__(self, *exc: object) -> None:
-            return None
+        return _Opener()
 
-        def read(self) -> bytes:
-            return json.dumps({"tag_name": "v1.0.1", "draft": False, "prerelease": False}).encode()
+    def build_opener(*handlers):
+        assert any(h is update_check._NoRedirect or isinstance(h, update_check._NoRedirect) for h in handlers)
+        return current[0]
 
-    def urlopen(request, timeout):
-        seen.append(request.full_url)
-        assert timeout == update_check.TIMEOUT
-        return _Response()
-
-    monkeypatch.setattr(update_check.urllib.request, "urlopen", urlopen)
+    current = [opener_with(302, "https://github.com/nizabushangtianne3/obsidian-wiki/releases/tag/v1.0.1")]
+    monkeypatch.setattr(update_check.urllib.request, "build_opener", build_opener)
 
     assert update_check._fetch_latest() == "1.0.1"
     assert seen == [update_check.LATEST_RELEASE_URL]
+
+    # No release yet is a 404, and a page that does not redirect names no tag: both raise,
+    # which `latest_version` turns into "" — silence, never a broken command.
+    current[0] = opener_with(404, None)
+    with pytest.raises(urllib.error.HTTPError):
+        update_check._fetch_latest()
+    current[0] = opener_with(200, None)
+    with pytest.raises(ValueError):
+        update_check._fetch_latest()
+    assert "api.github.com" not in update_check.LATEST_RELEASE_URL
 
 
 def _skill(root: Path, name: str) -> None:

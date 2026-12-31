@@ -107,3 +107,15 @@ def test_bump_script_refuses_a_version_that_skips_the_carry() -> None:
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
         assert result.returncode == 1, result
         assert "1.0.10" in result.stderr and "Traceback" not in result.stderr, result
+
+
+def test_deployment_pin_matches_the_image_tag_scheme() -> None:
+    """`WIKI_VERSION` in docs/deployment.md names an image tag. docker.yml gives
+    docker/metadata-action no `tags:` input, so the image tag is the raw git tag
+    (`v1.0.0`): GHCR listed `v1.0.0, latest` when the first release went out, and
+    the doc had said `1.0.0` — an image that does not exist. If the workflow ever
+    switches to a semver pattern, the pin must drop the `v` with it."""
+    docker = (ROOT / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8")
+    pin = re.search(r"WIKI_VERSION=(\S+?)`", (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8"))
+    assert pin, "deployment.md must show how to pin an image"
+    assert pin.group(1).startswith("v") is not ("type=semver" in docker), pin.group(1)
