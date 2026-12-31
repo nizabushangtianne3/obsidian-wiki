@@ -48,6 +48,20 @@ New languages are one of the easiest ways to contribute, and no code changes are
 
 After that, the `readme-translation-drift` job reports when your translation falls behind the English README. Backfilling later is welcome, and drift never blocks a merge.
 
+## Releases
+
+Versions start at `1.0.0` and carry at 9: `1.0.8 -> 1.0.9 -> 1.1.0`, and
+`1.9.9 -> 2.0.0`. There is no `1.0.10`.
+
+1. Run `python scripts/bump_version.py`. It updates `pyproject.toml`,
+   `.claude-plugin/plugin.json`, `server.json`, and `obsidian_wiki/_version.py`
+   together, then verifies they agree.
+2. Commit the version bump.
+3. Tag and push it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+`python scripts/bump_version.py --check` verifies the four version sources
+without changing anything; `--dry-run` prints the next version.
+
 ## Repo conventions
 
 - `skills/` is the source of truth. Everything else — `.claude/skills/`, `~/.codex/skills/`, and so on — is symlinks created by setup. Never edit a symlinked copy.
