@@ -25,12 +25,10 @@ from __future__ import annotations
 
 import importlib.util
 import re
-import zoneinfo
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Optional, Union
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from obsidian_wiki.vault import split_frontmatter
 
@@ -50,6 +48,8 @@ def _tz_database_available() -> bool:
     database raises the same `ZoneInfoNotFoundError` as a misspelled name,
     and telling a user their valid zone is "unknown" sends them nowhere.
     """
+    import zoneinfo  # lazy: ~9 ms, and nine modules import this one at startup
+
     return bool(zoneinfo.TZPATH) or importlib.util.find_spec("tzdata") is not None
 
 
@@ -59,6 +59,8 @@ def parse_timezone(name: str) -> Optional[tzinfo]:
     ``None`` rather than ``timezone.utc`` so callers can tell "nothing
     configured" from a zone, and keep writing the ``Z`` spelling for it.
     """
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError  # lazy: see _tz_database_available
+
     value = (name or "").strip().strip("\"'")
     if not value or value.upper() in {"UTC", "Z"}:
         return None

@@ -98,6 +98,12 @@ message.
   went 61.8 ms → 47.7 ms once the check moved to `vault`, and
   `test_import_cost` pins that `staging` loads neither `memory` nor
   `page_names`.
+- **`clock` imports `zoneinfo` on call.** Nine modules import `clock` at
+  startup, but a zone is resolved only when a vault names one or a stamp is
+  converted. Deferring the import took `import page_writer` 63 → 58 ms,
+  `staging` 48 → 41 ms and `clock` alone 40 → 33 ms. `import cli` did not
+  move (24 ms): the stdlib modules `zoneinfo` needs were already on its plate.
+  `test_import_cost` pins that `clock` loads no `zoneinfo` until asked.
 
 ## Reproducing
 

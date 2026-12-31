@@ -104,6 +104,36 @@ def test_staging_import_does_not_load_memory() -> None:
     assert proc.stdout.strip().splitlines()[-1] == "[]"
 
 
+def test_importing_clock_does_not_load_zoneinfo() -> None:
+    """`clock` is imported at startup by nine modules (`cli` through `memory`
+    among them), but resolves a zone only when a vault names one or a stamp is
+    converted. On the paths that reach `clock` first it cost 5-7 ms for nothing
+    (`import page_writer` 63 → 58 ms, `staging` 48 → 41 ms); `cli` itself saw no
+    change, since the stdlib modules zoneinfo needs were already on its plate.
+    The two functions that need it import it on call."""
+    code = (
+        "import sys\n"
+        "import obsidian_wiki.clock\n"
+        "print('zoneinfo' in sys.modules)\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True, cwd=REPO_ROOT)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "False"
+    # And resolving a zone still works once something asks for one.
+    code = (
+        "from obsidian_wiki import clock\n"
+        "import sys\n"
+        "assert clock.parse_timezone('Asia/Shanghai') is not None\n"
+        "assert 'zoneinfo' in sys.modules\n"
+        "print('ok')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True, cwd=REPO_ROOT)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "ok"
+
+
 def test_building_the_parser_does_not_load_importlib_metadata() -> None:
     """`action="version"` formats its string when the parser is built, and the
     parser is built first thing in `main()` — so `-V` used to be paid for by

@@ -15,6 +15,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+import zoneinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
@@ -103,7 +104,8 @@ class TestParse:
         def no_database(name: str):
             raise ZoneInfoNotFoundError(name)
 
-        monkeypatch.setattr(clock, "ZoneInfo", no_database)
+        # clock imports zoneinfo lazily, on call; patch the module it will find.
+        monkeypatch.setattr(zoneinfo, "ZoneInfo", no_database)
         monkeypatch.setattr(clock, "_tz_database_available", lambda: False)
         with pytest.raises(clock.TimezoneError, match="no time-zone database") as caught:
             clock.parse_timezone("America/Detroit")
