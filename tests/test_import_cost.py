@@ -71,6 +71,23 @@ def test_importing_the_cli_does_not_load_importlib_metadata() -> None:
     assert _heavy_modules_loaded_by("import obsidian_wiki.cli") == []
 
 
+def test_hook_events_do_not_load_the_runtime_probe_executor() -> None:
+    """`codex_hooks` is the process behind every SessionStart, UserPromptSubmit
+    and Stop event. Only `status` and the install-time trust step probe the
+    running Codex through a `ThreadPoolExecutor`; at module level the import
+    (which drags in `logging`) cost every hook event ~15 ms for nothing.
+    """
+    code = (
+        "import sys\n"
+        "import obsidian_wiki.codex_hooks\n"
+        "print(sorted(m for m in sys.modules if m == 'concurrent.futures' or m.startswith('logging')))\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True, cwd=REPO_ROOT)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().splitlines()[-1] == "[]"
+
+
 def test_building_the_parser_does_not_load_importlib_metadata() -> None:
     """`action="version"` formats its string when the parser is built, and the
     parser is built first thing in `main()` — so `-V` used to be paid for by

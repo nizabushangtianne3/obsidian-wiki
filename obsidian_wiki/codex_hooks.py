@@ -17,7 +17,6 @@ import subprocess
 import sys
 import time
 import timeit
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -831,6 +830,11 @@ def runtime_status(home: Optional[Path] = None, *, cwd: Optional[Path] = None, t
 
 
 def _runtime_status_request(executable: str, home: Optional[Path], cwd: Optional[Path], timeout: float) -> dict:
+    # Only `status` and the install-time trust step probe the runtime; the
+    # hook events never do, and `concurrent.futures` (which drags in
+    # `logging`) cost them ~25 ms per invocation at module level.
+    from concurrent.futures import ThreadPoolExecutor
+
     process = subprocess.Popen(
         [executable, "app-server", "--stdio", "--enable", "hooks"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
