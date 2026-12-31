@@ -188,6 +188,7 @@ def _pick_exemplars(index: si.Index, member_ids: list[str], position: dict[str, 
     cluster centroid, scaled by how much evidence the session actually has,
     picks members that are both central and worth reading.
     """
+    count = max(0, count)
     members = [position[m] for m in member_ids]
     centroid = _centroid(index, members)
     norm = math.sqrt(sum(v * v for v in centroid.values())) or 1.0

@@ -834,6 +834,7 @@ def _source_terms(text: str, label: str, limit: int = 12) -> List[str]:
     for w in _WORD_RE.findall(lead):
         if w.lower() not in _STOP_WORDS and w.lower() not in (t.lower() for t in terms):
             terms.append(w)
+    limit = max(0, limit)
     counts = Counter(w.lower() for w in _WORD_RE.findall(body) if w.lower() not in _STOP_WORDS and len(w) > 3)
     for w, _n in counts.most_common(limit * 2):
         if len(terms) >= limit:

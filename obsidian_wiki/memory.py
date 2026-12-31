@@ -1393,6 +1393,7 @@ def _recent_activity_lines(vault: Path, limit: int) -> list:
 
 
 def _contradiction_lines(pages: Sequence, limit: int, link_format: str) -> list:
+    limit = max(0, limit)
     def _link(node: str) -> str:
         return f"[{_markdown_link_text(node)}]({_markdown_link_target(node + '.md')})" if link_format == "markdown" else f"[[{node}]]"
 

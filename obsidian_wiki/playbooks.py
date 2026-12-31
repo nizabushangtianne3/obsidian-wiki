@@ -124,6 +124,7 @@ def playbook_evidence(
     playbook: str = "",
 ) -> dict:
     """Playbooks ranked by how much connected evidence landed since *since*."""
+    limit = max(0, limit)
     vault = Path(vault)
     pages = load_pages(vault)
     by_path = {p.path: p for p in pages}
