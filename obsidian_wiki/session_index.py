@@ -364,6 +364,7 @@ def knn(
 
 def shared_terms(index: Index, i: int, j: int, top_n: int = 5) -> list[str]:
     """The terms contributing most to the similarity of two documents."""
+    top_n = max(0, top_n)
     a, b = index.vectors[i], index.vectors[j]
     if len(a) > len(b):
         a, b = b, a
@@ -386,6 +387,7 @@ def length_prior(vector: dict[str, float]) -> float:
 
 def search(index: Index, qvec: dict[str, float], *, top_n: int = 50) -> list[tuple[int, float, list[str]]]:
     """Rank documents against a query vector, returning `(doc_idx, sim, terms)`."""
+    top_n = max(0, top_n)
     if not qvec:
         return []
     scores: dict[int, float] = defaultdict(float)
@@ -408,6 +410,7 @@ def search(index: Index, qvec: dict[str, float], *, top_n: int = 50) -> list[tup
 
 
 def top_terms_for(index: Index, i: int, n: int = 10) -> list[str]:
+    n = max(0, n)
     """The n highest-weight terms of a document — its readable fingerprint."""
     return [t for t, _ in sorted(index.vectors[i].items(), key=lambda kv: -kv[1])[:n]]
 

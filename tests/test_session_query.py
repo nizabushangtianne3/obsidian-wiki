@@ -87,6 +87,11 @@ def test_query_finds_the_right_topic(brain):
     assert "telemetry" in result["terms"]
 
 
+def test_negative_query_limits_return_no_sessions(brain):
+    result = sq.query(brain, "warden telemetry sink", now=NOW, top_n=-1, max_load=-1)
+    assert result["candidates"] == [] and result["should_load"] == []
+
+
 def test_should_load_only_offers_loadable_sessions(brain):
     result = sq.query(brain, "warden telemetry sink", now=NOW, max_load=3)
     assert result["should_load"]

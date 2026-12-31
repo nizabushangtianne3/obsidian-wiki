@@ -87,6 +87,8 @@ def query(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Rank sessions against a question and recommend which to load."""
+    top_n = max(0, top_n)
+    max_load = max(0, max_load)
     out_dir = Path(out_dir).expanduser()
     graph, clusters_doc = load_graph(out_dir)
     now = now or datetime.now(timezone.utc)

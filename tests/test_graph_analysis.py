@@ -597,6 +597,11 @@ class TestUniqueCommunityLabels:
         assert len(labels) == len(set(labels))
         assert "x" in labels and any(l.startswith("x/") for l in labels)
 
+    def test_negative_top_n_returns_no_graph_rows(self):
+        outgoing = {"a": ["b"], "b": ["a"], "c": []}
+        assert god_nodes(outgoing, top_n=-1) == []
+        assert surprising_connections(outgoing, [set(outgoing)], top_n=-1) == []
+
     def test_no_signal_question_is_displayable(self, vault):
         _page(vault, "a", ["b", "c"])
         _page(vault, "b", ["c", "a"])

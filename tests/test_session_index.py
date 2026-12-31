@@ -162,6 +162,13 @@ def test_search_ranks_the_right_topic(corpus):
     assert index.doc_ids[hits[0][0]].startswith("tel")
 
 
+def test_negative_search_limit_returns_no_hits(corpus):
+    index = si.build_index(si.iter_term_maps(corpus))
+    qvec = si.vectorize_query("warden telemetry sink", index.idf)
+    assert si.search(index, qvec, top_n=-1) == []
+    assert si.shared_terms(index, 0, 1, top_n=-1) == []
+
+
 def test_empty_corpus_is_handled():
     index = si.build_index({})
     assert len(index) == 0

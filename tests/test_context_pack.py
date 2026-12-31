@@ -241,6 +241,12 @@ def test_recent_ranking_uses_updated_metadata(tmp_path: Path) -> None:
     assert [page.path for page, _score in ranked] == ["new.md", "old.md"]
 
 
+def test_negative_rank_limit_returns_no_pages(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write_note(vault, "pricing.md", "# Pricing\n\nUsage-based pricing details.\n")
+    assert rank_pages(load_pages(vault), "pricing", limit=-1) == []
+
+
 def test_topic_is_required_outside_recent_mode() -> None:
     with pytest.raises(ContextError, match="topic is required"):
         rank_pages([], "", recent=False)

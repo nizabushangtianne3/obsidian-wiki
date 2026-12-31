@@ -171,6 +171,7 @@ def _centroid(index: si.Index, members: list[int]) -> dict[str, float]:
 
 
 def _centroid_terms(index: si.Index, members: list[int], top_n: int) -> list[tuple[str, float]]:
+    top_n = max(0, top_n)
     totals = _centroid(index, members)
     count = max(1, len(members))
     ranked = sorted(totals.items(), key=lambda kv: -kv[1])[:top_n]

@@ -278,6 +278,7 @@ def _build_degree_tables(
 
 
 def god_nodes(outgoing: dict[str, list[str]], top_n: int = 20) -> list[dict]:
+    top_n = max(0, top_n)
     degree, in_deg, out_deg = _build_degree_tables(outgoing)
     ranked = sorted(degree, key=lambda n: -degree[n])[:top_n]
     return [
@@ -569,6 +570,7 @@ def bridge_pages(
     caller can say "`P` bridges cluster A ↔ cluster B".
     """
     bc = betweenness_cached(outgoing, vault)
+    top_n = max(0, top_n)
     if not bc:
         return []
     adj = _undirected_adj(outgoing)
@@ -606,6 +608,7 @@ def surprising_connections(
     stops one high-betweenness hub from filling every slot.
     """
     node_comm = _node_community_map(communities)
+    top_n = max(0, top_n)
 
     # Count how many cross-community edges each node already has
     cross_deg: dict[str, int] = defaultdict(int)
@@ -824,6 +827,7 @@ def suggest_questions(
     communities. Each has `type`, `question`, `why`.
     """
     questions: list[dict] = []
+    top_n = max(0, top_n)
     degree, in_deg, out_deg = _build_degree_tables(outgoing)
 
     # 1. Bridge pages -> cross-cutting questions

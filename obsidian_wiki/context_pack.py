@@ -407,6 +407,7 @@ def _topic_score(
 
 
 def rank_pages(pages: list[PageRecord], topic: str, *, recent: bool = False, limit: int = 20) -> list[tuple[PageRecord, float]]:
+    limit = max(0, limit)
     if recent:
         ordered = sorted(pages, key=lambda page: (page.updated, -TIER_ORDER.get(page.tier, 1), page.path), reverse=True)
         return [(page, 1.0) for page in ordered[:limit]]
