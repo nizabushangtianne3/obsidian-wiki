@@ -264,7 +264,22 @@ def _page_from_path(
     updated = str(values.get("updated", "")).strip() or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
     tier = str(values.get("tier", "supporting")).strip().lower()
     rel_path = rel if rel is not None else path.relative_to(vault).as_posix()
-    return PageRecord(rel_path, title, _as_tuple(values.get("aliases", ())), _as_tuple(values.get("tags", ())), summary, tier if tier in TIER_ORDER else "supporting", updated, str(values.get("lifecycle", "")).strip(), str(values.get("base_confidence", "")).strip(), body.strip(), *(str(values.get(key, "")).strip() for key in ("valid_from", "valid_until", "superseded_by")), raw=raw)
+    return PageRecord(
+        path=rel_path,
+        title=title,
+        aliases=_as_tuple(values.get("aliases", ())),
+        tags=_as_tuple(values.get("tags", ())),
+        summary=summary,
+        tier=tier if tier in TIER_ORDER else "supporting",
+        updated=updated,
+        lifecycle=str(values.get("lifecycle", "")).strip(),
+        base_confidence=str(values.get("base_confidence", "")).strip(),
+        body=body.strip(),
+        valid_from=str(values.get("valid_from", "")).strip(),
+        valid_until=str(values.get("valid_until", "")).strip(),
+        superseded_by=str(values.get("superseded_by", "")).strip(),
+        raw=raw,
+    )
 
 
 def load_pages(vault: Path, *, public_only: bool = False) -> list[PageRecord]:
@@ -336,7 +351,7 @@ def _terms(topic: str) -> tuple[str, ...]:
     # rare term that matches almost nothing and so gets a huge weight.
     stripped = (raw.rstrip(".,:;!?") for raw in cjk_split(_TOKEN_RE.findall(topic)))
     words = (raw for raw in stripped if raw and raw.casefold() not in _QUERY_STOP_WORDS)
-    terms = []
+    terms: list[str] = []
     for raw in words:
         for cjk, run in script_runs(raw):
             if cjk:
@@ -421,7 +436,7 @@ def rank_pages(pages: list[PageRecord], topic: str, *, recent: bool = False, lim
     if not any(page.raw for page, _ in ranked):
         ranked.sort(key=lambda item: (-item[1], TIER_ORDER.get(item[0].tier, 1), item[0].path))
         return ranked[:limit]
-    details = []
+    details: list[dict[str, Any]] = []
     for page, score in ranked:
         searchable = f"{page.title}\n{' '.join(page.tags)}\n{page.summary}"
         details.append({
@@ -431,14 +446,13 @@ def rank_pages(pages: list[PageRecord], topic: str, *, recent: bool = False, lim
         })
     distilled = [detail for detail in details if not detail["page"].raw]
     rivals = term_sets(distilled)
-    ordered = []
+    demoted: list[tuple[PageRecord, float]] = []
     for detail in details:
         if detail["page"].raw and rivals:
             detail = demote_raw_candidate_against(detail, rivals)
-        ordered.append((detail["page"], detail["score"]))
-    ordered.sort(key=lambda item: (-item[1], TIER_ORDER.get(item[0].tier, 1), item[0].path))
-    ranked = ordered
-    return ranked[:limit]
+        demoted.append((detail["page"], detail["score"]))
+    demoted.sort(key=lambda item: (-item[1], TIER_ORDER.get(item[0].tier, 1), item[0].path))
+    return demoted[:limit]
 
 
 _KEEP_SECTIONS = frozenset({
@@ -541,14 +555,14 @@ def _ranked_sections(body: str, topic: str) -> tuple[tuple[str, float], ...]:
         selected.extend(item for item in ranked if item[1][1] == 0)
         selected = selected[:8]
     seen = set()
-    deduplicated: list[tuple[int, tuple[int, float, str, str]]] = []
+    deduplicated: list[tuple[int, tuple[int, float, str, str, bool]]] = []
     for item in selected:
-        section = item[1]
-        if section[3] in seen:
+        entry = item[1]
+        if entry[3] in seen:
             continue
-        seen.add(section[3])
+        seen.add(entry[3])
         deduplicated.append(item)
-    return tuple((f"{section[2]}\n\n{section[3]}", section[1]) for _index, section in deduplicated)
+    return tuple((f"{entry[2]}\n\n{entry[3]}", entry[1]) for _index, entry in deduplicated)
 
 
 def _relevant_sections(body: str, topic: str, max_chars: int) -> str:
@@ -755,7 +769,7 @@ def build_context_pack(
             }
             for page in pages
         }
-        by_stem = {}
+        by_stem: dict[str, dict[str, str]] = {}
         for path, entry in by_path.items():
             by_stem.setdefault(Path(path).stem, entry)
         live_paths = current_entries(by_path, when)
