@@ -43,7 +43,7 @@ import re
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from obsidian_wiki.links import PageIndex, strip_code
 from obsidian_wiki.provenance import archive_wikilink_relpath
@@ -197,7 +197,7 @@ def _raw_entries(vault: Path) -> list[tuple[Path, str]]:
     for path in iter_md_under(vault, root):
         rel = rel_posix(path, vault)
         if rel is None:
-            rel = path.relative_to(vault)
+            rel = path.relative_to(vault).as_posix()
         if not skipped_dir(rel, skip):
             kept.append((path, rel))
     return kept
@@ -618,11 +618,11 @@ def surprising_connections(
                 cross_deg[src] += 1
                 cross_deg[t] += 1
 
-    results = []
+    results: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for src, targets in outgoing.items():
         for t in targets:
-            pair = tuple(sorted((src, t)))
+            pair = (src, t) if src <= t else (t, src)
             if pair in seen:
                 continue
             if node_comm.get(src) != node_comm.get(t):
@@ -639,7 +639,7 @@ def surprising_connections(
 
     results.sort(key=lambda x: -x["score"])
     # One representative per community pair first, then the rest by score.
-    seen_pairs: set = set()
+    seen_pairs: set[tuple[int, int] | None] = set()
     first: list[dict] = []
     rest: list[dict] = []
     for r in results:
@@ -656,7 +656,7 @@ def surprising_connections(
 # Path finding & neighbourhoods (graphify: `path`, `affected` blast radius)
 # ---------------------------------------------------------------------------
 
-def _node_for(outgoing: dict[str, list[str]], term: str) -> str:
+def _node_for(outgoing: Mapping[str, Any], term: str) -> str:
     """Node id for a page reference: an exact id, else the shortest id whose
     path ends with it. Pages that share a name have path-qualified ids, so a
     bare name has to be matched by suffix."""
@@ -733,7 +733,7 @@ def neighborhood(
         return out
 
     seen = {seed: 0}
-    via = {seed: None}
+    via: dict[str, str | None] = {seed: None}
     frontier = [seed]
     for d in range(1, depth + 1):
         nxt = []

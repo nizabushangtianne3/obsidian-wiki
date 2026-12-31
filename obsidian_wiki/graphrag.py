@@ -148,7 +148,10 @@ def build_index(
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            entries.append((path, rel_posix(path, vault), text))
+            rel = rel_posix(path, vault)
+            if rel is None:
+                continue
+            entries.append((path, rel, text))
 
     rels = {path: rel for path, rel, _text in entries}
     page_index = PageIndex(rels.values())
@@ -816,7 +819,7 @@ def classify_query(
                 else:
                     kept.append(run)
             terms.extend(kept)
-            seen = {"word": word, "terms": kept}
+            seen: dict[str, Any] = {"word": word, "terms": kept}
             if dropped:
                 seen["dropped_parts"] = dropped
         elif word.lower() in _STOP_WORDS:
@@ -952,8 +955,10 @@ def _structural_answer(
         items = ga.surprising_connections(outgoing, communities, top_n=min(top_n, 10))
         node_comm = {n: i for i, c in enumerate(communities) for n in c}
         for it in items:
-            it["source_cluster"] = labels.get(node_comm.get(it["source"]), "")
-            it["target_cluster"] = labels.get(node_comm.get(it["target"]), "")
+            source_cluster = node_comm.get(it["source"])
+            target_cluster = node_comm.get(it["target"])
+            it["source_cluster"] = labels.get(source_cluster, "") if source_cluster is not None else ""
+            it["target_cluster"] = labels.get(target_cluster, "") if target_cluster is not None else ""
         return {
             "intent": "surprising",
             "connections": items,
@@ -1232,7 +1237,7 @@ def query(
         result["explain"] = _explain_result(
             question=question, answer_type=answer_type, report=report, terms=terms, vault=vault,
             index=index, current=current, retrievable=retrievable, prefix=prefix,
-            include_raw=include_raw, trace=trace, required_matches=required_matches,
+            include_raw=include_raw, trace=trace if trace is not None else {}, required_matches=required_matches,
             strong_pages=strong_pages, candidates=candidates, reading_limit=limit,
             should_read=should_read, reading_skipped=reading_skipped, graph_answer=graph_answer,
             index_only=index_only, page=explain_page, why_index_only=why_index_only,
