@@ -18,11 +18,11 @@ def _run_as_python_3_9(monkeypatch) -> None:
 
 def test_hint_targets_the_running_install(monkeypatch):
     monkeypatch.setattr(sys, "prefix", "/home/u/.local/pipx/venvs/obsidian-wiki")
-    assert cli._server_extra_hint().startswith("pipx install --force")
+    assert cli._server_extra_command().startswith("pipx install --force")
     monkeypatch.setattr(sys, "prefix", "/home/u/.local/share/uv/tools/obsidian-wiki")
-    assert cli._server_extra_hint().startswith("uv tool install --force")
+    assert cli._server_extra_command().startswith("uv tool install --force")
     monkeypatch.setattr(sys, "prefix", "/some/venv")
-    assert cli._server_extra_hint().startswith(f"{sys.executable} -m pip install")
+    assert cli._server_extra_command().startswith(f"{sys.executable} -m pip install")
 
 
 def test_on_python_3_9_the_hint_says_why_nothing_installs(monkeypatch):
@@ -52,8 +52,13 @@ def test_every_server_door_names_the_python_floor(tmp_path, monkeypatch, capsys,
     whichever of mcp or fastapi the interpreter lacks first."""
     _run_as_python_3_9(monkeypatch)
     monkeypatch.setenv("OBSIDIAN_VAULT_PATH", str(tmp_path))
-    # `None` in sys.modules is how an import halts: the same ImportError a missing mcp raises.
+    # `None` in sys.modules is how an import halts — and the package attribute has
+    # to go too, or `from obsidian_wiki import server` falls back to it where an
+    # earlier test already imported the module (the [server] jobs) and `serve` starts.
     monkeypatch.setitem(sys.modules, "obsidian_wiki.server", None)
+    import obsidian_wiki
+
+    monkeypatch.delattr(obsidian_wiki, "server", raising=False)
     assert cli.main([part.format(vault=tmp_path) for part in argv]) == 1
     err = capsys.readouterr().err
     assert "3.10" in err and "Python 3.9" in err, err
