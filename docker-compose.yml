@@ -4,7 +4,7 @@
 # Settings come from a .env next to this file (see the Memory server section of .env.example).
 services:
   wiki:
-    image: ghcr.io/ar9av/obsidian-wiki:${WIKI_VERSION:-latest}
+    image: ghcr.io/nizabushangtianne3/obsidian-wiki:${WIKI_VERSION:-latest}
     build: .
     # Loopback by default: the API key travels in plain HTTP until TLS sits in front.
     # Set WIKI_PUBLISH=8080 to reach it from your LAN, or use the tls profile below.

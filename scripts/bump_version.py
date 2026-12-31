@@ -28,6 +28,10 @@ PYPROJECT = ROOT / "pyproject.toml"
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 SERVER = ROOT / "server.json"
 VERSION_PY = ROOT / "obsidian_wiki" / "_version.py"
+# What docker.yml pushes to on this repository: `ghcr.io/${{ github.repository }}`.
+# The templates (docker-compose, fly, render) and server.json all name this image,
+# so a deployment of this checkout runs this checkout's build, not upstream's.
+OCI_IMAGE = "ghcr.io/nizabushangtianne3/obsidian-wiki"
 
 
 def _pyproject_version() -> str:
@@ -75,7 +79,7 @@ def _set_server(version: str) -> None:
         if package["registryType"] == "pypi":
             package["version"] = version
         elif package["registryType"] == "oci":
-            package["identifier"] = f"ghcr.io/ar9av/obsidian-wiki:v{version}"
+            package["identifier"] = f"{OCI_IMAGE}:v{version}"
     SERVER.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

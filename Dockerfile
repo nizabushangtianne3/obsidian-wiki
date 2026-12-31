@@ -1,7 +1,7 @@
 # Memory service: one container, one vault on a mounted volume.
 # Build: docker build -t obsidian-wiki .
 # Run:   docker run -p 127.0.0.1:8080:8080 -e WIKI_API_KEY=... -v wiki-data:/vault obsidian-wiki
-# Or pull the released image: ghcr.io/ar9av/obsidian-wiki:latest
+# Or pull the released image: ghcr.io/nizabushangtianne3/obsidian-wiki:latest
 FROM python:3.12-slim
 
 # Ownership proof for the MCP Registry (server.json); must match its "name".

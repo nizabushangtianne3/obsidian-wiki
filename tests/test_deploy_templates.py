@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SERVER_JSON = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
 NAME = SERVER_JSON["name"]
+IMAGE = "ghcr.io/nizabushangtianne3/obsidian-wiki"
 
 
 def test_registry_ownership_markers_match_the_server_name():
@@ -27,11 +28,27 @@ def test_registry_packages_point_at_what_we_publish():
     packages = {p["registryType"]: p for p in SERVER_JSON["packages"]}
     assert packages["pypi"]["identifier"] == re.search(r'^name = "([^"]+)"', pyproject, re.M).group(1)
     assert packages["pypi"]["packageArguments"] == [{"type": "positional", "value": "mcp"}]
-    assert packages["oci"]["identifier"].startswith("ghcr.io/ar9av/obsidian-wiki:")
+    assert packages["oci"]["identifier"].startswith(f"{IMAGE}:")
     # The uvx --with list must cover the [server] extra that `obsidian-wiki mcp` imports.
     withs = {a["value"].split(">=")[0] for a in packages["pypi"]["runtimeArguments"]}
     assert {"fastapi", "mcp"} <= withs
     assert SERVER_JSON["remotes"][0]["url"].endswith("/mcp/")
+
+
+def test_every_template_runs_the_image_this_repository_publishes():
+    """docker.yml pushes to `ghcr.io/${{ github.repository }}` — this repository's own
+    namespace. A template still naming upstream's image runs upstream's build, with
+    none of this checkout's changes; that is how the fork's compose file behaved."""
+    docker_workflow = (ROOT / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8")
+    assert "images: ghcr.io/${{ github.repository }}" in docker_workflow
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert f"image: {IMAGE}:${{WIKI_VERSION:-latest}}" in compose
+    for relative in ("deploy/fly.toml", "render.yaml"):
+        assert f"{IMAGE}:latest" in (ROOT / relative).read_text(encoding="utf-8"), relative
+    bump = (ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8")
+    assert f'OCI_IMAGE = "{IMAGE}"' in bump
+    deployment = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
+    assert "ghcr.io/ar9av/" not in deployment
 
 
 def test_paas_templates_use_the_image_volume_and_health_check():
@@ -39,7 +56,7 @@ def test_paas_templates_use_the_image_volume_and_health_check():
         import tomllib
 
         fly = tomllib.loads((ROOT / "deploy" / "fly.toml").read_text(encoding="utf-8"))
-        assert fly["build"]["image"].startswith("ghcr.io/ar9av/obsidian-wiki")
+        assert fly["build"]["image"].startswith(IMAGE)
         assert fly["mounts"][0]["destination"] == "/vault"
         assert fly["http_service"]["checks"][0]["path"] == "/health"
     railway = json.loads((ROOT / "deploy" / "railway.json").read_text(encoding="utf-8"))

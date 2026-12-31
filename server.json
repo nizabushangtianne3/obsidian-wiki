@@ -35,7 +35,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/ar9av/obsidian-wiki:v1.0.0",
+      "identifier": "ghcr.io/nizabushangtianne3/obsidian-wiki:v1.0.0",
       "transport": { "type": "stdio" },
       "runtimeArguments": [
         {

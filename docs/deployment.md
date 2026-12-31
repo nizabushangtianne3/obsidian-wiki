@@ -13,7 +13,7 @@ it searches, reads, writes, and packs. The calling agent does the thinking.
 The image is published to GHCR on every release, so there is nothing to build:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/nizabushangtianne3/obsidian-wiki/main/docker-compose.yml
 echo "WIKI_API_KEY=$(openssl rand -hex 24)" > .env
 docker compose up -d
 curl localhost:8080/health
@@ -23,7 +23,7 @@ Or with plain Docker:
 
 ```bash
 docker run -d --name wiki -p 127.0.0.1:8080:8080 \
-  -e WIKI_API_KEY=... -v wiki-data:/vault ghcr.io/ar9av/obsidian-wiki:latest
+  -e WIKI_API_KEY=... -v wiki-data:/vault ghcr.io/nizabushangtianne3/obsidian-wiki:latest
 ```
 
 The vault lives in the named volume `wiki-data`. To serve a vault you already have, swap the volume
@@ -179,7 +179,7 @@ and runs git sync.
 
 ### Render
 
-[Deploy to Render](https://render.com/deploy?repo=https://github.com/Ar9av/obsidian-wiki) reads
+[Deploy to Render](https://render.com/deploy?repo=https://github.com/nizabushangtianne3/obsidian-wiki) reads
 [`render.yaml`](../render.yaml): a web service from the image with a 1 GB disk, and a generated
 `WIKI_API_KEY` (copy it from the service's Environment tab). Persistent disks need a paid instance
 type.
