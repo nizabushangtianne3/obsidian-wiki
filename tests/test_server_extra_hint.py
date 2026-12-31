@@ -1,6 +1,19 @@
+from collections import namedtuple
+import re
 import sys
+from pathlib import Path
+
+import pytest
 
 from obsidian_wiki import cli
+
+ROOT = Path(__file__).resolve().parents[1]
+_VersionInfo = namedtuple("_VersionInfo", "major minor micro releaselevel serial")
+
+
+def _run_as_python_3_9(monkeypatch) -> None:
+    # A namedtuple so `sys.version_info < (3, 10)` and `.major` both keep working.
+    monkeypatch.setattr(sys, "version_info", _VersionInfo(3, 9, 25, "final", 0))
 
 
 def test_hint_targets_the_running_install(monkeypatch):
@@ -10,3 +23,37 @@ def test_hint_targets_the_running_install(monkeypatch):
     assert cli._server_extra_hint().startswith("uv tool install --force")
     monkeypatch.setattr(sys, "prefix", "/some/venv")
     assert cli._server_extra_hint().startswith(f"{sys.executable} -m pip install")
+
+
+def test_on_python_3_9_the_hint_says_why_nothing_installs(monkeypatch):
+    """`pip install 'obsidian-wiki[server]'` on 3.9 succeeds and installs nothing:
+    every dependency is marked 3.10+. The hint must not just repeat the command."""
+    _run_as_python_3_9(monkeypatch)
+    monkeypatch.setattr(sys, "prefix", "/home/u/.local/pipx/venvs/obsidian-wiki")
+    hint = cli._server_extra_hint()
+    assert "Python 3.9" in hint and "3.10 or newer" in hint
+    assert hint.endswith("pipx install --force 'obsidian-wiki[server]'")
+
+
+def test_every_server_dependency_carries_the_three_ten_marker():
+    """server.py imports mcp unconditionally, so a server extra that installs
+    fastapi on 3.9 buys a web stack that cannot serve — and starlette 0.49 there
+    has advisories no 3.9-compatible release fixes. mcp is marked; all of it must be."""
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    block = re.search(r"^server = \[(.*?)^\]", pyproject, re.MULTILINE | re.DOTALL).group(1)
+    specs = [line.strip() for line in block.splitlines() if line.strip().startswith('"')]
+    assert len(specs) >= 4, specs
+    assert all("python_version >= '3.10'" in spec for spec in specs), specs
+
+
+@pytest.mark.parametrize("argv", [["mcp", "--vault", "{vault}"], ["ui", "--vault", "{vault}"], ["serve", "--vault", "{vault}"]])
+def test_every_server_door_names_the_python_floor(tmp_path, monkeypatch, capsys, argv):
+    """The three doors import server.py; on a missing extra each must say 3.10,
+    whichever of mcp or fastapi the interpreter lacks first."""
+    _run_as_python_3_9(monkeypatch)
+    monkeypatch.setenv("OBSIDIAN_VAULT_PATH", str(tmp_path))
+    # `None` in sys.modules is how an import halts: the same ImportError a missing mcp raises.
+    monkeypatch.setitem(sys.modules, "obsidian_wiki.server", None)
+    assert cli.main([part.format(vault=tmp_path) for part in argv]) == 1
+    err = capsys.readouterr().err
+    assert "3.10" in err and "Python 3.9" in err, err

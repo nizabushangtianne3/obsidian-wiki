@@ -49,10 +49,13 @@ ast = ["tree-sitter>=0.21", "tree-sitter-languages>=1.10"]
 graph = ["leidenalg>=0.10", "igraph>=0.11"]
 # HTTP + MCP memory server (obsidian_wiki/server.py). The core wheel stays
 # dependency-free apart from the Windows-only zone data above.
-# mcp needs Python >=3.10; the marker keeps uv's cross-version resolver solvable.
+# The server needs Python >=3.10 (mcp does, and server.py imports it unconditionally),
+# so every dependency here carries the marker: on 3.9 the extra installs nothing rather
+# than a web stack that still cannot serve — and whose starlette has advisories no
+# 3.9-compatible release fixes.
 server = [
-  "fastapi>=0.115",
-  "uvicorn[standard]>=0.30",
+  "fastapi>=0.115; python_version >= '3.10'",
+  "uvicorn[standard]>=0.30; python_version >= '3.10'",
   "mcp>=2.0; python_version >= '3.10'",
   # The web viewer's Ask page, when an API key is used instead of the claude CLI.
   "anthropic>=1.0; python_version >= '3.10'",

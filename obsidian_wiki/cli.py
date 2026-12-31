@@ -4226,6 +4226,20 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def _server_extra_hint() -> str:
+    """What to run for the server extra — or, on Python 3.9, why nothing will.
+
+    The extra's dependencies only install on 3.10+ (mcp needs it), so on 3.9
+    pip reports success and changes nothing; the message has to say so, or the
+    user runs the command again and again with the same missing-module error.
+    """
+    command = _server_extra_command()
+    if sys.version_info < (3, 10):
+        return (f"this interpreter is Python {sys.version_info.major}.{sys.version_info.minor}; "
+                f"the server extra needs 3.10 or newer — install that, then: {command}")
+    return command
+
+
+def _server_extra_command() -> str:
     """Install command that targets the interpreter running us, not whatever pip is on PATH."""
     prefix = sys.prefix.replace(os.sep, "/")
     if "/pipx/venvs/" in prefix:
