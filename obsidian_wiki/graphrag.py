@@ -64,6 +64,7 @@ from obsidian_wiki.vault import (  # noqa: E402
     CJK_RE,
     body_fingerprint,
     cjk_split,
+    join_wrapped,
     rel_posix,
 )
 from obsidian_wiki.temporal import current_entries, parse_date, superseded_target  # noqa: E402
@@ -92,6 +93,8 @@ def _extract_scalar(front: str, key: str) -> str:
     `key:` line itself (see issue #156 — a naive same-line regex captures
     the `>-` indicator instead of the text).
     """
+    # A plain value may wrap onto later lines (#434): put it back on its line first.
+    front = join_wrapped(front)
     match = _scalar_re(key).search(front)
     if not match:
         return ""
@@ -117,7 +120,7 @@ def build_index(
     """Build a lightweight index dict from vault frontmatter and wikilinks.
 
     Returns:
-        {slug: {title, tags, summary, category, tier, out_links, in_links, path}}
+        {slug: {title, aliases, tags, summary, category, tier, out_links, in_links, path}}
 
     The rough notes under `_raw/` are indexed too (see `iter_raw_pages`): they
     hold the most detailed original evidence, and a note that never got
@@ -125,6 +128,9 @@ def build_index(
     `include_raw=False` for the knowledge-page-only view.
     """
     pages: dict[str, dict] = {}
+    # context_pack imports this module at its own top level, so this one is lazy.
+    from obsidian_wiki.context_pack import _as_tuple, _frontmatter_values
+
 
     # Shared page selection — identical to graph_analysis, so `graph-query`
     # and `graph-analyse` always see the same graph. Notably this drops the
@@ -170,8 +176,14 @@ def build_index(
         if m:
             tier = m.group(1).strip()
 
+        values = _frontmatter_values(front) if "aliases:" in front else {}
+        aliases = [a for a in _as_tuple(values.get("aliases", ())) if a not in ("null", "~")]
+        if values.get("redirects_to"):
+            aliases = []  # a wiki-dedup stub: its names now belong to the page it points to
+
         page = {
             "title": title or path.stem,
+            "aliases": aliases,
             "tags": tags,
             "summary": summary,
             "category": category,
@@ -282,6 +294,7 @@ def _matched_terms(entry: dict, terms: list[str], pairs: frozenset[str] = frozen
     play no part: a bigram that was cut from a run still names a field.
     """
     title_lower = entry["title"].lower()
+    names_lower = [title_lower, *(alias.lower() for alias in entry.get("aliases", ()))]
     summary_lower = entry["summary"].lower()
     tags_lower = [t.lower() for t in entry["tags"]]
     hits: set[str] = set()
@@ -291,7 +304,7 @@ def _matched_terms(entry: dict, terms: list[str], pairs: frozenset[str] = frozen
             # A CJK run has no word boundaries for `\b` to fire between two
             # ideographs, and a Latin term may also start right after one.
             if (
-                t in title_lower
+                any(t in name for name in names_lower)
                 or any(t in tag for tag in tags_lower)
                 or t in summary_lower
             ):
@@ -299,8 +312,8 @@ def _matched_terms(entry: dict, terms: list[str], pairs: frozenset[str] = frozen
             continue
         pattern = _prefix_re(t)
         if (
-            t == entry.get("title", "").lower()
-            or pattern.search(title_lower)
+            t in names_lower
+            or any(pattern.search(name) for name in names_lower)
             or any(pattern.search(tag) for tag in tags_lower)
             or pattern.search(summary_lower)
         ):
@@ -335,6 +348,7 @@ def _score_parts(
     """
     hits: list[dict[str, Any]] = []
     title_lower = entry["title"].lower()
+    names_lower = [title_lower, *(alias.lower() for alias in entry.get("aliases", ()))]
     summary_lower = entry["summary"].lower()
     tags_lower = [t.lower() for t in entry["tags"]]
     for term in terms:
@@ -343,7 +357,7 @@ def _score_parts(
             # CJK runs have no word boundaries (`\b` never fires between two
             # ideographs), so a CJK term is matched anywhere it occurs.
             weight = 0.5 if t in pairs else 1.0
-            if t in title_lower:
+            if any(t in name for name in names_lower):
                 hits.append({"term": t, "field": "title", "points": 6.0 * weight})
             elif any(t in tag for tag in tags_lower):
                 hits.append({"term": t, "field": "tags", "points": 4.0 * weight})
@@ -356,9 +370,9 @@ def _score_parts(
         # kept so inflected/plural forms ("Tags" vs "tag") still match, and a
         # Latin term may also start right after a CJK character.
         pattern = _prefix_re(t)
-        if t == slug or t == title_lower:
+        if t == slug or t in names_lower:
             hits.append({"term": t, "field": "exact", "points": 10.0})
-        elif pattern.search(title_lower):
+        elif any(pattern.search(name) for name in names_lower):
             hits.append({"term": t, "field": "title", "points": 6.0})
         elif any(pattern.search(tag) for tag in tags_lower):
             hits.append({"term": t, "field": "tags", "points": 4.0})
@@ -828,12 +842,26 @@ def _outgoing_from_index(index: dict[str, dict]) -> dict[str, list[str]]:
     return {slug: list(entry["out_links"]) for slug, entry in index.items()}
 
 
+def _page_named(index: dict[str, dict], name: str) -> str | None:
+    """The one page titled `name`, else the one page with that alias. None when several share it."""
+    wanted = name.casefold()
+    for names in (lambda e: [e["title"]], lambda e: e["aliases"]):
+        hits = [slug for slug, entry in index.items() if wanted in (n.casefold() for n in names(entry))]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
 def _resolve_page(index: dict[str, dict], term: str) -> str | None:
-    """Resolve a free-text page reference to a slug, falling back to ranking."""
-    for candidate in (term, term.strip().strip("`\"'.,")):
+    """Resolve a free-text page reference to a slug: file name, title, alias, then ranking."""
+    bare = term.strip().strip("`\"'.,")
+    for candidate in (term, bare):
         slug = _node_for(index, candidate)
         if slug in index:
             return slug
+    named = _page_named(index, bare)
+    if named:
+        return named
     cands = rank_candidates(index, [term], top_n=1)
     return cands[0]["slug"] if cands else None
 
@@ -1075,21 +1103,18 @@ def query(
     god_relevant = [
         index[s]["path"] for s in god_slugs
         if s in retrievable
-        and any(t in index[s]["title"].lower() or t in " ".join(index[s]["tags"]).lower() for t in term_set)
+        and any(
+            any(t in name.lower() for name in (index[s]["title"], *index[s]["aliases"]))
+            or t in " ".join(index[s]["tags"]).lower()
+            for t in term_set
+        )
     ][:5]
 
     path_result: list[str] = []
     if answer_type == "path" and len(terms) >= 2:
-        src_slug = _node_for(index, terms[0])
-        tgt_slug = _node_for(index, terms[1])
-        # Try to find slugs by scoring if exact match fails
-        if src_slug not in index:
-            cands = rank_candidates(index, [terms[0]], top_n=1)
-            src_slug = cands[0]["slug"] if cands else src_slug
-        if tgt_slug not in index:
-            cands = rank_candidates(index, [terms[1]], top_n=1)
-            tgt_slug = cands[0]["slug"] if cands else tgt_slug
-        raw_path = find_path(index, src_slug, tgt_slug)
+        src_slug = _resolve_page(index, terms[0])
+        tgt_slug = _resolve_page(index, terms[1])
+        raw_path = find_path(index, src_slug, tgt_slug) if src_slug and tgt_slug else None
         if raw_path:
             path_result = [index[s]["path"] for s in raw_path if s in index]
 
@@ -1147,6 +1172,8 @@ def query(
             {
                 "page": c["page"],
                 "title": c["title"],
+                # Says why the page came back when the question used its other name.
+                **({"aliases": index[c["slug"]]["aliases"]} if index[c["slug"]]["aliases"] else {}),
                 "score": round(c["score"], 2),
                 "summary": c["summary"],
                 "tier": c["tier"],

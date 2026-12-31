@@ -2575,20 +2575,47 @@ def _report_empty_local_vault(env_file: Path | str) -> None:
     )
 
 
-def _nearest_env_config() -> tuple[dict[str, str], Path | None]:
-    """The nearest `.env` from the working directory up to `$HOME` that names
-    `OBSIDIAN_VAULT_PATH`, as ``(its values, its path)``; ``({}, None)`` when
-    none does. A file naming it empty is returned, not skipped: that is the
-    deliberate block of the global vault."""
+def _config_for_vault(vault: Path) -> tuple[dict[str, str], str]:
+    """The settings of the `.env` above `vault`, or the config, that points at it.
+
+    A vault found from the working directory must not pick up another vault's
+    link format or schema, so with no such config it gets the defaults.
+    """
+    # wiki-switch leaves `config.bak-<date>` backups next to the real ones.
+    named = (p for p in sorted(GLOBAL_CONFIG_DIR.glob("config.*")) if not p.name.startswith("config.bak"))
+    for path in (*(p / ".env" for p in vault.parents), GLOBAL_CONFIG, *named):
+        config = _read_config_file(path)
+        configured = config.get("OBSIDIAN_VAULT_PATH", "")
+        if configured and Path(configured).expanduser().resolve() == vault:
+            return config, str(path)
+    # Set outright: callers fall back to the global config when it is missing.
+    return {"OBSIDIAN_VAULT_PATH": str(vault), "OBSIDIAN_LINK_FORMAT": "wikilink"}, "current-vault"
+
+
+def _local_vault() -> tuple[dict[str, str], str] | None:
+    """The vault the working directory stands in, as ``(the config that names it,
+    where that came from)``; None when nothing here names one.
+
+    Walk up from the working directory to `$HOME`: the first `.env` holding
+    `OBSIDIAN_VAULT_PATH` wins, named empty or not — the empty one is the
+    deliberate block of the global vault. Failing that, the first folder that is
+    itself a vault (`.manifest.json` and `index.md`): a command run inside a vault
+    operates on that vault, not on the default one. Such a vault must not pick up
+    another vault's link format or schema, so `_config_for_vault` finds the config
+    that points at it, or gives the defaults."""
+    from obsidian_wiki.vault import is_vault_root
+
     current = Path.cwd().resolve()
     home = HOME.resolve()
     while True:
         candidate = current / ".env"
         local = _read_config_file(candidate)
         if "OBSIDIAN_VAULT_PATH" in local:
-            return local, candidate
+            return local, str(candidate)
+        if is_vault_root(current):
+            return _config_for_vault(current)
         if current == home or current.parent == current:
-            return {}, None
+            return None
         current = current.parent
 
 
@@ -2604,8 +2631,9 @@ def _locate_vault(cli_vault: str | None, *, project_env: bool = True) -> tuple[s
     """Which vault was named, the values of the file that named it, and that source.
 
     One order for every command: `@name`, a path, `OBSIDIAN_VAULT_PATH` in the
-    environment, the nearest `.env`, the global config. None — after saying why
-    — only for a malformed `@name`. The value may be empty: a file that names
+    environment, the nearest `.env` or the vault around the working directory,
+    the global config. None — after saying why — only for a malformed `@name`.
+    The value may be empty: a file that names
     the vault and leaves it blank says "no vault here", and the caller decides
     what that means for its command. A path is returned as given: `setup`
     creates the directory, so existence is not checked here.
@@ -2623,9 +2651,10 @@ def _locate_vault(cli_vault: str | None, *, project_env: bool = True) -> tuple[s
     if from_env:
         return from_env, {"OBSIDIAN_VAULT_PATH": from_env}, "environment"
     if project_env:
-        local, env_file = _nearest_env_config()
-        if env_file is not None:
-            return local.get("OBSIDIAN_VAULT_PATH", ""), local, str(env_file)
+        local = _local_vault()
+        if local is not None:
+            config, source = local
+            return config.get("OBSIDIAN_VAULT_PATH", ""), config, source
     config = _read_config_file(GLOBAL_CONFIG)
     return config.get("OBSIDIAN_VAULT_PATH", ""), config, str(GLOBAL_CONFIG)
 
@@ -4332,16 +4361,20 @@ def cmd_costs(args: argparse.Namespace) -> int:
 
 
 def cmd_hooks(args: argparse.Namespace) -> int:
-    """Register, remove, or inspect the Claude Code session hooks.
-
-    Replaces the prose procedure in `wiki-setup` that asked the agent to
-    hand-merge JSON — and covered only the Stop hook, so a pip install never
-    got session-start memory injection.
-    """
+    """Register, remove, or inspect session hooks."""
     from obsidian_wiki import hooks as hk
 
     try:
-        if args.hooks_action == "install":
+        if args.agent == "pi":
+            if args.only not in (None, "SessionStart"):
+                raise ValueError("Pi supports only the SessionStart recap")
+            payload = hk.pi_hook(args.hooks_action)
+            state = "registered" if payload["registered"] else "not registered"
+            if payload["outdated"]:
+                state = "outdated, run obsidian-wiki hooks install --agent pi"
+            lines = [f"Pi session recap {state} ({payload['extension']})"]
+            rc = int(args.hooks_action == "status" and (not payload["registered"] or payload["outdated"]))
+        elif args.hooks_action == "install":
             result = hk.install(only=args.only)
             lines = [f"settings: {result['settings']}"]
             lines += [f"  + registered {name}" for name in result["added"]]
@@ -4379,7 +4412,7 @@ def cmd_hooks(args: argparse.Namespace) -> int:
             payload = {"hooks": [e.__dict__ for e in entries], "reachability": reach}
             required = [e for e in entries if e.event not in hk.OPT_IN]
             rc = 0 if all(e.registered for e in required) and reach["reachable"] else 1
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -5468,8 +5501,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     hk = sub.add_parser(
         "hooks",
-        help="register the SessionStart (memory recap), PreCompact and Stop (capture) hooks for Claude Code",
+        help="manage Claude Code hooks or the Pi session recap extension",
     )
+    hk.add_argument("--agent", choices=["claude", "pi"], default="claude",
+                    help="target Claude Code (default) or Pi (session recap only)")
     hk.add_argument("hooks_action", choices=["install", "uninstall", "status"], help="what to do")
     hk.add_argument(
         "--only",

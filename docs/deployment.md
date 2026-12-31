@@ -356,6 +356,13 @@ server only your machine can reach, bridge it into `claude_desktop_config.json` 
 
 Eleven tools. Seven for knowledge — `memory_search`, `memory_read`, `memory_write`, `memory_write_many`, `memory_forget`, `memory_supersede`, `memory_context_pack` — and four for memory proper: `memory_recap`, `memory_profile`, `memory_todo`, and `memory_sync`. A [read-only key](#read-only-access) sees four of them.
 
+`memory_read` returns the whole page and its `backlinks`. When one part of a long page is enough, two arguments, also accepted by `GET /v1/pages/{path}`, shorten the reply:
+
+- `outline: true` returns the page's heading lines and the size of its text (`chars`) instead of the text.
+- `section` returns the text under one heading, subsections included, and repeats the name you gave in `section`. Name it as the outline does, or as the part after `#` in a `[[page#Heading]]` link. If the heading repeats, put its parent first: `Linux#Setup` (`Linux%23Setup` in a URL).
+
+A name that fits no heading is a **404**, one that fits several is a **400**, and both messages list the names to use (the first 50). These replies leave out `backlinks`, and a section comes without the page's frontmatter. `memory_write` replaces the whole page, so read a page whole before changing it.
+
 `memory_write` (also `POST /v1/pages`) accepts an optional `path`. Omit it to write `content` as a body under the title-derived slug. Supply a vault-relative `.md` path and a complete Markdown document to update a stable English slug after a title becomes Chinese, or to preserve custom metadata such as `provenance`, `valid_from`, and `superseded_by`. The complete-document form keeps exactly one frontmatter block; it does not nest the supplied metadata in a generated one. The title/category tags and other write parameters remain available to the operator's write hook.
 
 The result carries `warnings`, empty on a clean write. A page whose `project:` names no page under `projects/` (flat `projects/<name>.md` or nested `projects/<name>/<name>.md`, case-insensitive) is written anyway — the first page of a new project arrives before its project page — but the warning names the nearest registered project, so the field can be fixed in one step. `memory raw` reports the same fact for pages already on disk, grouped by declared value. A complete document sent with `path` is stored as sent, so a header missing a key `lint` requires (`category`, `tags`, `sources`, `created`, `updated`) is written too; the warning names the keys in lint's words, before `lint` fails on the page. Pages under `_raw/` and the other folders lint skips never warn about their header. A page written with no summary warns whichever folder it is in: search scores a page's title and summary, never its body, so it could be found by its title words alone — lint's `missing_summaries`, or `unsearchable_raw_notes` for a `_raw/` note.
@@ -396,7 +403,7 @@ Every route below `/v1` needs `Authorization: Bearer <key>`. `/health` does not.
 |---|---|---|
 | `GET` | `/health` | Liveness; also reports whether the vault directory exists, and `git_sync_ok` when sync is on. The vault's path is added only for a caller that sends a key |
 | `GET` | `/v1/search?q=&limit=&path_prefix=&public_only=` | Ranked pages with summaries, (optionally one folder via `path_prefix` and only public pages via `public_only`) from the same GraphRAG index the `wiki-query` skill uses |
-| `GET` | `/v1/pages/{path}` | One page as markdown, by vault-relative path |
+| `GET` | `/v1/pages/{path}?section=&outline=` | One page as markdown, by vault-relative path; `?section=` one section of it, `?outline=` only its headings; otherwise one section of it, or only its headings |
 | `GET` | `/v1/assets/{path}` | One image from the vault (png, jpg, gif, webp, avif, bmp, ico, svg), by vault-relative path. A bare file name (`shot.png`) is found anywhere in the vault, like an Obsidian `![[shot.png]]` embed. Other file types and hidden folders are refused. Available to the read-only key |
 | `POST` | `/v1/pages` | `{title, category, content, tags, sources, summary, upsert, path?}` |
 | `POST` | `/v1/pages/bulk` | A JSON array of up to 50 of those objects; all are checked first, so one bad page rejects the batch with nothing written |

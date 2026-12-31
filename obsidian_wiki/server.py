@@ -46,6 +46,7 @@ from obsidian_wiki.graphrag import build_index as graph_index, query as graph_qu
 from obsidian_wiki.graph_analysis import iter_raw_pages
 from obsidian_wiki.staging import StagingError, is_rejected, list_staged
 from obsidian_wiki.lint import lint_vault
+from obsidian_wiki import sections
 from obsidian_wiki import sync as vault_sync
 from obsidian_wiki.sync import _git
 from obsidian_wiki.memory import DEFAULT_RECAP_MAX_WORDS
@@ -186,7 +187,8 @@ def search(
     return SearchResult.model_validate(raw)
 
 
-def read_page(path: str) -> dict[str, Any]:
+def read_page(path: str, section: str = "", outline: bool = False) -> dict[str, Any]:
+    """One wiki page, or only the part under the heading `section`; `outline` lists the headings instead."""
     target = _resolve(path)
     # Markdown pages only: the vault root can also hold `.env`, `.git/config` (remote
     # tokens) and `.obsidian/plugins/*/data.json` (plugin API keys).
@@ -195,7 +197,20 @@ def read_page(path: str) -> dict[str, Any]:
         raise HTTPException(400, f"not a wiki page: {path}")
     if not target.is_file():
         raise HTTPException(404, f"no such page: {path}")
-    return {"path": path, "markdown": target.read_text(encoding="utf-8")}
+    text = target.read_text(encoding="utf-8")
+    if section:
+        try:
+            text = sections.read_section(text, section)
+        except LookupError as exc:
+            raise HTTPException(404, f"{path}: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(400, f"{path}: {exc}") from exc
+    page: dict[str, Any] = {"path": path}
+    if section:  # so a part is never mistaken for the page
+        page["section"] = section
+    if outline:
+        return {**page, "outline": sections.outline(text), "chars": len(text)}
+    return {**page, "markdown": text}
 
 
 MAX_BACKLINKS = 50
@@ -203,7 +218,10 @@ MAX_BACKLINKS = 50
 
 class ReadResult(BaseModel):
     path: str = Field(description="The path you asked for, echoed back.")
-    markdown: str = Field(description="The whole page, frontmatter included.")
+    section: str = Field(default="", description="The heading that was asked for, when only a part of the page was read; empty for a whole page.")
+    outline: list[str] = Field(default_factory=list, description="The page's headings, when outline=true was asked: pick a section from them. Empty otherwise.")
+    chars: int = Field(default=0, description="Characters of what was read: the section, or the headings alone under outline=true. 0 for a whole page, which has no such limit.")
+    markdown: str = Field(default="", description="The whole page, frontmatter included — or only the section asked for. Empty under outline=true: read the section you picked next.")
     backlinks: list[str] = Field(description="Pages that link here, newest first. Follow them when the page alone does not answer. Empty for `_meta/` and `index.md`. For a `_raw/` note they are the distilled pages that cite it — how you tell a note already in use from one still waiting to be promoted. A distilled page never lists `_raw/` notes here: a draft that links to it is not a place to widen a search from.")
 
 
@@ -272,8 +290,10 @@ def _pages_cached() -> list[PageRecord]:
 
 def read_page_with_backlinks(
     path: Annotated[str, Field(description="Vault-relative path of a `.md` page, e.g. `concepts/alpha.md`.")],
+    section: Annotated[str, Field(description="Read only the part under this heading of the page; empty for the whole page. Comes without backlinks.")] = "",
+    outline: Annotated[bool, Field(description="Return only the page's headings, to pick a section on a long page. Comes without backlinks.")] = False,
 ) -> ReadResult:
-    """Read one wiki page, plus `backlinks`: the pages that link to it.
+    """Read one wiki page, plus `backlinks`: the pages that link to it. A part of a page comes without them.
 
     `_raw/` notes are in the graph for this call, in one direction only:
     reading a `_raw/` note returns the distilled pages that cite it, which is
@@ -283,7 +303,9 @@ def read_page_with_backlinks(
     its backlinks: a rough draft that happens to link here is not a place to
     widen a search from, and listing it buried the useful sources.
     """
-    page = read_page(path)
+    page = read_page(path, section, outline)
+    if section or outline:  # asked for less than the page, and the backlinks can outweigh a section
+        return ReadResult(**page, backlinks=[])
     rel = _resolve(path).relative_to(VAULT.resolve()).as_posix()
     index = _graph_index_cached()
     entry = next((entry for entry in index.values() if entry["path"] == rel), None)
@@ -802,7 +824,7 @@ _EDITS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_worl
 #: (name, function, description, annotations, read-only?)
 _TOOLS = (
     ("memory_search", search, "Search the wiki. Read every path in should_read with memory_read before answering: a high-scoring summary is not body evidence. A non-null graph is the complete structural answer; candidates without should_read paths are only clues. Use scope to tell no evidence from a wrong path_prefix (e.g. projects/acme). Set public_only=true to leave out `visibility/internal` and `visibility/pii` pages.", _READS, True),
-    ("memory_read", read_page_with_backlinks, "Read one wiki page as markdown, by vault-relative path. `backlinks` lists the pages that link to it: read those next for wider context.", _READS, True),
+    ("memory_read", read_page_with_backlinks, "Read one wiki page as markdown, by vault-relative path. `backlinks` lists the pages that link to it: read those next for wider context. On a long page, outline=true returns only its headings, and section (one of those headings) only that part; both come without backlinks. Read a page whole before you rewrite it.", _READS, True),
     ("memory_write", write_page, "Write a wiki page. Use category '_raw' for a rough capture. Updating an existing page: omit tags, sources or summary to keep the values already on disk, or pass a value (even an empty one) to replace it — search ranks on those fields, so a body-only update must not wipe them. Every other key already in the page's header (lifecycle, base_confidence, superseded_by, aliases) is kept too, unless a complete document replaces the page. A new page is stamped `lifecycle: draft`; `base_confidence` is yours to send. Pass `path` with a full Markdown document to rewrite a page at a stable path; a complete document sent without `path` has its header merged, not left inside the body.", _OVERWRITES, False),
     ("memory_write_many", write_pages, "Write up to 50 pages in one call; all are checked first, so a bad one rejects the batch. Each page follows memory_write's contract: omit tags, sources or summary on an update to keep the values already on disk, pass one (even empty) to replace it, and pass `path` with a full Markdown document for a stable path. Run memory_sync once after.", _OVERWRITES, False),
     ("memory_forget", forget_page, "Archive a wiki page so it leaves search and the graph. Recoverable: it moves to `_archives/forgotten/<date>/<same path>`, which git keeps — restore it by moving it back. Links to it become broken, so run memory_sync afterward and fix them.", _OVERWRITES, False),
@@ -1175,8 +1197,8 @@ def http_search(q: str, limit: int = 8, path_prefix: str = "", public_only: bool
 
 
 @app.get("/v1/pages/{path:path}", dependencies=[Depends(require_key)])
-def http_read(path: str) -> dict[str, Any]:
-    return read_page(path)
+def http_read(path: str, section: str = "", outline: bool = False) -> dict[str, Any]:
+    return read_page(path, section, outline)
 
 
 # Images a page can embed, with the type each is served as. An explicit table, not

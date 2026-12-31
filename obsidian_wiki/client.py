@@ -47,6 +47,7 @@ from typing import Any, Iterable, Optional, Sequence, Union
 from obsidian_wiki import clock as _clock
 from obsidian_wiki import memory as _mem
 from obsidian_wiki.page_names import page_path
+from obsidian_wiki.vault import is_vault_root
 
 DEFAULT_CATEGORY = "references"
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -123,7 +124,8 @@ def resolve_vault(explicit: Optional[str] = None) -> Path:
     config, as it does for the CLI: a project that says "no vault here" must
     not have its writes land in the global one. ``@name`` reads the same
     ``config.<name>`` file the CLI does, so ``mcp --vault @work`` and
-    ``Memory("@work")`` are one vault."""
+    ``Memory("@work")`` are one vault. A working directory inside a vault (it has
+    ``.manifest.json`` and ``index.md``) names that vault, as it does for the CLI."""
     if explicit:
         if explicit.startswith("@"):
             return _named_vault(explicit)
@@ -152,6 +154,8 @@ def resolve_vault(explicit: Optional[str] = None) -> Path:
                     "global config. Set it, delete the line, or pass Memory('/path/to/vault')."
                 )
             return Path(value).expanduser().resolve()
+        if is_vault_root(current):
+            return current
         if current == home or current.parent == current:
             break
         current = current.parent

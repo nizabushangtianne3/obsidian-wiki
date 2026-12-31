@@ -45,6 +45,7 @@ from obsidian_wiki.vault import (
     BLOCK_SCALAR_RE,
     FRONTMATTER_RE,
     iter_md_with_rel,
+    join_wrapped,
     REDIRECTS_TO_RE,
     split_frontmatter,
 )
@@ -205,7 +206,7 @@ def parse_frontmatter(frontmatter: str) -> dict:
     memory surfaces use titles and summaries as single-line previews.
     """
     values: dict = {}
-    lines = frontmatter.splitlines()
+    lines = join_wrapped(frontmatter).splitlines()
     i = 0
     while i < len(lines):
         line = lines[i]

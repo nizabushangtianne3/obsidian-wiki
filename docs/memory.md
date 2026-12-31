@@ -143,7 +143,9 @@ Two rules it enforces, both worth repeating:
 
 ## Session lifecycle
 
-Two hooks bracket a session. One injects memory at the start, the other captures it at the end.
+Pi users can opt into a [session recap extension](cli.md#pi-session-recap) with `obsidian-wiki hooks install --agent pi`. It reads memory once per session and leaves capture to the agent.
+
+In Claude Code, the SessionStart hook injects memory and the Stop hook can remind the agent to capture findings.
 
 Codex has a four-handler equivalent: `obsidian-wiki setup --hooks-agent codex` (or `obsidian-wiki codex-hooks install --vault /absolute/path`). In addition to SessionStart recap and Stop capture, UserPromptSubmit always reminds the agent to search actively, including when automatic Chinese or `_raw` recall misses; a second Stop handler syncs in the background. Run `obsidian-wiki codex-hooks status` to inspect Codex's authoritative per-command trust status. Do not install both Claude and Codex Stop capture handlers into the same agent.
 

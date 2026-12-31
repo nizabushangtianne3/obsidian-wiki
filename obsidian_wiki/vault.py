@@ -42,6 +42,19 @@ SKIP_DIRS = frozenset({
 #: the other does not.
 PAGE_HEALTH_SKIP_DIRS = SKIP_DIRS | {"_bootstrap"}
 
+def is_vault_root(folder: Path) -> bool:
+    """True if `folder` is itself a wiki vault, by the two files setup always writes.
+
+    A rebuild archive (`_archives/<timestamp>/`) keeps copies of both, so it is
+    ruled out: from inside one, the vault is the folder that holds `_archives`.
+    """
+    return (
+        folder.parent.name != "_archives"
+        and (folder / ".manifest.json").is_file()
+        and (folder / "index.md").is_file()
+    )
+
+
 #: CRLF-tolerant so a vault edited on Windows parses the same as one from Unix.
 FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", re.DOTALL)
 
@@ -105,6 +118,35 @@ def split_frontmatter(text: str) -> tuple[str, str]:
     """(frontmatter, body); frontmatter is "" when the page has none."""
     match = FRONTMATTER_RE.match(text)
     return (match.group(1), text[match.end():]) if match else ("", text)
+
+
+def join_wrapped(frontmatter: str) -> str:
+    """Put each value that wraps onto later lines back on its `key:` line.
+
+    YAML writers wrap long plain text, quoted text and `[a, b]` lists. The
+    frontmatter readers work line by line, so without this they keep only the
+    first line. Block scalars and block lists are left as they are.
+    """
+    out: list[str] = []
+    joining = False
+    for line in frontmatter.splitlines():
+        if joining and not line.strip():
+            continue
+        if joining and line.startswith((" ", "\t", "]")):
+            part = line.strip()
+            if out[-1].endswith("\\"):  # PyYAML's break inside double quotes: `\` ends the line, `\ ` opens the next
+                out[-1] = out[-1][:-1] + part.removeprefix("\\")
+            else:
+                out[-1] += " " + part
+            continue
+        key, colon, value = line.partition(":")
+        value = value.strip()
+        joining = bool(
+            colon and value and not key.startswith((" ", "\t", "-", "#"))
+            and not value.startswith("#") and not BLOCK_SCALAR_RE.match(value.split(" #")[0].strip())
+        )
+        out.append(line.rstrip() if joining else line)
+    return "\n".join(out)
 
 
 _NESTED_FRONTMATTER_RE = re.compile(r"\A\s*---\r?\n.*?\r?\n---\r?\n", re.DOTALL)

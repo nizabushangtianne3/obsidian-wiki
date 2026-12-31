@@ -7,11 +7,11 @@ Skills and every CLI command resolve the vault path in this order:
 0. **Inline vault override (`@name`)** — an `@<name>` token anywhere in a request resolves `<config dir>/config.<name>` directly, overriding everything below, **for that request only**.
 1. **An explicit path** — `--vault <path>` on a CLI command, or the path an agent names for the Python client.
 2. **Environment** — `OBSIDIAN_VAULT_PATH` set in the shell comes before any file. The Python client and the server bind to it, and so does every CLI command; until they did, a vault named there was honored by one door and ignored by another. An empty value means unset.
-3. **Walk up from CWD** — look for a `.env` in the current directory, then each parent, up to `$HOME`. Stop at the first one containing `OBSIDIAN_VAULT_PATH`.
+3. **Walk up from CWD** — look for a `.env` in the current directory, then each parent, up to `$HOME`. Stop at the first one containing `OBSIDIAN_VAULT_PATH`. A folder that is itself a vault (it has `.manifest.json` and `index.md`) ends the walk too, so an agent started inside a vault uses that vault, not your default. Its other settings come from the `.env` or config that points at it, if there is one.
 4. **Global config** — `<config dir>/config`.
 5. **Prompt setup** — if none of these exists, you'll be told to run setup.
 
-One lookup answers for all of them: `sync`, `undo`, `sync-setup`, `doctor`, `raw-expire` and the `decide` screens follow the project `.env` and `@name` exactly as `memory` and `query` do, and the Python client, `mcp`, `ui` and `serve` read `@name` too — `mcp --vault @work` and `Memory("@work")` are the same vault as `sync --vault @work`. Three details worth knowing:
+One lookup answers for all of them: `sync`, `undo`, `sync-setup`, `doctor`, `raw-expire` and the `decide` screens follow the project `.env`, the vault folder around them and `@name` exactly as `memory` and `query` do, and the Python client, `mcp`, `ui` and `serve` read `@name` too — `mcp --vault @work` and `Memory("@work")` are the same vault as `sync --vault @work`. Three details worth knowing:
 
 - A `.env` holding `OBSIDIAN_VAULT_PATH=` with nothing after it stops the lookup right there: nothing falls through to the global vault, and the error names that file. A project that says "no vault here" must not have its writes land elsewhere — and a copied `.env.example` does the same by accident, so set it or delete the line.
 - `setup` is the one command that skips step 3. It writes the global default, and a project `.env` adopted there would make one project's vault every later command's default.
@@ -51,7 +51,7 @@ If the profile is missing, empty, or unreadable, skills fall back to the framewo
 
 Both the global config and `.env` use the same `KEY=value` format. Start from [`.env.example`](../.env.example).
 
-The deterministic `lint`, `trust-record`, and `trust-check` commands use the same vault-scoped resolution: an explicit path uses no unrelated config, `@name` reads only `<config dir>/config.<name>`, otherwise the nearest CWD `.env` wins before global config. Schema settings are read from that same resolved config only, so one vault's lifecycle extensions cannot leak into another vault.
+The deterministic `lint`, `trust-record`, and `trust-check` commands use the same vault-scoped resolution: an explicit path uses no unrelated config, `@name` reads only `<config dir>/config.<name>`, otherwise the nearest CWD `.env` or vault folder wins before global config. Schema settings are read from that same resolved config only, so one vault's lifecycle extensions cannot leak into another vault.
 
 ## Core
 
