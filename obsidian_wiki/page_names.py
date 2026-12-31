@@ -23,6 +23,17 @@ MAX_STEM_BYTES = 180
 # of the punctuation a sentence may gain or lose does not.
 _KEY_SYMBOLS = "#%&*@"
 
+# Windows opens a device, not a file, for these names in any folder: a write to
+# `con.md` goes to the console and one to `nul.md` to the bit bucket — both
+# report success and no page lands; `aux.md` fails with "no such file"; and a
+# read of `con.md` blocks. Refused in one spelling on every platform, so a vault
+# made on a Mac stays in step with its Windows copy. `com0` is a port nobody
+# has, not a device; `¹²³` are too.
+_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"{kind}{digit}" for kind in ("com", "lpt") for digit in "123456789¹²³"}
+)
+
 
 def _in_name(char: str) -> bool:
     # Combining marks spell vowels in Hindi, Thai and others. U+FE0E and U+FE0F are
@@ -30,18 +41,30 @@ def _in_name(char: str) -> bool:
     return char.isalnum() or (unicodedata.category(char) in ("Mn", "Mc") and char not in "\ufe0e\ufe0f")
 
 
+def is_device_name(name: str) -> bool:
+    """True for `con`, `aux.md`, `COM1`, `lpt¹.txt`: a segment Windows turns into a device.
+
+    The test is on the part before the first dot, as Windows does it, so
+    `con.notes.md` is the console too and `console.md` is a page.
+    """
+    return name.split(".", 1)[0].rstrip(" ").lower() in _DEVICE_NAMES
+
+
 def page_stem(title: str, ascii_stem: str) -> str:
     """File name (no `.md`) for `title`; `ascii_stem` is the caller's a-z0-9 slug of it.
 
     That slug is returned whenever nothing but a-z0-9 is left to keep, so ASCII
     titles keep their names. A digest stands in for what the name can't hold: the
-    tail of a long title, or a title with no letter or digit (an emoji).
+    tail of a long title, a title with no letter or digit (an emoji), or a title
+    that spells a Windows device.
     """
     text = unicodedata.normalize("NFC", GLYPH_SELECTORS.sub("", title.lower()))
     stem = "-".join("".join(c if _in_name(c) else " " for c in text).split())
+    digest = hashlib.sha256((stem or " ".join(text.split())).encode("utf-8")).hexdigest()[:8]
+    if is_device_name(stem) or is_device_name(ascii_stem):
+        return f"{stem or ascii_stem}-{digest}"
     if stem.isascii() and (stem or title.isascii()):
         return ascii_stem
-    digest = hashlib.sha256((stem or " ".join(text.split())).encode("utf-8")).hexdigest()[:8]
     if not stem:
         return f"{ascii_stem}-{digest}"
     raw = stem.encode("utf-8")
@@ -61,13 +84,14 @@ def page_path(vault: Path, folder: str, title: str, ascii_stem: str) -> str:
     A name leaves symbols out, so `C++` and `C#` are both `c`. The first page
     keeps that name; the other title gets a digest of its own after the stem,
     instead of replacing the first page and reporting success. A page that
-    already has a name keeps it, whichever of the two it is.
+    already has a name keeps it, whichever of the two it is — but no page is
+    ever looked for under a Windows device name, where a read blocks.
     """
     stem = page_stem(title, ascii_stem)
     path, old = f"{folder}/{stem}.md", f"{folder}/{ascii_stem}.md"
     own = f"{folder}/{stem}-{_digest(title)}.md"
     for page in (own, path) if path == old else (own, path, old):
-        if _has_title(vault / page, title):
+        if not is_device_name(Path(page).name) and _has_title(vault / page, title):
             return page
     if not (vault / path).exists():
         return path
