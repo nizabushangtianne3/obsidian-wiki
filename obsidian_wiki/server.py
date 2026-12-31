@@ -281,9 +281,8 @@ def _graph_signature() -> tuple:
             stat = path.stat()
         except OSError:
             continue
-        rel = rel_posix(path, VAULT)
-        entries.append((rel if rel is not None else path.relative_to(VAULT).as_posix(),
-                        stat.st_mtime_ns, stat.st_size))
+        rel = rel_posix(path, VAULT) or path.relative_to(VAULT).as_posix()
+        entries.append((rel, stat.st_mtime_ns, stat.st_size))
     return tuple(entries)
 
 
@@ -1190,6 +1189,7 @@ if OAUTH:
 
     from mcp.server.auth.settings import AuthSettings
 
+    assert oauth_provider is not None
     # Through AuthSettings, not AnyHttpUrl(): pydantic appends "/" to a bare
     # host, and RFC 8414 compares the issuer as an exact string.
     _issuer = AuthSettings(issuer_url=PUBLIC_URL, resource_server_url=None).issuer_url
