@@ -210,6 +210,14 @@ class TestRankCandidates:
         result = rank_candidates(idx, ["deep-learning"], top_n=1)
         assert len(result) <= 1
 
+    def test_negative_top_n_returns_no_candidates(self, simple_vault):
+        idx = build_index(simple_vault)
+        assert rank_candidates(idx, ["deep-learning"], top_n=-1) == []
+
+    def test_negative_query_limits_return_no_candidates(self, simple_vault):
+        result = query(simple_vault, "deep learning", top_n=-1, max_should_read=-1)
+        assert result["candidates"] == [] and result["should_read"] == []
+
     def test_ranks_with_one_scoring_pass_per_page(self, simple_vault, monkeypatch):
         # The result set is unchanged by the single-pass refactor, so result
         # assertions cannot see it: guard the mechanism instead — every page

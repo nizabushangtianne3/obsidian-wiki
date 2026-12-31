@@ -442,6 +442,7 @@ def rank_candidates(
     trace: dict[str, Any] | None = None,
 ) -> list[dict]:
     """One scoring pass per page; `_scored` builds and `_order` ranks it."""
+    top_n = max(0, top_n)
     scored = _scored(index, terms)
     demotions: dict[str, float] = {}
     ordered = _order_candidates(scored, demotions)
@@ -1028,6 +1029,8 @@ def query(
     keep the built-in ranking. It only orders: a path outside `paths` is
     dropped. A structural graph answer is complete, so the ranker is not used.
     """
+    top_n = max(0, top_n)
+    max_should_read = max(0, max_should_read)
     if index is None:
         index = build_index(vault, include_raw=include_raw, public_only=public_only)
     prefix = path_prefix.strip().strip("/")
