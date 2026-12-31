@@ -2,12 +2,16 @@
 
 ## Supported versions
 
-obsidian-wiki is released from `main` with CalVer tags (`vYYYY.MM.N`). Only the
-latest release on PyPI receives fixes — there are no maintenance branches for
-older tags. If you are on an older version, upgrade before reporting:
+obsidian-wiki is released from `main` with tags `vX.Y.Z`. The line starts at
+1.0.0 and a component at 9 carries into the next one (`1.0.9` → `1.1.0`,
+`1.9.9` → `2.0.0`), so there is no `1.0.10`. Releases are this repository's
+GitHub Releases, and the PyPI package of this name is upstream's — installing it
+would replace every fix this fork carries — so upgrade from the repository. Only
+the latest release receives fixes; there are no maintenance branches for older
+tags. If you are on an older version, upgrade before reporting:
 
 ```bash
-pip install --upgrade obsidian-wiki
+pipx install --force 'git+https://github.com/nizabushangtianne3/obsidian-wiki.git@main'
 ```
 
 ## Reporting a vulnerability

@@ -62,6 +62,20 @@ def test_release_versions_agree() -> None:
     assert locked and locked.group(1) == version
 
 
+def test_security_policy_names_this_release_line_and_upgrade_path() -> None:
+    """SECURITY.md described CalVer tags and `pip install --upgrade obsidian-wiki`
+    after the move to static 1.x: the tag scheme was wrong, and the command installs
+    upstream's PyPI package over this fork's fixes. The upgrade path it names must
+    be the repository update_check points at."""
+    from obsidian_wiki import update_check
+
+    security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "CalVer" not in security and "vYYYY" not in security
+    assert "pip install --upgrade obsidian-wiki" not in security
+    assert "1.0.0" in security and "1.0.9" in security  # the start and the carry
+    assert f"git+https://github.com/{update_check.REPO}.git" in security
+
+
 def test_bump_script_check_and_dry_run() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     version = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE).group(1)
