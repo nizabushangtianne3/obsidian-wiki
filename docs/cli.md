@@ -352,8 +352,8 @@ Handlers fail open on malformed input or local errors so a broken vault does not
 `doctor` never checks for new releases; `obsidian-wiki update-check` does, and
 regular commands print its notice. To upgrade, reinstall from the fork's tag:
 `pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@vX.Y.Z`
-(or `pip install --force-reinstall` with the same URL). Not `pipx upgrade
-obsidian-wiki`: PyPI's package is upstream's and would replace this fork.
+(or `pip install --force-reinstall` with the same URL). Not `pipx upgrade`:
+PyPI's package is upstream's and would replace this fork.
 The next command refreshes the skills already installed in your agents; run
 `obsidian-wiki setup` to add skills to an agent for the first time.
 

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from obsidian_wiki import update_check
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +25,10 @@ def test_context_skill_canonicalizes_vault_and_has_clone_fallback() -> None:
     assert "command -v obsidian-wiki" in skill
     assert '"$OBSIDIAN_WIKI_REPO/obsidian_wiki/cli.py"' in skill
     assert "python3 -m obsidian_wiki.cli context-pack" in skill
-    assert "pip install obsidian-wiki" in skill
+    # The skill is installed into every agent. Told to say `pip install obsidian-wiki`,
+    # an agent sends the user to upstream's PyPI package, over this fork.
+    assert f"pipx install --force git+https://github.com/{update_check.REPO}@main" in skill
+    assert "pip install obsidian-wiki" not in skill
     assert "rerun setup from a valid clone" in skill
 
 

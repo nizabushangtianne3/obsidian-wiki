@@ -493,7 +493,7 @@ export function SettingsView() {
                   <FormLabel fontSize="sm">LiteLLM proxy URL</FormLabel>
                   <Input size="sm" defaultValue={s.litellm_api_base} placeholder="Optional, e.g. http://localhost:4000 (use litellm_proxy/<model> as the model)"
                     onBlur={(e) => e.target.value !== s.litellm_api_base && save({ litellm_api_base: e.target.value })} />
-                  <FormHelperText>Leave empty to call providers directly.{!s.litellm_installed && ' Install the litellm extra: pip install "obsidian-wiki[litellm]".'}</FormHelperText>
+                  <FormHelperText>Leave empty to call providers directly.{!s.litellm_installed && ' Install the litellm extra: pip install "obsidian-wiki[litellm] @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main".'}</FormHelperText>
                 </FormControl>
                 <FormControl>
                   <FormLabel fontSize="sm">LiteLLM API key</FormLabel>

@@ -107,8 +107,8 @@ def skills_dir() -> Path:
         if cand.is_dir():
             return _as_configured(cand)
     raise FileNotFoundError(
-        "Could not locate bundled skills. Reinstall obsidian-wiki "
-        "(`pip install --force-reinstall obsidian-wiki`)."
+        f"Could not locate bundled skills. Reinstall obsidian-wiki "
+        f"(`{_reinstall_command(force=True)}`)."
     )
 
 
@@ -4240,13 +4240,26 @@ def _server_extra_hint() -> str:
 
 
 def _server_extra_command() -> str:
-    """Install command that targets the interpreter running us, not whatever pip is on PATH."""
+    """The server extra, installed into the environment running us."""
+    return _reinstall_command("server")
+
+
+def _reinstall_command(extra: str | None = None, *, force: bool = False) -> str:
+    """Install command that targets the environment running us, not whatever pip is on PATH.
+
+    The requirement names this fork's git URL: `obsidian-wiki` alone is upstream's
+    PyPI project, and a hint that spells it would replace the fork with upstream.
+    """
+    from obsidian_wiki.update_check import install_spec
+
+    spec = f"'{install_spec(extra)}'"
     prefix = sys.prefix.replace(os.sep, "/")
     if "/pipx/venvs/" in prefix:
-        return "pipx install --force 'obsidian-wiki[server]'"
+        return f"pipx install --force {spec}"
     if "/uv/tools/" in prefix:
-        return "uv tool install --force 'obsidian-wiki[server]'"
-    return f"{sys.executable} -m pip install 'obsidian-wiki[server]'"
+        return f"uv tool install --force {spec}"
+    flag = "--force-reinstall " if force else ""
+    return f"{sys.executable} -m pip install {flag}{spec}"
 
 
 def cmd_ui(args: argparse.Namespace) -> int:

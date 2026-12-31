@@ -71,14 +71,14 @@ elif [ -n "${OBSIDIAN_WIKI_REPO:-}" ] && [ -f "$OBSIDIAN_WIKI_REPO/obsidian_wiki
     python3 -m obsidian_wiki.cli context-pack --vault "$OBSIDIAN_VAULT_PATH" "<topic>" --budget 8000
   )
 else
-  # Tell the user to run: pip install obsidian-wiki
+  # Tell the user to run: pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@main
   # or rerun setup from a valid clone.
 fi
 ```
 
 For `--recent`, substitute `--recent` for `"<topic>"` and keep the default
 `--budget 8000`. If neither invocation route exists, give the user the
-actionable guidance `pip install obsidian-wiki` or `rerun setup from a valid
+actionable guidance `pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@main` or `rerun setup from a valid
 clone`; do not silently fall back to manually loading the whole vault.
 
 ## Return

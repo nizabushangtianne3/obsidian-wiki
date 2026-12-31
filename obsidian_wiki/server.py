@@ -6,7 +6,7 @@ parsing all delegate to the existing `graphrag` / `context_pack` modules, and th
 caller's agent does the thinking. The viewer's Ask and Actions pages are the
 exception; see `ui_tools`.
 
-Needs the optional extra: ``pip install 'obsidian-wiki[server]'``.
+Needs the optional extra: ``pip install 'obsidian-wiki[server] @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'``.
 Run it with ``obsidian-wiki serve`` or ``python -m obsidian_wiki.server``.
 """
 

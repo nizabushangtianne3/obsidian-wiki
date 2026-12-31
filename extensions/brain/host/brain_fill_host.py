@@ -249,7 +249,8 @@ def obsidian_wiki_command() -> list[str]:
 
     raise RuntimeError(
         "No obsidian-wiki with context-pack support was found. "
-        "Upgrade it (pip install -U obsidian-wiki) or run the host from the repo checkout."
+        "Upgrade it (pip install -U 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main') "
+        "or run the host from the repo checkout."
     )
 
 

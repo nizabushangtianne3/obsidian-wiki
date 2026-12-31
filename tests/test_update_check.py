@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -9,6 +10,28 @@ import pytest
 
 import obsidian_wiki.cli as cli
 from obsidian_wiki import update_check
+
+ROOT = Path(__file__).resolve().parents[1]
+# `pip install -U obsidian-wiki`, `pipx upgrade obsidian-wiki`: upstream's PyPI package.
+# Allowed only as `obsidian-wiki @ git+...` (a direct reference at the fork).
+# Two branches, not an optional extra group: with `(?:\[...\])?(?! @ git\+)` the
+# group is skipped on backtracking and `'obsidian-wiki[server] @ git+...'` matches.
+_NAME = r"(?:obsidian-wiki\[[^\]]*\](?! @ git\+)|obsidian-wiki(?! @ git\+|\[))"
+_UPGRADE = re.compile(
+    rf"(?:pip3? install (?:-U|--upgrade)[^'\"\n]*?|pipx upgrade |uv tool upgrade )['\"]?{_NAME}"
+)
+# `pip install 'obsidian-wiki[server]'`: an extra is only ever asked for on an install
+# that already runs this fork, so it is always a reinstall — of upstream, spelled so.
+# In code the bare name is never right, extras or not.
+_EXTRA = re.compile(
+    r"(?:pip3? install|pipx install|uv tool install)(?: --[\w-]+)* ['\"]obsidian-wiki\[[^\]]*\](?! @ git\+)"
+)
+_BARE = re.compile(
+    rf"(?:pip3? install|pipx install|uv tool install)(?: --[\w-]+)* ['\"]?{_NAME}"
+)
+# A quoted extra requirement on its own — `'obsidian-wiki[server]'` — in code is
+# only ever an install requirement; the command around it may be assembled elsewhere.
+_QUOTED_EXTRA = re.compile(r"['\"]obsidian-wiki\[[^\]]*\]['\"]")
 
 
 @pytest.mark.parametrize(
@@ -355,3 +378,51 @@ def test_a_second_copy_does_not_take_over_the_skills(
     out = capsys.readouterr()
     assert out.out == ""
     assert (str(installed) in out.err) is not taken_over
+
+
+def test_install_spec_is_a_direct_reference_at_the_fork() -> None:
+    """`obsidian-wiki[server]` on its own is upstream's PyPI project. Every install
+    hint spells `install_spec`, so it must be a PEP 508 direct reference at this
+    repository — the form pipx, pip and uv all accept with an extra (verified on
+    pipx 1.7.12 and uv 0.14.0) — and never a bare name or index."""
+    url = f"git+https://github.com/{update_check.REPO}"
+    assert update_check.install_spec() == f"obsidian-wiki @ {url}@main"
+    assert update_check.install_spec("server") == f"obsidian-wiki[server] @ {url}@main"
+    assert url in update_check.UPGRADE_HINT and "pypi" not in update_check.UPGRADE_HINT.lower()
+
+
+def _shipped_texts():
+    """(path, text, is_code) for everything that can tell a user what to run."""
+    docs = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("skills/*/SKILL.md")]
+    code = [
+        *(p for p in (ROOT / "obsidian_wiki").rglob("*.py") if p.name != "update_check.py"),
+        *(ROOT / "obsidian_wiki/webui/assets").glob("*.js"),  # the committed bundle
+        *(ROOT / "extensions").rglob("*.py"),
+        *(p for p in (ROOT / "ui/src").rglob("*") if p.suffix in {".js", ".jsx"} and ".test." not in p.name),
+    ]
+    for path in docs:
+        yield path, path.read_text(encoding="utf-8"), False
+    for path in code:
+        yield path, path.read_text(encoding="utf-8"), True
+
+
+def test_no_shipped_command_resolves_the_upstream_pypi_name() -> None:
+    """`pip install obsidian-wiki` is upstream's PyPI project: following such a command
+    installs upstream over the fork, whatever the user was told they were getting —
+    an upgrade, the server extra, the litellm extra, a repair. Found in the CLI's
+    server-extra hint, the skills-dir error, the context-pack skill, two docs, the
+    brain host and the web UI after update_check and SECURITY.md were fixed.
+
+    The bare *first* install in README and docs (`pip install obsidian-wiki`) is
+    upstream's identity, kept until the owner decides otherwise — the READMEs'
+    install block, server extra included. Every upgrade form, every form with an
+    extra outside that block, and every command in code must name the fork.
+    `update_check.py` is not scanned: its docstring names the hazard."""
+    offenders = []
+    for path, text, is_code in _shipped_texts():
+        readme_install_block = path.parent == ROOT and path.name.startswith("README")
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if (_UPGRADE.search(line) or (not readme_install_block and _EXTRA.search(line))
+                    or (is_code and (_BARE.search(line) or _QUOTED_EXTRA.search(line)))):
+                offenders.append(f"{path.relative_to(ROOT)}:{line_no}: {line.strip()[:120]}")
+    assert offenders == [], "\n".join(offenders)

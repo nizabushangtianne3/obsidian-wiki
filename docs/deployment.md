@@ -28,7 +28,7 @@ docker run -d --name wiki -p 127.0.0.1:8080:8080 \
 
 The vault lives in the named volume `wiki-data`. To serve a vault you already have, swap the volume
 for a bind mount (`/path/to/your/vault:/vault`). From a checkout, `docker compose up --build` builds
-the image from source instead. Pin a release with `WIKI_VERSION=2026.11.6` in `.env`.
+the image from source instead. Pin a release with `WIKI_VERSION=1.0.0` in `.env`.
 
 The compose file publishes the port on **loopback only**: until TLS sits in front, the API key
 travels in plain HTTP. Set `WIKI_PUBLISH=8080` to reach it from your LAN anyway, or read
@@ -37,7 +37,7 @@ travels in plain HTTP. Set `WIKI_PUBLISH=8080` to reach it from your LAN anyway,
 Without Docker, `serve` runs the same server for whatever vault the CLI resolves (`--vault` overrides):
 
 ```bash
-pip install 'obsidian-wiki[server]'
+pip install 'obsidian-wiki[server] @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 WIKI_API_KEY=$(openssl rand -hex 24) obsidian-wiki serve            # http://127.0.0.1:8080
 obsidian-wiki serve --host 0.0.0.0 --port 8080                     # behind your own proxy
 ```

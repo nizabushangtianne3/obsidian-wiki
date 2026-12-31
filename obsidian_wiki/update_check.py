@@ -24,6 +24,12 @@ from pathlib import Path
 
 REPO = "nizabushangtianne3/obsidian-wiki"
 FORK_URL = f"https://github.com/{REPO}"
+# What pip, pipx and uv must be given to get this fork. The bare name
+# `obsidian-wiki` is upstream's project on PyPI: a command that spells it installs
+# upstream over the fork. Verified against pipx 1.7.12, pip and uv 0.14.0: all
+# three accept a PEP 508 direct reference with an extra, and `--force` keeps the
+# existing tool venv instead of adding a second install.
+FORK_GIT = f"git+{FORK_URL}"
 LATEST_RELEASE_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 CHECK_INTERVAL = 24 * 60 * 60
 TIMEOUT = 2.0
@@ -36,9 +42,22 @@ SOURCE_BUILD = re.compile(r"\.dev\d+|\+g[0-9a-f]{7,}|\+dev")
 CALENDAR_LINE = re.compile(r"^20\d\d\.\d")
 # The wheel on PyPI is upstream's; the fork's wheel is the tag's source.
 UPGRADE_HINT = (
-    f"pipx install --force git+{FORK_URL}@v{{latest}}  "
-    f"(or: pip install --force-reinstall git+{FORK_URL}@v{{latest}})"
+    f"pipx install --force {FORK_GIT}@v{{latest}}  "
+    f"(or: pip install --force-reinstall {FORK_GIT}@v{{latest}})"
 )
+
+
+def install_spec(extra: str | None = None) -> str:
+    """Requirement that installs this fork — with *extra* — into whatever runs it.
+
+    ``obsidian-wiki[server]`` on its own names upstream's PyPI project, so a hint
+    spelled that way replaces every local fix with upstream's release. ``main``
+    rather than a tag: the running version does not imply one exists (the static
+    ``1.0.0`` predates the first tag, and a checkout has none), and a tag that is
+    missing fails the command the user was told to run.
+    """
+    name = "obsidian-wiki" + (f"[{extra}]" if extra else "")
+    return f"{name} @ {FORK_GIT}@main"
 
 
 def _key(version: str) -> tuple:

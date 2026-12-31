@@ -30,11 +30,11 @@ uv tool install obsidian-wiki     # 或：uv pip install obsidian-wiki
 pipx install obsidian-wiki
 ```
 
-升级从 fork 的 tag 装：`pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@vX.Y.Z`（或同一地址用 `pip install --force-reinstall`）；`pipx upgrade obsidian-wiki` 会把上游的 PyPI 包盖到 fork 上。下一条 `obsidian-wiki` 命令会刷新 setup 已装进每个 agent 的 skill，新 skill 无需重跑 setup 就会出现（带 `--hook` 的调用——钩子自己的 `recall` 与 `sync`——不算：它们的输出被丢弃，刷新与升级提示留给用户看得见的命令）。fork 的 GitHub Releases 有新版本时，CLI 和 SessionStart hook 会打一行提示（最多每天查一次；设 `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` 关闭）。源码构建（版本号带 `.dev`、`+g` 或 `+dev`）只提示「从自己的检出更新」——装正式版会把它覆盖掉。
+升级从 fork 的 tag 装：`pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@vX.Y.Z`（或同一地址用 `pip install --force-reinstall`）；对裸包名执行 `pipx upgrade` 会把上游的 PyPI 包盖到 fork 上。下一条 `obsidian-wiki` 命令会刷新 setup 已装进每个 agent 的 skill，新 skill 无需重跑 setup 就会出现（带 `--hook` 的调用——钩子自己的 `recall` 与 `sync`——不算：它们的输出被丢弃，刷新与升级提示留给用户看得见的命令）。fork 的 GitHub Releases 有新版本时，CLI 和 SessionStart hook 会打一行提示（最多每天查一次；设 `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` 关闭）。源码构建（版本号带 `.dev`、`+g` 或 `+dev`）只提示「从自己的检出更新」——装正式版会把它覆盖掉。
 
 > **不要用 `uvx obsidian-wiki setup`。** `uvx` 跑在一个一次性环境里，而 setup 会把 skill 软链*到已安装的包里*。环境被丢弃后，`~/.claude/skills/`、`~/.codex/skills/` 等处的每个 skill 链接都指向一个不复存在的路径。如果非要这么跑，用 `uvx obsidian-wiki setup --copy`，它复制 skill 文件而不是软链。
 
-`obsidian-wiki setup` 把配置写到 `~/.config/obsidian-wiki/config`，并把每个 wiki skill 装进你所有的 AI agent（Claude Code、Cursor、Codex、Gemini、Hermes、Pi 等）。skill 软链到已安装的包，所以 `pip install -U obsidian-wiki` 会在所有地方升级它们，下一条 `obsidian-wiki` 命令会链入新 skill。
+`obsidian-wiki setup` 把配置写到 `~/.config/obsidian-wiki/config`，并把每个 wiki skill 装进你所有的 AI agent（Claude Code、Cursor、Codex、Gemini、Hermes、Pi 等）。skill 软链到已安装的包，所以用上面 fork 的安装命令升级已安装的包，就会在所有地方升级它们，下一条 `obsidian-wiki` 命令会链入新 skill。
 
 然后在你的 agent 里打开一个项目，说 **"set up my wiki"**（搭建我的 wiki）。
 

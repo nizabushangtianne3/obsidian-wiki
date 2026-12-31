@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from obsidian_wiki import update_check
 from obsidian_wiki import cli
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,24 @@ def test_on_python_3_9_the_hint_says_why_nothing_installs(monkeypatch):
     monkeypatch.setattr(sys, "prefix", "/home/u/.local/pipx/venvs/obsidian-wiki")
     hint = cli._server_extra_hint()
     assert "Python 3.9" in hint and "3.10 or newer" in hint
-    assert hint.endswith("pipx install --force 'obsidian-wiki[server]'")
+    assert hint.endswith(f"pipx install --force '{update_check.install_spec('server')}'")
+
+
+def test_every_reinstall_command_names_the_fork_not_the_pypi_name(monkeypatch):
+    """`obsidian-wiki[server]` on its own is upstream's PyPI project. Printed when
+    the server extra is missing, it told every fork install to replace itself with
+    upstream — the same hazard update_check was fixed for, at the moment the user
+    is trying to get the MCP server running. The requirement must be the PEP 508
+    form pipx, pip and uv all accept, and point at this repository."""
+    for prefix in ("/home/u/.local/pipx/venvs/obsidian-wiki",
+                   "/home/u/.local/share/uv/tools/obsidian-wiki", "/some/venv"):
+        monkeypatch.setattr(sys, "prefix", prefix)
+        command = cli._server_extra_command()
+        assert f"'{update_check.install_spec('server')}'" in command, command
+        assert "git+" in command and update_check.REPO in command, command
+    monkeypatch.setattr(sys, "prefix", "/some/venv")
+    broken = cli._reinstall_command(force=True)
+    assert broken.startswith(f"{sys.executable} -m pip install --force-reinstall 'obsidian-wiki @ git+"), broken
 
 
 def test_every_server_dependency_carries_the_three_ten_marker():
