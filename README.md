@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/logo.png" alt="obsidian-wiki logo" width="96" height="96"></p>
+<p align="center"><img src="assets/logo.png" alt="obsidian-wiki logo" width="96" height="96"></p>
 <h1 align="center">obsidian-wiki</h1>
 <!-- mcp-name: io.github.nizabushangtianne3/obsidian-wiki -->
 
@@ -17,12 +17,12 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-ask-dark.png"><img width="900" alt="obsidian-wiki web viewer: Ask answers a question from the vault with cited page links" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-ask.png" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-ask-dark.png"><img width="900" alt="obsidian-wiki web viewer: Ask answers a question from the vault with cited page links" src="docs/images/ui-ask.png" /></picture>
   <br><sub>Ask: a cited answer from the sample vault, in the local web viewer.</sub>
 </p>
 
 <p align="center">
-  English | <a href="https://github.com/Ar9av/obsidian-wiki/blob/main/README_TW.md">繁體中文</a> | <a href="https://github.com/Ar9av/obsidian-wiki/blob/main/README_CN.md">简体中文</a>
+  English | <a href="README_TW.md">繁體中文</a> | <a href="README_CN.md">简体中文</a>
 </p>
 
 ---
@@ -33,7 +33,7 @@ This fixes that. Point it at a folder, tell your agent what to remember, and it 
 
 **Your second brain. Your AI agent is how you grow it.**
 
-Every skill here is a markdown file that any agent — Claude Code, Cursor, Codex, Windsurf, Gemini CLI, and [a dozen more](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/agents.md) — reads and runs. No runtime, no API keys, no vendor.
+Every skill here is a markdown file that any agent — Claude Code, Cursor, Codex, Windsurf, Gemini CLI, and [a dozen more](docs/agents.md) — reads and runs. No runtime, no API keys, no vendor.
 
 ## 60 seconds
 
@@ -47,31 +47,31 @@ That also registers the two session hooks, so every new session starts with who 
 
 Setup also adds a short set of rules to the global instructions of the agents on your machine (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and so on), so they look things up in the wiki and save finished work, decisions and fixes to it without being asked. Pass `--no-rules` to skip them, or run `obsidian-wiki rules remove` later. For an agent with no such file, paste the output of `obsidian-wiki rules show`.
 
-Using `uv` or `pipx`? `uv tool install` and `pipx install` take the same requirement and work the same way. (Not `uvx` — see [Installation](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended).)
+Using `uv` or `pipx`? `uv tool install` and `pipx install` take the same requirement and work the same way. (Not `uvx` — see [Installation](docs/installation.md#install-via-pip-uv-or-pipx-recommended).)
 
 Then open any project in your agent and say **"set up my wiki"**.
 
 Prefer not to touch a terminal? Give your agent this and it'll do the whole thing:
 
 ```text
-https://github.com/Ar9av/obsidian-wiki — set up my wiki
+https://github.com/nizabushangtianne3/obsidian-wiki — set up my wiki
 ```
 
 Using Claude Code? Install it as a plugin instead — no Python needed:
 
 ```text
-/plugin marketplace add Ar9av/obsidian-wiki
+/plugin marketplace add nizabushangtianne3/obsidian-wiki
 /plugin install obsidian-wiki@obsidian-wiki
 ```
 
 Plugin skills are namespaced (`/obsidian-wiki:wiki-ingest`), and the plugin ships the skills only — not the session hooks or the `obsidian-wiki` CLI.
 
-Other paths — `git clone`, Claude Code plugin, Skills CLI, multiple vaults: **[Installation](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)**
+Other paths — `git clone`, Claude Code plugin, Skills CLI, multiple vaults: **[Installation](docs/installation.md)**
 
 ## What you actually do
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop-dark.svg"><img width="800" alt="The loop: feed it, it compiles into linked pages, ask it, keep it honest; every session starts from what the last one left behind" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop.svg" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/loop-dark.svg"><img width="800" alt="The loop: feed it, it compiles into linked pages, ask it, keep it honest; every session starts from what the last one left behind" src="assets/loop.svg" /></picture>
 </p>
 
 **Start with three.** `/wiki-setup` once, `/wiki-capture` to save what you just worked out, `/wiki-query` to get it back. Everything below is there when you need it.
@@ -111,13 +111,13 @@ obsidian-wiki sessions-query "the auth bug with the weird retry loop"
 /wiki-status          # what's ingested, what's pending, where the hubs are
 ```
 
-All 42 skills: **[Skills Reference](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)**
+All 42 skills: **[Skills Reference](docs/skills.md)**
 
 ## See it
 
 Open the vault in Obsidian and hit the graph view (Cmd/Ctrl+P, then "Open graph view"). Say **"color my graph"** and it tints nodes by tag, category, or visibility.
 
-Want to look before you build? [`examples/demo-vault/`](https://github.com/Ar9av/obsidian-wiki/tree/main/examples/demo-vault) is an 18-page sample vault on building reliable LLM agents, already colored by folder. Clone the repo, choose *Open folder as vault* in Obsidian, and pick that folder.
+Want to look before you build? [`examples/demo-vault/`](examples/demo-vault) is an 18-page sample vault on building reliable LLM agents, already colored by folder. Clone the repo, choose *Open folder as vault* in Obsidian, and pick that folder.
 
 <p align="center">
   <img width="900" alt="obsidian-wiki graph view" src="https://github.com/user-attachments/assets/f2980840-4b5b-438a-8264-5ad1de42f483" />
@@ -147,12 +147,12 @@ It listens on loopback only. Use `--vault` to choose a vault and `--port` to cha
 
 <table>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-overview-dark.png"><img width="440" alt="obsidian-wiki web viewer: overview with next actions" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-overview.png" /></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-inbox-dark.png"><img width="440" alt="obsidian-wiki web viewer: inbox" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-inbox.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-overview-dark.png"><img width="440" alt="obsidian-wiki web viewer: overview with next actions" src="docs/images/ui-overview.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-inbox-dark.png"><img width="440" alt="obsidian-wiki web viewer: inbox" src="docs/images/ui-inbox.png" /></picture></td>
   </tr>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-insights-dark.png"><img width="440" alt="obsidian-wiki web viewer: insights" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-insights.png" /></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-page-dark.png"><img width="440" alt="obsidian-wiki web viewer: a rendered page with backlinks" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-page.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-insights-dark.png"><img width="440" alt="obsidian-wiki web viewer: insights" src="docs/images/ui-insights.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-page-dark.png"><img width="440" alt="obsidian-wiki web viewer: a rendered page with backlinks" src="docs/images/ui-page.png" /></picture></td>
   </tr>
 </table>
 
@@ -163,10 +163,10 @@ It listens on loopback only. Use `--vault` to choose a vault and `--port` to cha
 3. Check it: ask the agent to call `memory_recap`.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-connect-dark.png"><img width="900" alt="obsidian-wiki web viewer: connect an agent" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-connect.png" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-connect-dark.png"><img width="900" alt="obsidian-wiki web viewer: connect an agent" src="docs/images/ui-connect.png" /></picture>
 </p>
 
-More: **[Web viewer](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md#web-viewer)**
+More: **[Web viewer](docs/deployment.md#web-viewer)**
 
 ## Use it from Python
 
@@ -182,7 +182,7 @@ memory.recap()                       # inject at session start
 
 No API key, no embedding model, no vector store, no network — the vault is markdown on disk, so everything your agent remembers is readable, greppable and diffable. `user_id` scopes per-person memory while knowledge stays shared.
 
-More: **[Python API](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/python-api.md)**
+More: **[Python API](docs/python-api.md)**
 
 ## It remembers between sessions
 
@@ -190,7 +190,7 @@ A session starts with the vault's memory already in context — who you are, wha
 
 `index.md`, `log.md`, `hot.md`, and the owner profile and todo index under `_meta/` all go through one writer that takes a lock and writes atomically, so parallel agents can't drop each other's updates.
 
-More: **[Memory Surface](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/memory.md)**
+More: **[Memory Surface](docs/memory.md)**
 
 ## Why this and not a notes folder
 
@@ -207,9 +207,9 @@ More: **[Memory Surface](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/m
 - **Not a transcript recorder.** Nothing is distilled unless you or a skill decides it's worth keeping. On Codex the end-of-turn hook keeps a raw record of each turn (prompt, reply, changed files) so nothing is lost, and never interrupts; turning that record into knowledge is what the skills are for.
 - **Not a sync service or a backup.** It's a folder. Put it in git or your own sync.
 - **Not an oracle.** Pages are as good as their sources. Inferred claims are marked, and lint flags pages drifting into guesswork.
-- **Not a file converter.** Your agent reads text, PDFs, and images itself. Audio and video are skipped, and Office files depend on your agent. [What each input actually gets](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md#what-each-input-actually-gets)
+- **Not a file converter.** Your agent reads text, PDFs, and images itself. Audio and video are skipped, and Office files depend on your agent. [What each input actually gets](docs/architecture.md#what-each-input-actually-gets)
 
-More: **[Architecture](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md)**
+More: **[Architecture](docs/architecture.md)**
 
 ## How it compares
 
@@ -276,26 +276,26 @@ Full data, per-run logs and the scaling measurements are in
 
 | | |
 |---|---|
-| **[Installation](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)** | pip, clone, agent-driven setup, multiple vaults |
-| **[Skills Reference](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)** | All 42 skills and their slash commands |
-| **[Agent Compatibility](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/agents.md)** | The full matrix + per-agent manual setup |
-| **[CLI Reference](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/cli.md)** | Every `obsidian-wiki` subcommand |
-| **[Configuration](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/configuration.md)** | Config vars, QMD semantic search, `_raw/` staging, GitHub sync |
-| **[Architecture](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md)** | The four ingest stages, vault structure, what we added to Karpathy's pattern |
-| **[Python API](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/python-api.md)** | `from obsidian_wiki import Memory` — use a vault as agent memory |
-| **[Memory Surface](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/memory.md)** | The index, log, hot cache, owner profile, and todo index |
-| **[Session Brain](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/session-brain.md)** | Topic graph over your agent session history |
-| **[Decision layer](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/decisions.md)** | Optional and off by default: hand small relevance, ingest-triage and contradiction judgments to a decision model (TypeSafe Jev). Fails open, never writes |
-| **[Browser Extension](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/browser-extension.md)** | Capture pages into the vault, and fill web forms from it |
-| **[Deployment](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md)** | The local web viewer, connecting agents over MCP, and self-hosting a vault (Docker or `obsidian-wiki serve`) with TLS, a read-only key and git sync |
-| **[Contributing](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/contributing.md)** | Adding skills, keeping the READMEs in sync |
+| **[Installation](docs/installation.md)** | pip, clone, agent-driven setup, multiple vaults |
+| **[Skills Reference](docs/skills.md)** | All 42 skills and their slash commands |
+| **[Agent Compatibility](docs/agents.md)** | The full matrix + per-agent manual setup |
+| **[CLI Reference](docs/cli.md)** | Every `obsidian-wiki` subcommand |
+| **[Configuration](docs/configuration.md)** | Config vars, QMD semantic search, `_raw/` staging, GitHub sync |
+| **[Architecture](docs/architecture.md)** | The four ingest stages, vault structure, what we added to Karpathy's pattern |
+| **[Python API](docs/python-api.md)** | `from obsidian_wiki import Memory` — use a vault as agent memory |
+| **[Memory Surface](docs/memory.md)** | The index, log, hot cache, owner profile, and todo index |
+| **[Session Brain](docs/session-brain.md)** | Topic graph over your agent session history |
+| **[Decision layer](docs/decisions.md)** | Optional and off by default: hand small relevance, ingest-triage and contradiction judgments to a decision model (TypeSafe Jev). Fails open, never writes |
+| **[Browser Extension](docs/browser-extension.md)** | Capture pages into the vault, and fill web forms from it |
+| **[Deployment](docs/deployment.md)** | The local web viewer, connecting agents over MCP, and self-hosting a vault (Docker or `obsidian-wiki serve`) with TLS, a read-only key and git sync |
+| **[Contributing](docs/contributing.md)** | Adding skills, keeping the READMEs in sync |
 
 ## Contributing
 
-This is early. The skills work, but there's room to make the brain smarter — better cross-referencing, sharper deduplication, bigger vaults, new ingest sources. If you have a workflow that could be a skill, [PRs are welcome](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/contributing.md).
+This is early. The skills work, but there's room to make the brain smarter — better cross-referencing, sharper deduplication, bigger vaults, new ingest sources. If you have a workflow that could be a skill, [PRs are welcome](docs/contributing.md).
 
-Speak another language? Translating this README is a good first PR, and it needs no code: see [Adding a README translation](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/contributing.md#adding-a-readme-translation).
+Speak another language? Translating this README is a good first PR, and it needs no code: see [Adding a README translation](docs/contributing.md#adding-a-readme-translation).
 
 ## License
 
-[MIT](https://github.com/Ar9av/obsidian-wiki/blob/main/LICENSE)
+[MIT](LICENSE)

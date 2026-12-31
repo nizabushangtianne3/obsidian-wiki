@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/logo.png" alt="obsidian-wiki logo" width="96" height="96"></p>
+<p align="center"><img src="assets/logo.png" alt="obsidian-wiki logo" width="96" height="96"></p>
 <h1 align="center">obsidian-wiki</h1>
 <!-- mcp-name: io.github.nizabushangtianne3/obsidian-wiki -->
 
@@ -17,12 +17,12 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-ask-dark.png"><img width="900" alt="obsidian-wiki web viewer: Ask answers a question from the vault with cited page links" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-ask.png" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-ask-dark.png"><img width="900" alt="obsidian-wiki web viewer: Ask answers a question from the vault with cited page links" src="docs/images/ui-ask.png" /></picture>
   <br><sub>Ask：本地网页查看器里，从示例 vault 给出带引用的回答。</sub>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ar9av/obsidian-wiki/blob/main/README.md">English</a> | <a href="https://github.com/Ar9av/obsidian-wiki/blob/main/README_TW.md">繁體中文</a> | 简体中文
+  <a href="README.md">English</a> | <a href="README_TW.md">繁體中文</a> | 简体中文
 </p>
 
 ---
@@ -33,7 +33,7 @@
 
 **你的第二大脑。AI agent 是你让它成长的方式。**
 
-这里的每个 skill 都是一个 markdown 文件，任何 agent——Claude Code、Cursor、Codex、Windsurf、Gemini CLI，以及[另外十几种](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/agents.md)——都能读取并执行。没有 runtime、没有 API key、不绑定任何厂商。
+这里的每个 skill 都是一个 markdown 文件，任何 agent——Claude Code、Cursor、Codex、Windsurf、Gemini CLI，以及[另外十几种](docs/agents.md)——都能读取并执行。没有 runtime、没有 API key、不绑定任何厂商。
 
 ## 60 秒上手
 
@@ -47,31 +47,31 @@ obsidian-wiki setup --vault ~/brain
 
 setup 还会把一小段规则写进你机器上各个 agent 的全局指令文件（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 等），让它们主动去 wiki 里查资料，并把做完的工作、决策和修复存进去，不用你每次开口。加 `--no-rules` 可跳过，或之后运行 `obsidian-wiki rules remove` 撤掉。没有这类文件的 agent，把 `obsidian-wiki rules show` 的输出贴进去即可。
 
-用 `uv` 或 `pipx`？`uv tool install` 和 `pipx install` 带同一个 requirement，效果相同。（不要用 `uvx`——见[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended)。）
+用 `uv` 或 `pipx`？`uv tool install` 和 `pipx install` 带同一个 requirement，效果相同。（不要用 `uvx`——见[安装说明](docs/installation.md#install-via-pip-uv-or-pipx-recommended)。）
 
 然后在你的 agent 里打开任意项目，说 **"set up my wiki"**（搭建我的 wiki）。
 
 不想碰终端？把下面这行交给你的 agent，它会全部处理好：
 
 ```text
-https://github.com/Ar9av/obsidian-wiki — set up my wiki
+https://github.com/nizabushangtianne3/obsidian-wiki — set up my wiki
 ```
 
 用 Claude Code？也可以改用 plugin 安装，不需要 Python：
 
 ```text
-/plugin marketplace add Ar9av/obsidian-wiki
+/plugin marketplace add nizabushangtianne3/obsidian-wiki
 /plugin install obsidian-wiki@obsidian-wiki
 ```
 
 Plugin 里的 skill 带命名空间（`/obsidian-wiki:wiki-ingest`），而且 plugin 只包含 skill——不含 session hook 和 `obsidian-wiki` CLI。
 
-其他方式——`git clone`、Claude Code plugin、Skills CLI、多个 vault：**[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)**（英文）
+其他方式——`git clone`、Claude Code plugin、Skills CLI、多个 vault：**[安装说明](docs/installation.md)**（英文）
 
 ## 你实际会做的事
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop-dark.svg"><img width="800" alt="循环：喂养它、编译成互相链接的页面、向它提问、保持正确；每个 session 都从上一次留下的地方开始" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop.svg" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/loop-dark.svg"><img width="800" alt="循环：喂养它、编译成互相链接的页面、向它提问、保持正确；每个 session 都从上一次留下的地方开始" src="assets/loop.svg" /></picture>
 </p>
 
 **先从三个开始。** `/wiki-setup` 执行一次，`/wiki-capture` 把刚想通的事存起来，`/wiki-query` 把它找回来。下面的其他功能，需要时再用。
@@ -111,13 +111,13 @@ obsidian-wiki sessions-query "the auth bug with the weird retry loop"   # 那个
 /wiki-status          # 已摄取什么、待处理什么、枢纽在哪
 ```
 
-全部 42 个 skill：**[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)**（英文）
+全部 42 个 skill：**[Skills 参考](docs/skills.md)**（英文）
 
 ## 看看它
 
 在 Obsidian 里打开 vault，进入图谱视图（Cmd/Ctrl+P，然后选择 "Open graph view"）。说 **"color my graph"**（给我的图谱上色），它会按标签、分类或可见性给节点着色。
 
-想先看再建？[`examples/demo-vault/`](https://github.com/Ar9av/obsidian-wiki/tree/main/examples/demo-vault) 是一个 18 页的示例 vault，主题是构建可靠的 LLM agent，已按文件夹着色。克隆仓库，在 Obsidian 里选 *Open folder as vault*，选那个文件夹。
+想先看再建？[`examples/demo-vault/`](examples/demo-vault) 是一个 18 页的示例 vault，主题是构建可靠的 LLM agent，已按文件夹着色。克隆仓库，在 Obsidian 里选 *Open folder as vault*，选那个文件夹。
 
 <p align="center">
   <img width="900" alt="obsidian-wiki graph view" src="https://github.com/user-attachments/assets/f2980840-4b5b-438a-8264-5ad1de42f483" />
@@ -147,12 +147,12 @@ obsidian-wiki ui                      # 打开 http://127.0.0.1:3114/ui
 
 <table>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-overview-dark.png"><img width="440" alt="obsidian-wiki web viewer: overview with next actions" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-overview.png" /></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-inbox-dark.png"><img width="440" alt="obsidian-wiki web viewer: inbox" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-inbox.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-overview-dark.png"><img width="440" alt="obsidian-wiki web viewer: overview with next actions" src="docs/images/ui-overview.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-inbox-dark.png"><img width="440" alt="obsidian-wiki web viewer: inbox" src="docs/images/ui-inbox.png" /></picture></td>
   </tr>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-insights-dark.png"><img width="440" alt="obsidian-wiki web viewer: insights" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-insights.png" /></picture></td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-page-dark.png"><img width="440" alt="obsidian-wiki web viewer: a rendered page with backlinks" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-page.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-insights-dark.png"><img width="440" alt="obsidian-wiki web viewer: insights" src="docs/images/ui-insights.png" /></picture></td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-page-dark.png"><img width="440" alt="obsidian-wiki web viewer: a rendered page with backlinks" src="docs/images/ui-page.png" /></picture></td>
   </tr>
 </table>
 
@@ -163,10 +163,10 @@ obsidian-wiki ui                      # 打开 http://127.0.0.1:3114/ui
 3. 验证：让 agent 调用 `memory_recap`。
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-connect-dark.png"><img width="900" alt="obsidian-wiki web viewer: connect an agent" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-connect.png" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-connect-dark.png"><img width="900" alt="obsidian-wiki web viewer: connect an agent" src="docs/images/ui-connect.png" /></picture>
 </p>
 
-更多：**[网页查看器](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md#web-viewer)**（英文）
+更多：**[网页查看器](docs/deployment.md#web-viewer)**（英文）
 
 ## 从 Python 使用
 
@@ -182,7 +182,7 @@ memory.recap()                       # 在 session 开始时注入
 
 没有 API key、没有 embedding 模型、没有向量库、没有网络——vault 就是磁盘上的 markdown，所以你的 agent 记住的一切都可读、可 grep、可 diff。`user_id` 把按人划分的记忆分开，知识则保持共享。
 
-更多：**[Python API](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/python-api.md)**（英文）
+更多：**[Python API](docs/python-api.md)**（英文）
 
 ## 它在 session 之间记忆
 
@@ -190,7 +190,7 @@ memory.recap()                       # 在 session 开始时注入
 
 `index.md`、`log.md`、`hot.md`，以及 `_meta/` 下的个人资料和待办索引，全部经过同一个写入器——它加锁并原子写入，所以并行的 agent 不会丢掉彼此的更新。
 
-更多：**[记忆表面](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/memory.md)**（英文）
+更多：**[记忆表面](docs/memory.md)**（英文）
 
 ## 为什么用它，而不是一个笔记文件夹
 
@@ -207,9 +207,9 @@ memory.recap()                       # 在 session 开始时注入
 - **不是对话记录器。** 除非你或某个 skill 认定值得保留，否则什么都不会被提炼成知识。在 Codex 上，每轮结束的 hook 会保留这一轮的原始记录（提问、回复、改动的文件），所以什么都不会丢，而且从不打断；把这份记录变成知识，正是各个 skill 的活。
 - **不是同步服务，也不是备份。** 它是一个文件夹。放进 git 或你自己的同步工具。
 - **不是神谕。** 页面的质量取决于来源。推断的论断有标记，lint 会标记滑向臆测的页面。
-- **不是文件转换器。** 文本、PDF 和图片由你的 agent 自己读。音频和视频跳过，Office 文件取决于你的 agent。[每种输入实际得到什么](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md#what-each-input-actually-gets)（英文）
+- **不是文件转换器。** 文本、PDF 和图片由你的 agent 自己读。音频和视频跳过，Office 文件取决于你的 agent。[每种输入实际得到什么](docs/architecture.md#what-each-input-actually-gets)（英文）
 
-更多：**[架构](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md)**（英文）
+更多：**[架构](docs/architecture.md)**（英文）
 
 ## 和同类方案的比较
 
@@ -272,26 +272,26 @@ Claude Sonnet，headless，在一个真实的 38 页 vault 上。问题用普通
 
 | | |
 |---|---|
-| **[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)** | pip、clone、agent 驱动的 setup、多个 vault |
-| **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)** | 全部 42 个 skill 及其斜杠命令 |
-| **[Agent 兼容性](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/agents.md)** | 完整矩阵 + 各 agent 的手动设置 |
-| **[CLI 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/cli.md)** | 每个 `obsidian-wiki` 子命令 |
-| **[配置](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/configuration.md)** | 配置变量、QMD 语义搜索、`_raw/` 暂存、GitHub 同步 |
-| **[架构](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md)** | 四个摄取阶段、vault 结构、我们在 Karpathy 模式上加了什么 |
-| **[Python API](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/python-api.md)** | `from obsidian_wiki import Memory`——把 vault 当 agent 记忆用 |
-| **[记忆表面](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/memory.md)** | 索引、日志、热缓存、个人资料和待办索引 |
-| **[Session Brain](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/session-brain.md)** | 基于 agent 会话历史的主题图谱 |
-| **[决策层](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/decisions.md)** | 可选、默认关闭：把相关性、摄取分诊和矛盾判断这类小决策交给决策模型（TypeSafe Jev）。失败时放行，从不写入 |
-| **[浏览器扩展](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/browser-extension.md)** | 把页面捕获进 vault，并用它填网页表单 |
-| **[部署](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md)** | 本地网页查看器、通过 MCP 接入 agent、自托管 vault（Docker 或 `obsidian-wiki serve`）含 TLS、只读 key 和 git 同步 |
-| **[贡献](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/contributing.md)** | 添加 skill、保持各 README 同步 |
+| **[安装说明](docs/installation.md)** | pip、clone、agent 驱动的 setup、多个 vault |
+| **[Skills 参考](docs/skills.md)** | 全部 42 个 skill 及其斜杠命令 |
+| **[Agent 兼容性](docs/agents.md)** | 完整矩阵 + 各 agent 的手动设置 |
+| **[CLI 参考](docs/cli.md)** | 每个 `obsidian-wiki` 子命令 |
+| **[配置](docs/configuration.md)** | 配置变量、QMD 语义搜索、`_raw/` 暂存、GitHub 同步 |
+| **[架构](docs/architecture.md)** | 四个摄取阶段、vault 结构、我们在 Karpathy 模式上加了什么 |
+| **[Python API](docs/python-api.md)** | `from obsidian_wiki import Memory`——把 vault 当 agent 记忆用 |
+| **[记忆表面](docs/memory.md)** | 索引、日志、热缓存、个人资料和待办索引 |
+| **[Session Brain](docs/session-brain.md)** | 基于 agent 会话历史的主题图谱 |
+| **[决策层](docs/decisions.md)** | 可选、默认关闭：把相关性、摄取分诊和矛盾判断这类小决策交给决策模型（TypeSafe Jev）。失败时放行，从不写入 |
+| **[浏览器扩展](docs/browser-extension.md)** | 把页面捕获进 vault，并用它填网页表单 |
+| **[部署](docs/deployment.md)** | 本地网页查看器、通过 MCP 接入 agent、自托管 vault（Docker 或 `obsidian-wiki serve`）含 TLS、只读 key 和 git 同步 |
+| **[贡献](docs/contributing.md)** | 添加 skill、保持各 README 同步 |
 
 ## 参与
 
-项目还早。skill 能用，但让大脑更聪明的空间很大——更好的交叉引用、更精准的去重、更大的 vault、新的摄取来源。如果你有一个可以做成 skill 的工作流，[欢迎 PR](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/contributing.md)。
+项目还早。skill 能用，但让大脑更聪明的空间很大——更好的交叉引用、更精准的去重、更大的 vault、新的摄取来源。如果你有一个可以做成 skill 的工作流，[欢迎 PR](docs/contributing.md)。
 
-会说另一种语言？翻译这份 README 是一个很好的首个 PR，不需要写代码：见[添加 README 翻译](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/contributing.md#adding-a-readme-translation)（英文）。
+会说另一种语言？翻译这份 README 是一个很好的首个 PR，不需要写代码：见[添加 README 翻译](docs/contributing.md#adding-a-readme-translation)（英文）。
 
 ## 许可证
 
-[MIT](https://github.com/Ar9av/obsidian-wiki/blob/main/LICENSE)
+[MIT](LICENSE)

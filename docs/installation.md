@@ -134,7 +134,7 @@ See [Hermes skill sources and update lifecycle](https://hermes-agent.nousresearc
 The fastest path — no commands required. Give your agent this repo and say:
 
 ```text
-https://github.com/Ar9av/obsidian-wiki — set up my wiki
+https://github.com/nizabushangtianne3/obsidian-wiki — set up my wiki
 ```
 
 The agent reads [`skills/wiki-setup/SKILL.md`](../skills/wiki-setup/SKILL.md) from the repo, asks where you want your vault to live, and initializes the full structure: directories, index, log, Obsidian config, and an optional auto-capture hook. The skill *is* the setup guide.
@@ -144,7 +144,7 @@ This works in any agent that can read files (Claude Code, Cursor, Windsurf, Code
 ## Install via git clone
 
 ```bash
-git clone https://github.com/Ar9av/obsidian-wiki.git
+git clone https://github.com/nizabushangtianne3/obsidian-wiki.git
 cd obsidian-wiki
 bash setup.sh
 ```
@@ -183,14 +183,14 @@ On Windows the Python runtime ships no IANA zone database, so `zoneinfo` needs t
 The repo is its own Claude Code plugin marketplace. Inside Claude Code:
 
 ```text
-/plugin marketplace add Ar9av/obsidian-wiki
+/plugin marketplace add nizabushangtianne3/obsidian-wiki
 /plugin install obsidian-wiki@obsidian-wiki
 ```
 
 Or from a shell:
 
 ```bash
-claude plugin marketplace add Ar9av/obsidian-wiki
+claude plugin marketplace add nizabushangtianne3/obsidian-wiki
 claude plugin install obsidian-wiki@obsidian-wiki
 ```
 
@@ -207,23 +207,23 @@ The same manifest works as a plugin for agents that read Claude Code marketplace
 
 | Agent | Install |
 |---|---|
-| Codex | `codex plugin marketplace add Ar9av/obsidian-wiki`, then `codex plugin add obsidian-wiki@obsidian-wiki` |
-| Qwen Code | `qwen extensions install https://github.com/Ar9av/obsidian-wiki:obsidian-wiki` |
-| Cursor | Add `https://github.com/Ar9av/obsidian-wiki` as a plugin marketplace, then install `obsidian-wiki` |
+| Codex | `codex plugin marketplace add nizabushangtianne3/obsidian-wiki`, then `codex plugin add obsidian-wiki@obsidian-wiki` |
+| Qwen Code | `qwen extensions install https://github.com/nizabushangtianne3/obsidian-wiki:obsidian-wiki` |
+| Cursor | Add `https://github.com/nizabushangtianne3/obsidian-wiki` as a plugin marketplace, then install `obsidian-wiki` |
 
 The same caveats apply: skills only, no hooks or CLI. Agents not listed here need one of the paths above.
 
 ## Install via Skills CLI (deprecated)
 
 ```bash
-npx skills add Ar9av/obsidian-wiki
+npx skills add nizabushangtianne3/obsidian-wiki
 ```
 
 This only installs the markdown skills into the current agent. It does **not** write the global config, configure GitHub sync, or wire the global multi-agent bootstrap that `obsidian-wiki setup` / `setup.sh` performs.
 
 Use this path only if you intentionally want a partial, agent-local install and are prepared to manage config yourself. For a complete setup, use pip or git clone instead.
 
-Browse the full skill list at [skills.sh/ar9av/obsidian-wiki](https://skills.sh/ar9av/obsidian-wiki).
+Browse the full skill list at [skills.sh/nizabushangtianne3/obsidian-wiki](https://skills.sh/nizabushangtianne3/obsidian-wiki).
 
 ## Open in Obsidian
 

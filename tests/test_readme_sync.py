@@ -99,10 +99,12 @@ class ReadmeDriftTest(unittest.TestCase):
 
     def test_every_translation_is_in_the_language_switcher(self) -> None:
         # Adding a language is: README_<LANG>.md plus a switcher link in README.md.
+        # The link is relative (`href="README_CN.md"`); a `/`-prefixed path is
+        # accepted too, for a README that still links by repository URL.
         english = (ROOT / "README.md").read_text(encoding="utf-8")
         for path in sorted(ROOT.glob("README_*.md")):
             with self.subTest(translation=path.name):
-                self.assertRegex(english, rf"/{re.escape(path.name)}[\")]")
+                self.assertRegex(english, rf'["\(/]{re.escape(path.name)}["\)]')
 
     def test_sync_workflow_is_documented(self) -> None:
         for path in (ROOT / "AGENTS.md", ROOT / "docs" / "contributing.md"):

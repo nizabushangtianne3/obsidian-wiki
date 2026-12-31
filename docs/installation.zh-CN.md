@@ -118,7 +118,7 @@ Hermes `skills.external_dirs`。这是 Git 管理的发现，**不是** Skills H
 最快的路——不需要任何命令。把这个仓库交给你的 agent，说：
 
 ```text
-https://github.com/Ar9av/obsidian-wiki — set up my wiki
+https://github.com/nizabushangtianne3/obsidian-wiki — set up my wiki
 ```
 
 agent 从仓库读 [`skills/wiki-setup/SKILL.md`](../skills/wiki-setup/SKILL.md)，问你 vault 想放哪，然后初始化完整结构：目录、索引、日志、Obsidian 配置，以及一个可选的自动沉淀 hook。这个 skill *就是* setup 指南。
@@ -128,7 +128,7 @@ agent 从仓库读 [`skills/wiki-setup/SKILL.md`](../skills/wiki-setup/SKILL.md)
 ## 通过 git clone 安装
 
 ```bash
-git clone https://github.com/Ar9av/obsidian-wiki.git
+git clone https://github.com/nizabushangtianne3/obsidian-wiki.git
 cd obsidian-wiki
 bash setup.sh
 ```
@@ -167,14 +167,14 @@ Windows 的 Python 运行时没有 IANA 时区数据库，`zoneinfo` 需要 `tzd
 这个仓库本身就是它自己的 Claude Code plugin marketplace。在 Claude Code 里：
 
 ```text
-/plugin marketplace add Ar9av/obsidian-wiki
+/plugin marketplace add nizabushangtianne3/obsidian-wiki
 /plugin install obsidian-wiki@obsidian-wiki
 ```
 
 或者从 shell：
 
 ```bash
-claude plugin marketplace add Ar9av/obsidian-wiki
+claude plugin marketplace add nizabushangtianne3/obsidian-wiki
 claude plugin install obsidian-wiki@obsidian-wiki
 ```
 
@@ -192,23 +192,23 @@ claude plugin install obsidian-wiki@obsidian-wiki
 
 | Agent | 安装 |
 |---|---|
-| Codex | `codex plugin marketplace add Ar9av/obsidian-wiki`，然后 `codex plugin add obsidian-wiki@obsidian-wiki` |
-| Qwen Code | `qwen extensions install https://github.com/Ar9av/obsidian-wiki:obsidian-wiki` |
-| Cursor | 把 `https://github.com/Ar9av/obsidian-wiki` 添加为 plugin marketplace，然后安装 `obsidian-wiki` |
+| Codex | `codex plugin marketplace add nizabushangtianne3/obsidian-wiki`，然后 `codex plugin add obsidian-wiki@obsidian-wiki` |
+| Qwen Code | `qwen extensions install https://github.com/nizabushangtianne3/obsidian-wiki:obsidian-wiki` |
+| Cursor | 把 `https://github.com/nizabushangtianne3/obsidian-wiki` 添加为 plugin marketplace，然后安装 `obsidian-wiki` |
 
 同样的注意事项：只有 skill，没有 hook 和 CLI。这里没列的 agent 需要用上面的某条路。
 
 ## 通过 Skills CLI 安装（已弃用）
 
 ```bash
-npx skills add Ar9av/obsidian-wiki
+npx skills add nizabushangtianne3/obsidian-wiki
 ```
 
 这只把 markdown skill 装进当前 agent。它**不**写全局配置、不配置 GitHub 同步、也不接 `obsidian-wiki setup` / `setup.sh` 做的全局多 agent 引导。
 
 只有你刻意想要部分的、agent 本地的安装，并准备好自己管配置时，才走这条路。要完整 setup，改用 pip 或 git clone。
 
-浏览完整 skill 列表：[skills.sh/ar9av/obsidian-wiki](https://skills.sh/ar9av/obsidian-wiki)。
+浏览完整 skill 列表：[skills.sh/nizabushangtianne3/obsidian-wiki](https://skills.sh/nizabushangtianne3/obsidian-wiki)。
 
 ## 在 Obsidian 里打开
 
