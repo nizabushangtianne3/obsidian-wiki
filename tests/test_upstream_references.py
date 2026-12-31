@@ -10,6 +10,7 @@ and the README's navigation into docs that carry those instructions.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -51,3 +52,63 @@ def test_readmes_navigate_within_this_repository(path: Path) -> None:
     assert relative, "expected relative links to check"
     missing = [t for t in relative if not (ROOT / t).exists()]
     assert not missing, missing
+
+_UPSTREAM_REPO = re.compile(r"[Aa]r9av/obsidian-wiki(?!/pull)")
+_SKIP_PARTS = {".git", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "tests", "ui"}
+_SHIPPED_SUFFIXES = {".md", ".py", ".json", ".toml", ".yml", ".yaml", ".sh", ".ps1", ".txt", ".jsx", ".js", ".html"}
+
+
+def _shipped_files() -> list[Path]:
+    files = []
+    for path in ROOT.rglob("*"):
+        rel = path.relative_to(ROOT)
+        if any(part in _SKIP_PARTS for part in rel.parts[:-1]) or path.name.endswith(".egg-info"):
+            continue
+        if rel.parts[:1] == ("ui",) and not rel.as_posix().startswith("ui/src/"):
+            continue
+        if path.is_file() and path.suffix in _SHIPPED_SUFFIXES:
+            files.append(path)
+    return sorted(files)
+
+
+def test_nothing_shipped_names_the_upstream_repository() -> None:
+    """Every remaining mention of `Ar9av/obsidian-wiki` was an executable artifact
+    or a pointer: `install-hermes --source` defaulted to it (Hermes then fetched all
+    42 skills from upstream and tracked upstream for updates), the setup skill's
+    fallback curl'd the Stop hook from upstream, SECURITY.md sent vulnerability
+    reports upstream, the Codex plugin manifest and pyproject pointed home there.
+    Attribution stays (author fields, the PRs badge, the PR a benchmark cites)."""
+    offenders = []
+    for path in _shipped_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if _UPSTREAM_REPO.search(line):
+                offenders.append(f"{path.relative_to(ROOT).as_posix()}:{line_no}: {line.strip()[:100]}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_fork_pointers_are_bound_to_the_one_constant(tmp_path, capsys) -> None:
+    from obsidian_wiki import codex_plugin, cli, hermes_install, update_check
+
+    assert update_check.REPO == "nizabushangtianne3/obsidian-wiki"
+    (tmp_path / "profile").mkdir()
+    args = cli.build_parser().parse_args(
+        ["install-hermes", "--hermes-home", str(tmp_path / "profile"), "--dry-run", "--skill", "wiki-query"])
+    assert args.source == update_check.REPO
+    assert hermes_install.install(args, ["wiki-query"]) == 0
+    assert f"raw.githubusercontent.com/{update_check.REPO}/HEAD/skills/wiki-query/SKILL.md" in capsys.readouterr().out
+
+    manifest = codex_plugin.manifest(["wiki-query"])
+    assert manifest["homepage"] == update_check.FORK_URL and manifest["repository"] == update_check.FORK_URL
+    assert manifest["author"] == {"name": "Ar9av", "url": "https://github.com/Ar9av"}  # attribution stays
+
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for key in ("Homepage", "Repository", "Issues"):
+        assert f'{key} = "{update_check.FORK_URL}' in pyproject, key
+    plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin["homepage"] == update_check.FORK_URL and plugin["repository"] == update_check.FORK_URL
+    assert plugin["author"]["name"] == "Ar9av"
+    marketplace = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert marketplace["plugins"][0]["homepage"] == update_check.FORK_URL
+    security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert f"{update_check.FORK_URL}/security/advisories/new" in security

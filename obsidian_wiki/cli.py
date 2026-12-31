@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
+from obsidian_wiki._version import REPO as FORK_REPO
+
 def _version() -> str:
     """The installed version, resolved on first use.
 
@@ -4874,7 +4876,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     hi = sub.add_parser("install-hermes", help="install skills using the profile-scoped Hermes Skills Hub")
     hi.add_argument("--hermes-home", metavar="PATH", help="existing profile home (default: HERMES_HOME)")
-    hi.add_argument("--source", default="Ar9av/obsidian-wiki", help="GitHub owner/repo to track for updates")
+    hi.add_argument("--source", default=FORK_REPO, help="GitHub owner/repo to track for updates (default: this fork)")
     hi.add_argument("--skill", action="append", metavar="NAME", help="install only this skill; repeatable")
     hi.add_argument("--dry-run", action="store_true", help="print target and commands without writes")
     hi.add_argument("--yes", action="store_true", help="skip native confirmation, never security scans")

@@ -198,6 +198,7 @@ def marketplace_catalog() -> dict:
 
 def manifest(skills: list[str], version: str = "") -> dict:
     import obsidian_wiki
+    from obsidian_wiki._version import FORK_URL
 
     return {
         "name": PLUGIN_NAME,
@@ -207,9 +208,9 @@ def manifest(skills: list[str], version: str = "") -> dict:
             "of every conversation and capture into at the end. Bundles the wiki skills, the "
             "wiki-memory MCP server and the session hooks as one unit."
         ),
-        "author": {"name": "Ar9av", "url": "https://github.com/Ar9av/obsidian-wiki"},
-        "homepage": "https://github.com/Ar9av/obsidian-wiki",
-        "repository": "https://github.com/Ar9av/obsidian-wiki",
+        "author": {"name": "Ar9av", "url": "https://github.com/Ar9av"},
+        "homepage": FORK_URL,
+        "repository": FORK_URL,
         "license": "MIT",
         "keywords": ["obsidian", "knowledge-base", "memory", "agent-memory", "second-brain"],
         "skills": "./skills/",

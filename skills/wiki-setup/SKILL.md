@@ -460,7 +460,7 @@ steps below only when the CLI is older than the `hooks` command:
    ```bash
    CONFIG_DIR="$( [[ -d "$HOME/.obsidian-wiki" && ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/obsidian-wiki" ]] && echo "$HOME/.obsidian-wiki" || echo "${XDG_CONFIG_HOME:-$HOME/.config}/obsidian-wiki" )"
    mkdir -p "$CONFIG_DIR/hooks"
-   curl -fsSL https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/.claude/hooks/wiki-stop-capture.sh \
+   curl -fsSL https://raw.githubusercontent.com/nizabushangtianne3/obsidian-wiki/main/.claude/hooks/wiki-stop-capture.sh \
      -o "$CONFIG_DIR/hooks/wiki-stop-capture.sh"
    chmod +x "$CONFIG_DIR/hooks/wiki-stop-capture.sh"
    ```

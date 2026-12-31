@@ -1,6 +1,6 @@
 """The repo doubles as a Claude Code plugin marketplace (.claude-plugin/).
 
-`/plugin marketplace add Ar9av/obsidian-wiki` reads marketplace.json, follows the
+`/plugin marketplace add nizabushangtianne3/obsidian-wiki` reads marketplace.json, follows the
 plugin's `source` to plugin.json, and loads skills from the path it names. Each
 hop is a string nothing else checks, so a rename or a moved directory would
 break the install silently.

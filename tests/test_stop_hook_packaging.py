@@ -59,8 +59,12 @@ class WikiSetupSkillTest(unittest.TestCase):
         self.assertIn("<REPO_PATH>/hooks/wiki-stop-capture.sh", self.skill)
 
     def test_skill_offers_github_fallback(self) -> None:
+        # The fallback fetches the hook from this fork; the upstream URL installed
+        # upstream's hook script, which calls whatever `obsidian-wiki` it finds.
+        from obsidian_wiki import update_check
+
         self.assertIn(
-            "raw.githubusercontent.com/Ar9av/obsidian-wiki/main/.claude/hooks/wiki-stop-capture.sh",
+            f"raw.githubusercontent.com/{update_check.REPO}/main/.claude/hooks/wiki-stop-capture.sh",
             self.skill,
         )
 

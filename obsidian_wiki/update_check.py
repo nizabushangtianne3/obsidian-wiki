@@ -24,14 +24,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-REPO = "nizabushangtianne3/obsidian-wiki"
-FORK_URL = f"https://github.com/{REPO}"
-# What pip, pipx and uv must be given to get this fork. The bare name
-# `obsidian-wiki` is upstream's project on PyPI: a command that spells it installs
-# upstream over the fork. Verified against pipx 1.7.12, pip and uv 0.14.0: all
-# three accept a PEP 508 direct reference with an extra, and `--force` keeps the
-# existing tool venv instead of adding a second install.
-FORK_GIT = f"git+{FORK_URL}"
+from obsidian_wiki._version import FORK_GIT, FORK_URL, REPO  # noqa: F401  (re-exported: the names tests and hints read)
+
+# Every install hint spells FORK_GIT, never the bare name: `obsidian-wiki` on PyPI
+# is upstream's project. Verified against pipx 1.7.12, pip and uv 0.14.0: all three
+# accept a PEP 508 direct reference with an extra, and `--force` keeps the existing
+# tool venv instead of adding a second install.
 LATEST_RELEASE_URL = f"https://github.com/{REPO}/releases/latest"
 CHECK_INTERVAL = 24 * 60 * 60
 TIMEOUT = 2.0

@@ -36,7 +36,11 @@ def test_hermes_dry_run_is_profile_scoped(tmp_path, monkeypatch, capsys):
     assert result == 0
     output = capsys.readouterr().out
     assert str(home) in output
-    assert "Ar9av/obsidian-wiki/HEAD/skills/wiki-query/SKILL.md" in output
+    # The default source is this fork: Hermes fetches every skill from it and
+    # tracks it for updates. The upstream default installed upstream's skills.
+    from obsidian_wiki import update_check
+
+    assert f"{update_check.REPO}/HEAD/skills/wiki-query/SKILL.md" in output
     assert list(home.iterdir()) == []
 
 

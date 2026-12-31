@@ -17,7 +17,7 @@ pipx install --force 'git+https://github.com/nizabushangtianne3/obsidian-wiki.gi
 ## Reporting a vulnerability
 
 Report privately through GitHub's
-[**Report a vulnerability**](https://github.com/Ar9av/obsidian-wiki/security/advisories/new)
+[**Report a vulnerability**](https://github.com/nizabushangtianne3/obsidian-wiki/security/advisories/new)
 form, which opens a draft advisory only the maintainers can see. Please do not
 open a public issue for anything exploitable.
 
