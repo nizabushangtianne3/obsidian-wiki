@@ -178,3 +178,29 @@ def test_the_hook_injects_on_a_match_and_is_silent_otherwise(vault: Path, tmp_pa
 
     off = run("rate limiting for the api", WIKI_PROMPT_RECALL="false")
     assert off.returncode == 0 and off.stdout == ""
+
+
+def test_the_substring_prefilter_is_case_blind_like_the_terms(tmp_path: Path) -> None:
+    """A page is tokenized only when a prompt term is a substring of its text — the
+    cheap gate that skips most pages on every prompt. The gate must fold case
+    exactly as `_query_terms` does, or a title-case page stops matching a
+    lowercase prompt the full scoring would have found."""
+    root = tmp_path / "vault"
+    path = root / "concepts" / "rate-limiting.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "---\ntitle: Rate Limiting\nsummary: Token bucket for APIs.\n---\n# Rate Limiting\n",
+        encoding="utf-8",
+    )
+    assert "[[concepts/rate-limiting]]" in recall_brief(root, "rate limiting")
+    assert "[[concepts/rate-limiting]]" in recall_brief(root, "RATE LIMITING")
+
+
+def test_a_page_without_a_title_still_takes_its_h1(tmp_path: Path) -> None:
+    """The H1 is the fallback title; the scan for it is skipped only when the
+    frontmatter names a title, so a bare page keeps matching on its heading."""
+    root = tmp_path / "vault"
+    path = root / "concepts" / "untitled-page.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nsummary: Token bucket for APIs.\n---\n# Rate Limiting\n", encoding="utf-8")
+    assert "[[concepts/untitled-page]]" in recall_brief(root, "rate limiting")

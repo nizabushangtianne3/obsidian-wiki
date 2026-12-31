@@ -258,8 +258,12 @@ def _page_from_path(
         text = path.read_text(encoding="utf-8", errors="replace")
     frontmatter, body = split if split is not None else split_frontmatter(text)
     values = _frontmatter_values(frontmatter)
-    h1 = _H1_RE.search(body)
-    title = str(values.get("title", "")).strip() or (h1.group(1).strip() if h1 else path.stem)
+    # The H1 is only the fallback: scanning the whole body for it is wasted on
+    # every page that names its title, which is nearly all of them.
+    title = str(values.get("title", "")).strip()
+    if not title:
+        h1 = _H1_RE.search(body)
+        title = h1.group(1).strip() if h1 else path.stem
     summary = str(values.get("summary", "")).strip() or _first_paragraph(_without_sources(body))
     updated = str(values.get("updated", "")).strip() or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
     tier = str(values.get("tier", "supporting")).strip().lower()
@@ -978,6 +982,14 @@ def recall_brief(
     if include_raw:
         pages += load_raw_pages(vault, public_only=public_only)
     for page in pages:
+        # A prompt term can only be in the page's term sets if it is a substring of
+        # the page's own text: `_query_terms` yields whole words and CJK bigrams of
+        # that text, both verbatim (Latin casefolded, as here). One substring scan per
+        # page skips tokenizing the many pages that match nothing — most of them,
+        # on every prompt — without changing which pages score.
+        haystack = f"{page.title} {' '.join(page.aliases)} {' '.join(page.tags)} {page.summary}".casefold()
+        if not any(term in haystack for term in terms):
+            continue
         title = _query_terms(f"{page.title} {' '.join(page.aliases)}")
         tags, summary = _query_terms(" ".join(page.tags)), _query_terms(page.summary)
         # The same four term sets, unioned: `_cjk_page_terms` would recompute

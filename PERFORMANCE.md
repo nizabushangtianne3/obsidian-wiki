@@ -229,3 +229,21 @@ both; the same commands typed by hand still run them. What remains of the
 fixed cost is the interpreter (30 ms), `import obsidian_wiki.cli` (42 ms,
 almost all stdlib) and `build_parser` (23 ms for 51 subcommands), none of
 which is worth a second code path for the two hook commands.
+
+### 2027-01-01: skip tokenizing the pages that match nothing
+
+`recall_brief` tokenizes title, tags and summary of every page on every prompt —
+1579 `_query_terms` calls for 200 pages plus 326 `_raw/` notes. Every term it
+yields (a whole word, a CJK bigram, a casefolded Latin run) is a verbatim
+substring of the text it came from, so "some prompt term is a substring of the
+page's casefolded title/aliases/tags/summary" is a necessary condition for a
+hit; one `in` scan per page now gates the tokenization, and the output and
+`--explain` are byte-identical on the real vault. `_page_from_path` also stopped
+scanning the whole body for the H1 when the frontmatter names a title (nearly
+every page). On the maintainer's vault (200 pages + 326 raw), in-process, `min`
+of 5: `load_pages` 40 → 31 ms, `load_raw_pages` 69 → 52 ms. The hook command
+itself, interleaved `min`/median of 10 runs: `recall --hook` 319 → 299 ms median
+— the remaining ~180 ms is the interpreter, `import cli` and `build_parser`,
+not page work. Measured and rejected: reading only the head of each file when
+the body is unused (23 → 18 ms for 200 files; the per-file open dominates, and
+`PageRecord.body` would differ by mode).
