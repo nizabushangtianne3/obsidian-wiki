@@ -76,6 +76,21 @@ def test_security_policy_names_this_release_line_and_upgrade_path() -> None:
     assert f"git+https://github.com/{update_check.REPO}.git" in security
 
 
+def test_security_policy_known_alerts_name_versions_the_lock_still_carries() -> None:
+    """SECURITY.md's "Known and accepted" paragraph names the versions Dependabot
+    flags. The day a lock bump replaces one, the paragraph is no longer true —
+    this fails until it is corrected, which is the point of writing the debt down."""
+    security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+    paragraph = security.split("Known and accepted:", 1)[1]
+    named = re.findall(r"`(\w+)` (\d+(?:\.\d+)+)", paragraph)
+    assert len(named) >= 2, named
+    for package, version in named:
+        assert re.search(
+            rf'^name = "{package}"\r?\nversion = "{re.escape(version)}"$', lock, re.MULTILINE
+        ), (package, version)
+
+
 def test_bump_script_check_and_dry_run() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     version = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE).group(1)

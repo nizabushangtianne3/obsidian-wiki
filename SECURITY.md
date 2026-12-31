@@ -57,3 +57,10 @@ place where untrusted input meets your machine:
 - Scanner findings from prose. The `vault/` directory in this repo is a real
   knowledge base, so notes *about* sandboxes, permissions, and approval
   bypasses are content, not configuration.
+
+Known and accepted: the Dependabot alerts against `uv.lock` are the oldest
+supported Pythons at work. `pytest` 8.4.2 is resolved only for Python 3.9 (the
+fixed 9.0.3 needs 3.10), and `filelock` 3.32.7 — pulled in by the `server`
+extra — is resolved for every Python from 3.10 up, because one version has to
+cover 3.10 (the fixed 4.3.0 needs 3.11). As of 1.0.0 that is every open
+alert. They clear when the floors rise; a report of one is not actionable.
