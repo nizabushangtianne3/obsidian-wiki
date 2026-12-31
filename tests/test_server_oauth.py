@@ -5,12 +5,14 @@ Skipped unless the optional [server] extra is installed.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import importlib
 import json
 import secrets
 import sys
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -165,6 +167,33 @@ def test_owner_can_list_and_revoke_signed_in_apps(oauth):
     assert _tools(client, tokens["access_token"]) == 401
     # An OAuth token can't manage OAuth clients unless it holds write scope... and here it's gone.
     assert client.get("/v1/oauth/clients", headers={"authorization": f"Bearer {READ}"}).status_code == 403
+
+
+def test_revoking_either_token_takes_its_partner_too(tmp_path):
+    """The SDK's provider contract: revocation should remove the token presented
+    and its partner. The SDK does not route RFC 7009 yet, so this calls the
+    provider the way that route would — a logout that left the refresh token
+    alive would hand the token straight back."""
+    from obsidian_wiki.oauth import WikiOAuthProvider, _digest
+
+    provider = WikiOAuthProvider(tmp_path, PUBLIC, lambda key: "write" if key == WRITE else None)
+
+    async def scenario():
+        first = provider._issue("c1", ["wiki:read"], None)
+        await provider.revoke_token(SimpleNamespace(token=first.access_token))
+        assert provider.access_record(first.access_token) is None
+        assert _digest(first.refresh_token) not in provider.store.data["refresh"]
+
+        second = provider._issue("c1", ["wiki:read"], None)
+        await provider.revoke_token(SimpleNamespace(token=second.refresh_token))
+        assert provider.access_record(second.access_token) is None
+        assert provider.store.data["refresh"] == {}
+
+        third = provider._issue("c1", ["wiki:read"], None)
+        await provider.revoke_token(SimpleNamespace(token="never-issued"))  # unknown: nothing happens
+        assert provider.access_record(third.access_token) is not None
+
+    asyncio.run(scenario())
 
 
 def test_tokens_for_another_resource_are_refused(oauth):
