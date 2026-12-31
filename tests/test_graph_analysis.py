@@ -15,6 +15,7 @@ from obsidian_wiki.graph_analysis import (
     detect_communities_greedy,
     god_nodes,
     isolated,
+    _label_community,
     parse_vault_graph,
     surprising_connections,
 )
@@ -595,6 +596,25 @@ class TestUniqueCommunityLabels:
         labels = [c["label"] for c in result["communities"]]
         assert len(labels) == len(set(labels))
         assert "x" in labels and any(l.startswith("x/") for l in labels)
+
+    def test_no_signal_question_is_displayable(self, vault):
+        _page(vault, "a", ["b", "c"])
+        _page(vault, "b", ["c", "a"])
+        _page(vault, "c", ["a", "b"])
+        result = analyse_vault(vault)
+        assert result["suggested_questions"] == [{
+            "type": "no_signal",
+            "question": "What questions should this vault answer?",
+            "why": result["suggested_questions"][0]["why"],
+        }]
+
+    def test_prefix_fallback_labels_stay_unique(self, vault):
+        assert _label_community(["a-left", "a-right"], {}, set()) == "a"
+        assert _label_community(["a-left", "a-right"], {}, {"a"}) == "a-1"
+        assert _label_community(["a-left", "b-left"], {}, set()) == "cluster-a-left"
+        assert _label_community(["a-left", "b-left"], {}, {"cluster-a-left"}) == "cluster-a-left-1"
+        assert _label_community(["abc", "xyz"], {}, set()) == "cluster-abc"
+        assert _label_community(["abc", "xyz"], {}, {"cluster-abc"}) == "cluster-abc-1"
 
 
 # ---------------------------------------------------------------------------

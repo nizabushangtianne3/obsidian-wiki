@@ -41,7 +41,7 @@ import os
 import random
 import re
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -301,27 +301,6 @@ def isolated(outgoing: dict[str, list[str]]) -> list[str]:
 # ---------------------------------------------------------------------------
 # Community detection — greedy modularity (Newman-Girvan, pure Python)
 # ---------------------------------------------------------------------------
-
-def _modularity(communities: list[set[str]], outgoing: dict[str, list[str]]) -> float:
-    """Approximate modularity Q for an undirected projection of outgoing edges."""
-    all_edges = [(s, t) for s, targets in outgoing.items() for t in targets]
-    m = len(all_edges)
-    if m == 0:
-        return 0.0
-    degree = defaultdict(int)
-    for s, t in all_edges:
-        degree[s] += 1
-        degree[t] += 1
-    node_comm: dict[str, int] = {}
-    for i, comm in enumerate(communities):
-        for n in comm:
-            node_comm[n] = i
-    Q = 0.0
-    for s, t in all_edges:
-        if node_comm.get(s) == node_comm.get(t):
-            Q += 1 - (degree[s] * degree[t]) / (2 * m)
-    return Q / m
-
 
 def detect_communities_greedy(outgoing: dict[str, list[str]]) -> list[set[str]]:
     """Greedy modularity community detection (label propagation variant).
@@ -895,7 +874,7 @@ def suggest_questions(
     if not questions:
         return [{
             "type": "no_signal",
-            "question": None,
+            "question": "What questions should this vault answer?",
             "why": "Not enough structure to raise questions — no bridges, sink hubs, isolates or fragmented clusters.",
         }]
     return questions[:top_n]
@@ -910,9 +889,11 @@ def _label_community(
     tags_map: dict[str, list[str]],
     taken: set[str] | None = None,
 ) -> str:
-    """Most common tag; if that label is already `taken` by a bigger community,
-    qualify it with the next most common tag (`ai-security/roadmap`) or a
-    top page name so every community label is unique."""
+    """Most common tag; qualify a taken label until every label is unique.
+
+    Repeated disambiguation paths are still possible, so resolve ties with a
+    deterministic counter rather than silently reusing a label.
+    """
     freq: dict[str, int] = defaultdict(int)
     for p in pages:
         for tag in tags_map.get(p, []):
@@ -928,16 +909,22 @@ def _label_community(
                     return cand
             return f"{label}/{pages[0]}"
         return label
+    fallbacks = Counter(taken or ())
     # Fallback: shared prefix of page names
     if len(pages) == 1:
-        return pages[0]
-    prefix = pages[0]
-    for p in pages[1:]:
-        while not p.startswith(prefix):
-            prefix = prefix[:-1]
-        if not prefix:
-            break
-    return prefix.rstrip("-_") or f"cluster-{pages[0][:20]}"
+        candidate = pages[0]
+    else:
+        prefix = pages[0]
+        for p in pages[1:]:
+            while not p.startswith(prefix):
+                prefix = prefix[:-1]
+            if not prefix:
+                break
+        candidate = prefix.rstrip("-_")
+    candidate = candidate or f"cluster-{pages[0][:20]}"
+    suffix = fallbacks[candidate]
+    fallbacks[candidate] += 1
+    return candidate if not suffix else f"{candidate}-{suffix}"
 
 
 # ---------------------------------------------------------------------------
