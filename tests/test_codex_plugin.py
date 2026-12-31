@@ -359,9 +359,15 @@ def test_launchers_run_the_real_package_from_the_bare_interpreter(tmp_path: Path
     site = Path(local["site_packages"])
     if not ((site / "fastapi").is_dir() and (site / "mcp").is_dir()):
         pytest.skip("the [server] extra is not installed in this environment")
+    # The server refuses to start over a vault that does not exist (`cmd_mcp`:
+    # "a mistyped path used to start a server over nothing"), so the handshake
+    # half needs a real, empty one; the hook half above must still work without.
+    vault = tmp_path / "vault"
+    vault.mkdir()
     init = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}})
-    proc = subprocess.run([cp.BARE_PYTHON, "./scripts/mcp_server.py"], cwd=root, env=env,
+    proc = subprocess.run([cp.BARE_PYTHON, "./scripts/mcp_server.py"], cwd=root,
+                          env={**env, "OBSIDIAN_VAULT_PATH": str(vault)},
                           input=(init + "\n").encode(), capture_output=True, timeout=60)
     assert proc.returncode == 0, proc.stderr[-800:]
     reply = json.loads(proc.stdout.decode("utf-8").splitlines()[0])

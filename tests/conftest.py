@@ -102,8 +102,26 @@ def _utf8_text_kwargs(kwargs: dict) -> dict:
 _real_popen_init = subprocess.Popen.__init__
 
 
+def _windows_systemroot_kwargs(kwargs: dict) -> dict:
+    """A Windows child needs SYSTEMROOT even in a hand-built minimal env.
+
+    Without it CryptGenRandom fails, and a python-build-standalone interpreter
+    (the kind uv and conda install) dies at startup with
+    `_Py_HashRandomization_Init: failed to get random numbers`. python.org
+    builds survive, so the suite only showed this under uv's Python, in the
+    tests that pass `env={"HOME": ..., "PATH": "/usr/bin:/bin", ...}` on purpose.
+    Everything else they chose is kept.
+    """
+    env = kwargs.get("env")
+    if os.name != "nt" or not isinstance(env, dict) or not os.environ.get("SYSTEMROOT"):
+        return kwargs
+    if any(key.upper() == "SYSTEMROOT" for key in env):
+        return kwargs
+    return {**kwargs, "env": {**env, "SYSTEMROOT": os.environ["SYSTEMROOT"]}}
+
+
 def _utf8_popen_init(self, *args, **kwargs):
-    _real_popen_init(self, *args, **_utf8_text_kwargs(kwargs))
+    _real_popen_init(self, *args, **_windows_systemroot_kwargs(_utf8_text_kwargs(kwargs)))
 
 
 subprocess.Popen.__init__ = _utf8_popen_init
