@@ -28,6 +28,10 @@ PYPROJECT = ROOT / "pyproject.toml"
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 SERVER = ROOT / "server.json"
 VERSION_PY = ROOT / "obsidian_wiki" / "_version.py"
+# `uv sync --frozen` refuses a lock whose root package is not at this version;
+# the move off hatch-vcs left it reading `dynamic`, and only `uv lock` mended it.
+UV_LOCK = ROOT / "uv.lock"
+LOCK_ROOT = re.compile(r'(^name = "obsidian-wiki"\r?\nversion = ")([^"]+)(")', re.MULTILINE)
 # What docker.yml pushes to on this repository: `ghcr.io/${{ github.repository }}`.
 # The templates (docker-compose, fly, render) and server.json all name this image,
 # so a deployment of this checkout runs this checkout's build, not upstream's.
@@ -107,6 +111,20 @@ def _set_source(version: str) -> None:
     VERSION_PY.write_text(text, encoding="utf-8")
 
 
+def _lock_version() -> str:
+    match = LOCK_ROOT.search(UV_LOCK.read_text(encoding="utf-8"))
+    if not match:
+        raise SystemExit(f"no obsidian-wiki root entry in {UV_LOCK}")
+    return match.group(2)
+
+
+def _set_lock(version: str) -> None:
+    text, count = LOCK_ROOT.subn(lambda m: f"{m.group(1)}{version}{m.group(3)}", UV_LOCK.read_text(encoding="utf-8"))
+    if count != 1:
+        raise SystemExit(f"could not replace the root version in {UV_LOCK}")
+    UV_LOCK.write_text(text, encoding="utf-8")
+
+
 def check(expected: str | None = None) -> int:
     expected = expected or _pyproject_version()
     try:
@@ -123,6 +141,8 @@ def check(expected: str | None = None) -> int:
         "server.json oci": oci.rsplit(":v", 1)[-1],
         "obsidian_wiki/_version.py": _source_version(),
     }
+    if UV_LOCK.is_file():  # a source tree built without uv has no lock to agree with
+        sources["uv.lock"] = _lock_version()
     wrong = {name: value for name, value in sources.items() if value != expected}
     if wrong:
         for name, value in wrong.items():
@@ -155,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
     _set_plugin(new)
     _set_server(new)
     _set_source(new)
+    if UV_LOCK.is_file():
+        _set_lock(new)
     return check(new)
 
 

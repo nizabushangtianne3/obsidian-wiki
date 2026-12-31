@@ -48,12 +48,18 @@ def test_release_versions_agree() -> None:
     server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     packages = {package["registryType"]: package for package in server["packages"]}
     source = (ROOT / "obsidian_wiki" / "_version.py").read_text(encoding="utf-8")
+    # Read as text, not with tomllib, so Python 3.9 and 3.10 run this too.
+    lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+    locked = re.search(r'^name = "obsidian-wiki"\r?\nversion = "([^"]+)"', lock, re.MULTILINE)
 
     assert plugin["version"] == version
     assert server["version"] == version
     assert packages["pypi"]["version"] == version
     assert packages["oci"]["identifier"].endswith(f":v{version}")
     assert re.search(rf'^__version__ = "{re.escape(version)}"$', source, re.MULTILINE)
+    # `uv lock --check` fails on a lock whose root package is not the static version
+    # ("expected to have a static version"): the move off hatch-vcs left it `dynamic`.
+    assert locked and locked.group(1) == version
 
 
 def test_bump_script_check_and_dry_run() -> None:
