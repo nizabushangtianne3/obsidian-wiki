@@ -72,8 +72,10 @@ Issues = "https://github.com/nizabushangtianne3/obsidian-wiki/issues"
 obsidian-wiki = "obsidian_wiki.cli:main"
 
 # Test-only; `uv sync` installs it, so `uv run pytest tests/ -q` needs no extra flags.
+# jsonschema validates server.json against the vendored MCP Registry schema (it is
+# already in the tree through mcp; named here so the test does not lean on that).
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "jsonschema>=4; python_version >= '3.10'"]
 
 # Version is maintained by scripts/bump_version.py: 1.0.0, 1.0.1, ...,
 # 1.0.9, 1.1.0, ...; a component at 9 carries into the next one.
