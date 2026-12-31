@@ -65,12 +65,12 @@ https://github.com/Ar9av/obsidian-wiki — set up my wiki
 
 Plugin 里的 skill 带命名空间（`/obsidian-wiki:wiki-ingest`），而且 plugin 只包含 skill——不含 session hook 和 `obsidian-wiki` CLI。
 
-其他方式——`git clone`、Claude Code plugin、Skills CLI、多个 vault → **[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)**（英文）
+其他方式——`git clone`、Claude Code plugin、Skills CLI、多个 vault：**[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)**（英文）
 
 ## 你实际会做的事
 
 <p align="center">
-  <img width="760" alt="循环：喂养它、编译成互相链接的页面、向它提问、保持正确；每个 session 都从上一次留下的地方开始" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop.svg" />
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop-dark.svg"><img width="800" alt="循环：喂养它、编译成互相链接的页面、向它提问、保持正确；每个 session 都从上一次留下的地方开始" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/assets/loop.svg" /></picture>
 </p>
 
 **先从三个开始。** `/wiki-setup` 执行一次，`/wiki-capture` 把刚想通的事存起来，`/wiki-query` 把它找回来。下面的其他功能，需要时再用。
@@ -110,11 +110,11 @@ obsidian-wiki sessions-query "the auth bug with the weird retry loop"   # 那个
 /wiki-status          # 已摄取什么、待处理什么、枢纽在哪
 ```
 
-全部 skill → **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)**（英文）
+全部 42 个 skill：**[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)**（英文）
 
 ## 看看它
 
-在 Obsidian 里打开 vault，进入图谱视图（Cmd/Ctrl+P → "Open graph view"）。说 **"color my graph"**（给我的图谱上色），它会按标签、分类或可见性给节点着色。
+在 Obsidian 里打开 vault，进入图谱视图（Cmd/Ctrl+P，然后选择 "Open graph view"）。说 **"color my graph"**（给我的图谱上色），它会按标签、分类或可见性给节点着色。
 
 想先看再建？[`examples/demo-vault/`](https://github.com/Ar9av/obsidian-wiki/tree/main/examples/demo-vault) 是一个 18 页的示例 vault，主题是构建可靠的 LLM agent，已按文件夹着色。克隆仓库，在 Obsidian 里选 *Open folder as vault*，选那个文件夹。
 
@@ -158,14 +158,14 @@ obsidian-wiki ui                      # 打开 http://127.0.0.1:3114/ui
 **把任何 agent 接进来。** 在侧栏打开 **Connect an agent**：
 
 1. 选你的 agent（Claude Code、Codex、Cursor、Claude Desktop、Gemini CLI、VS Code、Windsurf，或任何 MCP 客户端）并复制配置。Stdio 不需要运行中的服务器。HTTP 指向一个托管 vault。
-2. MCP 客户端连接时会从服务器收到使用说明。对于忽略服务器说明的客户端，把记忆说明贴进 agent 的 `AGENTS.md` / `CLAUDE.md`，它仍然会在 session 开始时回忆并把发现保存回去。
+2. 让它自己保存。同一个标签页会给你 `obsidian-wiki setup` 命令（本机的 Claude Code、Codex 和 Gemini CLI），或一段可贴进 agent 每次 session 都会加载的文件里的简短规则（其他客户端，以及所有走 HTTP 的情况）。这样完成的工作会自动保存，不用你提醒。
 3. 验证：让 agent 调用 `memory_recap`。
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-connect-dark.png"><img width="900" alt="obsidian-wiki web viewer: connect an agent" src="https://raw.githubusercontent.com/Ar9av/obsidian-wiki/main/docs/images/ui-connect.png" /></picture>
 </p>
 
-更多 → **[网页查看器](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md#web-viewer)**（英文）
+更多：**[网页查看器](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/deployment.md#web-viewer)**（英文）
 
 ## 从 Python 使用
 
@@ -181,7 +181,7 @@ memory.recap()                       # 在 session 开始时注入
 
 没有 API key、没有 embedding 模型、没有向量库、没有网络——vault 就是磁盘上的 markdown，所以你的 agent 记住的一切都可读、可 grep、可 diff。`user_id` 把按人划分的记忆分开，知识则保持共享。
 
-更多 → **[Python API](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/python-api.md)**（英文）
+更多：**[Python API](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/python-api.md)**（英文）
 
 ## 它在 session 之间记忆
 
@@ -189,7 +189,7 @@ memory.recap()                       # 在 session 开始时注入
 
 `index.md`、`log.md`、`hot.md`，以及 `_meta/` 下的个人资料和待办索引，全部经过同一个写入器——它加锁并原子写入，所以并行的 agent 不会丢掉彼此的更新。
 
-更多 → **[记忆表面](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/memory.md)**（英文）
+更多：**[记忆表面](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/memory.md)**（英文）
 
 ## 为什么用它，而不是一个笔记文件夹
 
@@ -208,7 +208,7 @@ memory.recap()                       # 在 session 开始时注入
 - **不是神谕。** 页面的质量取决于来源。推断的论断有标记，lint 会标记滑向臆测的页面。
 - **不是文件转换器。** 文本、PDF 和图片由你的 agent 自己读。音频和视频跳过，Office 文件取决于你的 agent。[每种输入实际得到什么](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md#what-each-input-actually-gets)（英文）
 
-更多 → **[架构](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md)**（英文）
+更多：**[架构](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/architecture.md)**（英文）
 
 ## 和同类方案的比较
 
@@ -272,7 +272,7 @@ Claude Sonnet，headless，在一个真实的 38 页 vault 上。问题用普通
 | | |
 |---|---|
 | **[安装说明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md)** | pip、clone、agent 驱动的 setup、多个 vault |
-| **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)** | 全部 skill 及其斜杠命令 |
+| **[Skills 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/skills.md)** | 全部 42 个 skill 及其斜杠命令 |
 | **[Agent 兼容性](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/agents.md)** | 完整矩阵 + 各 agent 的手动设置 |
 | **[CLI 参考](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/cli.md)** | 每个 `obsidian-wiki` 子命令 |
 | **[配置](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/configuration.md)** | 配置变量、QMD 语义搜索、`_raw/` 暂存、GitHub 同步 |
