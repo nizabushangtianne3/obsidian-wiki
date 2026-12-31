@@ -101,6 +101,13 @@ def _pkg_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
+def _checkout_root() -> Path | None:
+    """The checkout the running package sits in — an editable install, or a checkout
+    run in place — or ``None`` for a copy in site-packages."""
+    root = _pkg_dir().parent
+    return root if (root / "pyproject.toml").is_file() else None
+
+
 def skills_dir() -> Path:
     """Return the directory holding the bundled skill folders."""
     for cand in (_pkg_dir() / "_data" / "skills", _pkg_dir().parent / "skills"):
@@ -4248,7 +4255,9 @@ def _reinstall_command(extra: str | None = None, *, force: bool = False) -> str:
     """Install command that targets the environment running us, not whatever pip is on PATH.
 
     The requirement names this fork's git URL: `obsidian-wiki` alone is upstream's
-    PyPI project, and a hint that spells it would replace the fork with upstream.
+    PyPI project, and a hint that spells it would replace the fork with upstream. A
+    checkout is reinstalled in place: a release installed over an editable copy would
+    freeze the one being worked in.
     """
     from obsidian_wiki.update_check import install_spec
 
@@ -4259,6 +4268,9 @@ def _reinstall_command(extra: str | None = None, *, force: bool = False) -> str:
     if "/uv/tools/" in prefix:
         return f"uv tool install --force {spec}"
     flag = "--force-reinstall " if force else ""
+    if checkout := _checkout_root():
+        suffix = f"[{extra}]" if extra else ""
+        return f"{sys.executable} -m pip install {flag}-e '{checkout}{suffix}'"
     return f"{sys.executable} -m pip install {flag}{spec}"
 
 

@@ -42,6 +42,9 @@ def test_every_reinstall_command_names_the_fork_not_the_pypi_name(monkeypatch):
     upstream — the same hazard update_check was fixed for, at the moment the user
     is trying to get the MCP server running. The requirement must be the PEP 508
     form pipx, pip and uv all accept, and point at this repository."""
+    # CI runs the suite from an editable checkout; the git requirement is what a copy
+    # in site-packages is told, so pin that case here (the checkout has its own test).
+    monkeypatch.setattr(cli, "_checkout_root", lambda: None)
     for prefix in ("/home/u/.local/pipx/venvs/obsidian-wiki",
                    "/home/u/.local/share/uv/tools/obsidian-wiki", "/some/venv"):
         monkeypatch.setattr(sys, "prefix", prefix)
@@ -51,6 +54,29 @@ def test_every_reinstall_command_names_the_fork_not_the_pypi_name(monkeypatch):
     monkeypatch.setattr(sys, "prefix", "/some/venv")
     broken = cli._reinstall_command(force=True)
     assert broken.startswith(f"{sys.executable} -m pip install --force-reinstall 'obsidian-wiki @ git+"), broken
+
+
+def test_a_checkout_is_reinstalled_in_place_not_replaced_by_a_release(tmp_path, monkeypatch):
+    """For an editable install — or a checkout run in place — the hint must keep it
+    editable: `pip install 'obsidian-wiki[server] @ git+…'` would uninstall the copy
+    being worked in and put a release there instead. pyproject.toml next to the
+    package is what tells a checkout from a copy in site-packages."""
+    checkout = tmp_path / "repo"
+    (checkout / "obsidian_wiki").mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text("[project]\nname = 'obsidian-wiki'\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "_pkg_dir", lambda: checkout / "obsidian_wiki")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+
+    command = cli._server_extra_command()
+    assert command == f"{sys.executable} -m pip install -e '{checkout}[server]'", command
+    assert cli._reinstall_command(force=True) == f"{sys.executable} -m pip install --force-reinstall -e '{checkout}'"
+    assert cli._checkout_root() == checkout
+
+    site = tmp_path / "site-packages" / "obsidian_wiki"
+    site.mkdir(parents=True)
+    monkeypatch.setattr(cli, "_pkg_dir", lambda: site)
+    assert cli._checkout_root() is None
+    assert "git+" in cli._server_extra_command()
 
 
 def test_every_server_dependency_carries_the_three_ten_marker():

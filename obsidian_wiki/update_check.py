@@ -79,6 +79,32 @@ def is_newer(latest: str, current: str) -> bool:
     return bool(latest) and _key(latest) > _key(current)
 
 
+def install_kind() -> str:
+    """``editable`` for ``pip install -e``, ``installed`` for a built copy, ``uninstalled``
+    when the package has no metadata at all (a checkout run through ``python -m``).
+
+    The version string can no longer tell: since the move off hatch-vcs an editable
+    install reports the static ``1.0.0``, with none of the markers ``SOURCE_BUILD`` looks
+    for. What pip recorded at install time still does.
+    """
+    from importlib.metadata import PackageNotFoundError, distribution
+
+    try:
+        dist = distribution("obsidian-wiki")
+    except PackageNotFoundError:
+        return "uninstalled"
+    # Located through RECORD and read as the UTF-8 PEP 610 says it is; pip records
+    # it for a git URL, a local directory and an editable install, never for an index.
+    recorded = next((f for f in dist.files or () if f.name == "direct_url.json"), None)
+    if recorded is None:
+        return "installed"
+    try:
+        info = json.loads(Path(dist.locate_file(recorded)).read_text(encoding="utf-8"))
+        return "editable" if info["dir_info"].get("editable") else "installed"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "installed"
+
+
 def _fetch_latest() -> str:
     req = urllib.request.Request(
         LATEST_RELEASE_URL,
@@ -120,9 +146,13 @@ def notice(current: str, cache_file: Path) -> str:
     if not is_newer(latest, current):
         return ""
     if SOURCE_BUILD.search(current):
-        # A release install would replace a source build — and whatever it
-        # carries that the release does not — with the release.
-        return (f"⬆️  obsidian-wiki {latest} is released; this is a source build ({current}). "
-                "Update it from the checkout it was built from, not with pip or pipx.")
-    return f"⬆️  obsidian-wiki {latest} is available (you have {current}). Upgrade: {UPGRADE_HINT.format(latest=latest)}"
+        kind = "a source build"
+    elif install_kind() == "editable":
+        kind = "an editable install"
+    else:
+        return f"⬆️  obsidian-wiki {latest} is available (you have {current}). Upgrade: {UPGRADE_HINT.format(latest=latest)}"
+    # A release install would replace the checkout — a `.dev` build or an editable
+    # install — and whatever the checkout carries that the release does not.
+    return (f"⬆️  obsidian-wiki {latest} is released; this is {kind} ({current}). "
+            "Update it from the checkout it was built from, not with pip or pipx.")
 

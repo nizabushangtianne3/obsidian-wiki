@@ -106,6 +106,7 @@ def test_notice_never_sends_a_source_build_to_pypi(tmp_path: Path, monkeypatch: 
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
     monkeypatch.setattr(update_check, "_fetch_latest", lambda: "1.99.1")
+    monkeypatch.setattr(update_check, "install_kind", lambda: "installed")  # CI's own checkout is editable
     cache = tmp_path / "c.json"
     for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833", "1.0.0+dev"):
         line = update_check.notice(current, cache)
@@ -124,6 +125,7 @@ def test_a_fork_release_is_never_pointed_at_pypi(
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)
     monkeypatch.setattr(update_check, "_fetch_latest", lambda: "1.0.1")
+    monkeypatch.setattr(update_check, "install_kind", lambda: "installed")  # CI's own checkout is editable
     assert not hasattr(update_check, "PYPI_URL")
     assert "pypi.org" not in update_check.LATEST_RELEASE_URL
 
@@ -389,6 +391,76 @@ def test_install_spec_is_a_direct_reference_at_the_fork() -> None:
     assert update_check.install_spec() == f"obsidian-wiki @ {url}@main"
     assert update_check.install_spec("server") == f"obsidian-wiki[server] @ {url}@main"
     assert url in update_check.UPGRADE_HINT and "pypi" not in update_check.UPGRADE_HINT.lower()
+
+
+def test_install_kind_reads_what_pip_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An editable install is known from `direct_url.json`, not the version: since the
+    move off hatch-vcs it reports the plain static `1.0.0` (measured on a real
+    `pip install -e`). uv's install from a local directory records `dir_info` without
+    an `editable` key; an index install records nothing; malformed or missing files
+    all read as a built copy, and no distribution at all as a checkout run in place."""
+    import importlib.metadata as metadata
+
+    record = tmp_path / "direct_url.json"
+
+    class _Dist:
+        files = [metadata.PackagePath("obsidian_wiki-1.0.0.dist-info/direct_url.json")]
+
+        def locate_file(self, path) -> Path:
+            return record
+
+    class _FromAnIndex(_Dist):
+        files = []
+
+    def install(recorded: str | None) -> None:
+        if recorded is not None:
+            record.write_text(recorded, encoding="utf-8")
+
+        def distribution(name: str):
+            assert name == "obsidian-wiki"
+            if recorded is None:
+                raise metadata.PackageNotFoundError(name)
+            return _FromAnIndex() if recorded == "<index>" else _Dist()
+
+        monkeypatch.setattr(metadata, "distribution", distribution)
+
+    install('{"url": "file:///x/repo", "dir_info": {"editable": true}}')
+    assert update_check.install_kind() == "editable"
+    install('{"url": "file:///x/repo", "dir_info": {}}')
+    assert update_check.install_kind() == "installed"
+    install('{"url": "file:///x/repo", "dir_info": {"editable": false}}')
+    assert update_check.install_kind() == "installed"
+    install("not json")
+    assert update_check.install_kind() == "installed"
+    install('{"url": "x", "dir_info": []}')
+    assert update_check.install_kind() == "installed"
+    install("<index>")
+    assert update_check.install_kind() == "installed"
+    install(None)
+    assert update_check.install_kind() == "uninstalled"
+
+
+def test_an_editable_install_is_not_sent_to_a_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The protection the `.dev` marker gave a checkout was lost with the static version:
+    an editable install reports `1.0.0`, so once `1.99.1` is released it would be told to
+    `pipx install` the release over the checkout being worked in. The recorded metadata
+    is consulted only when the version looks like a release; a `.dev` build reads as before."""
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
+    monkeypatch.setattr(update_check, "_fetch_latest", lambda: "1.99.1")
+    cache = tmp_path / "c.json"
+
+    monkeypatch.setattr(update_check, "install_kind", lambda: "installed")
+    assert "Upgrade: pipx install --force git+" in update_check.notice("1.0.0", cache)
+
+    monkeypatch.setattr(update_check, "install_kind", lambda: "editable")
+    line = update_check.notice("1.0.0", cache)
+    assert "1.99.1 is released" in line and "editable install (1.0.0)" in line, line
+    assert "Upgrade:" not in line and "git+" not in line, line
+    assert "pip" not in line.replace("pip or pipx", ""), line
+
+    line = update_check.notice("2099.1.0.dev7+g0abc123", cache)
+    assert "source build (2099.1.0.dev7+g0abc123)" in line, line
 
 
 def _shipped_texts():
