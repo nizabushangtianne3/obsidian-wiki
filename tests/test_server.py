@@ -2832,6 +2832,66 @@ def test_read_accepts_an_uppercase_markdown_extension(client, tmp_path):
     assert client.get("/v1/pages/Up.MD").status_code == 200
 
 
+def _png(path: Path, marker: bytes = b"\x89PNG\r\n\x1a\n") -> bytes:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(marker + path.name.encode())
+    return path.read_bytes()
+
+
+def test_asset_serves_an_image_with_the_sandbox_header(client, tmp_path):
+    """The viewer shows a page's `![[x.png]]` through this route; the response
+    carries the type from the explicit table and a CSP that keeps an SVG from
+    running script when the URL is opened directly."""
+    body = _png(tmp_path / "attachments/pic.png")
+    response = client.get("/v1/assets/attachments/pic.png")
+    assert response.status_code == 200
+    assert response.content == body
+    assert response.headers["content-type"].startswith("image/png")
+    assert "sandbox" in response.headers["content-security-policy"]
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("path", ["notes.md", ".obsidian/plugins/copilot/data.json", "config.yml"])
+def test_asset_refuses_types_the_viewer_does_not_serve(client, tmp_path, path):
+    """Only image types, whatever the file holds: a `.md` or `.json` beside the
+    pages may carry keys, and the type check runs before the file is opened."""
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / path).write_text("OPENAI_API_KEY=sk-test")
+    response = client.get(f"/v1/assets/{path}")
+    assert response.status_code == 415
+    assert "sk-test" not in response.text
+
+
+@pytest.mark.parametrize("path", [".git/config.png", ".obsidian/secret.svg", ".trash/old.png"])
+def test_asset_refuses_hidden_folders_even_for_an_image_type(client, tmp_path, path):
+    _png(tmp_path / path)
+    response = client.get(f"/v1/assets/{path}")
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("path", ["../../outside.png", "concepts/../../escape.png", "/etc/hosts.png"])
+def test_asset_cannot_escape_the_vault(client, tmp_path, path):
+    secret = tmp_path.parent / "outside.png"
+    secret.write_bytes(b"secret")
+    try:
+        response = client.get(f"/v1/assets/{path}")
+        assert response.status_code in (400, 404)
+        assert b"secret" not in response.content
+    finally:
+        secret.unlink()
+
+
+def test_asset_bare_name_takes_the_shallowest_match_outside_hidden_folders(client, tmp_path):
+    """Obsidian's `![[pic.png]]` names no folder: the shallowest file wins, and
+    a hidden folder (.trash) is never searched."""
+    _png(tmp_path / "a/deep/pic.png", b"deep")
+    _png(tmp_path / "b/pic.png", b"shallow")
+    _png(tmp_path / ".trash/pic.png", b"hidden")
+    response = client.get("/v1/assets/pic.png")
+    assert response.status_code == 200
+    assert response.content.startswith(b"shallow")
+
+
 def test_staging_promote_and_discard_pin_the_reviewed_revisions(client, tmp_path):
     _page(tmp_path, "concepts/live.md", "old\n")
     _page(tmp_path, "_staging/concepts/live.md", "new\n")
