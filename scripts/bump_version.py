@@ -105,6 +105,11 @@ def _set_source(version: str) -> None:
 
 def check(expected: str | None = None) -> int:
     expected = expected or _pyproject_version()
+    try:
+        parse_version(expected)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
     server, pypi, oci = _server_versions()
     sources = {
         "pyproject.toml": _pyproject_version(),
@@ -134,7 +139,11 @@ def main(argv: list[str] | None = None) -> int:
 
     old = _pyproject_version()
     new = args.version or next_version(old)
-    parse_version(new)
+    try:
+        parse_version(new)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
     print(f"{old} -> {new}")
     if args.dry_run:
         return 0

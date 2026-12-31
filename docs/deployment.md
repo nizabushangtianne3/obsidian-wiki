@@ -201,9 +201,10 @@ registry (VS Code, Copilot) can install it three ways:
 - the image over stdio, with your vault mounted
 - a remote entry pointing at your own host
 
-Every release tag re-publishes it from `.github/workflows/mcp-registry.yml`, once PyPI and GHCR
-have the new version. The registry checks ownership against the `mcp-name:` comment in the README
-and the image's `io.modelcontextprotocol.server.name` label.
+Every release tag re-publishes it from `.github/workflows/mcp-registry.yml` when the repository
+variable `MCP_REGISTRY_PUBLISH` is `true`, once PyPI and GHCR have the new version. The registry
+checks ownership against the `mcp-name:` comment in the README and the image's
+`io.modelcontextprotocol.server.name` label.
 
 ## Web viewer
 

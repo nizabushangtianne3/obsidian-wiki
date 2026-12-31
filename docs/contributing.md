@@ -60,7 +60,24 @@ Versions start at `1.0.0` and carry at 9: `1.0.8 -> 1.0.9 -> 1.1.0`, and
 3. Tag and push it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 `python scripts/bump_version.py --check` verifies the four version sources
-without changing anything; `--dry-run` prints the next version.
+without changing anything; `--dry-run` prints the next version. A minor or
+patch above 9 (`1.0.10`) is refused: the policy has no such version.
+
+### What a tag publishes
+
+A `vX.Y.Z` tag always builds the sdist and wheel and attaches them to a
+GitHub Release (`publish.yml`), and pushes `ghcr.io/<owner>/obsidian-wiki:vX.Y.Z`
+(`docker.yml`). Two channels are opt-in through repository variables, because
+they belong to whoever owns the name, not to whoever runs the workflow:
+
+- `PYPI_PUBLISH=true` — publish to PyPI (`publish.yml`). Only for a repository
+  that owns the `obsidian-wiki` project there; a fork's push would fail with
+  `invalid-publisher`.
+- `MCP_REGISTRY_PUBLISH=true` — list the release in the MCP Registry
+  (`mcp-registry.yml`). It verifies ownership of the `io.github.Ar9av/*`
+  namespace and waits for the PyPI package and the GHCR image.
+
+Without the variables both jobs are skipped, so a tag is green end to end.
 
 ## Repo conventions
 

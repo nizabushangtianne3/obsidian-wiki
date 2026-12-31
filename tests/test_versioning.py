@@ -36,6 +36,9 @@ def test_parse_version_rejects_non_release_shapes() -> None:
         parse_version("1.0")
     with pytest.raises(ValueError):
         parse_version("1.0.0.dev1")
+    for version in ("1.0.10", "1.10.0", "1.10.1"):  # minor and patch carry at 9
+        with pytest.raises(ValueError):
+            parse_version(version)
 
 
 def test_release_versions_agree() -> None:
@@ -74,3 +77,13 @@ def test_bump_script_check_and_dry_run() -> None:
     )
     assert dry.returncode == 0, dry.stderr
     assert dry.stdout.strip() == f"{version} -> {next_version(version)}"
+
+
+def test_bump_script_refuses_a_version_that_skips_the_carry() -> None:
+    """`--version 1.0.10` would put the sources on a version the policy says
+    does not exist; `--check` with such a tag must fail the release too."""
+    for arguments in (["--version", "1.0.10"], ["--check", "--version", "1.0.10"]):
+        argv = [sys.executable, str(ROOT / "scripts" / "bump_version.py"), *arguments]
+        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+        assert result.returncode == 1, result
+        assert "1.0.10" in result.stderr and "Traceback" not in result.stderr, result

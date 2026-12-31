@@ -60,19 +60,63 @@ def test_notice_respects_opt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_notice_never_sends_a_source_build_to_pypi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A `.dev`/`+g` version was built from a checkout. `pipx upgrade` would put
-    the release over it — and over whatever the checkout carries that the
-    release does not — so the notice names the checkout, not PyPI's command."""
+    """A `.dev`/`+g` version was built from a checkout. A release install would
+    put the release over it — and over whatever the checkout carries that the
+    release does not — so the notice names the checkout, not the install command."""
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
     monkeypatch.setattr(update_check, "_fetch_latest", lambda: "2099.1.1")
     cache = tmp_path / "c.json"
     for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833", "1.0.0+dev"):
         line = update_check.notice(current, cache)
-        assert "2099.1.1" in line and "source build" in line, line
-        assert "pipx upgrade" not in line and "pip install" not in line, line
+        assert "2099.1.1 is released" in line and "source build" in line, line
+        assert "Upgrade:" not in line and "git+" not in line, line
     release = update_check.notice("2099.1.0", cache)
-    assert "Upgrade: pipx upgrade obsidian-wiki" in release
+    assert "Upgrade: pipx install --force git+" in release and "@v2099.1.1" in release, release
+
+
+def test_a_fork_release_is_never_pointed_at_pypi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wheel on PyPI is upstream's. Its calendar versions sort above the
+    fork's `1.x` line, so comparing with PyPI told every `1.0.0` install to run
+    `pipx upgrade obsidian-wiki` — which installs upstream over the fork."""
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr(update_check, "_fetch_latest", lambda: "1.0.1")
+    assert not hasattr(update_check, "PYPI_URL")
+    assert "pypi.org" not in update_check.LATEST_RELEASE_URL
+
+    line = update_check.notice("1.0.0", tmp_path / "c.json")
+
+    assert "1.0.1 is available (you have 1.0.0)" in line, line
+    assert "pipx upgrade obsidian-wiki" not in line and "pypi" not in line.lower(), line
+    assert "git+https://github.com/nizabushangtianne3/obsidian-wiki@v1.0.1" in line, line
+
+
+def test_fetch_latest_reads_the_latest_github_release_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The feed is the repository's latest release; its tag carries the version."""
+    seen: list[str] = []
+
+    class _Response:
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"tag_name": "v1.0.1", "draft": False, "prerelease": False}).encode()
+
+    def urlopen(request, timeout):
+        seen.append(request.full_url)
+        assert timeout == update_check.TIMEOUT
+        return _Response()
+
+    monkeypatch.setattr(update_check.urllib.request, "urlopen", urlopen)
+
+    assert update_check._fetch_latest() == "1.0.1"
+    assert seen == [update_check.LATEST_RELEASE_URL]
 
 
 def _skill(root: Path, name: str) -> None:

@@ -4879,7 +4879,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     uc = sub.add_parser(
         "update-check",
-        help="print one line if a newer obsidian-wiki is on PyPI (checked at most daily)",
+        help="print one line if a newer release is on GitHub Releases (checked at most daily)",
     )
     uc.set_defaults(func=cmd_update_check)
 
@@ -5917,12 +5917,12 @@ def main(argv: list[str] | None = None) -> int:
     # `memory` runs from the SessionStart hook and from every write skill, and
     # `hooks` is what fixes the thing the nag is about; nagging there is noise.
     # `mcp` is a long-lived stdio server: the check would run before the
-    # handshake, hit PyPI with a 2s timeout once a day, and push an upgrade
+    # handshake, hit GitHub with a 2s timeout once a day, and push an upgrade
     # banner into the stderr log channel Codex records for every launch.
     # A run with `--hook` — the hooks' own `recall` and `sync` — is skipped
     # for the same reason: every hook script sends stderr to /dev/null, so
     # neither nag can be read there, while the stale check cost 25 ms on
-    # every prompt and the update check put a PyPI round trip in front of
+    # every prompt and the update check put a network round trip in front of
     # it once a day. Typed by hand, the same commands still nag.
     if not getattr(args, "hook", False) and getattr(args, "command", None) not in ("setup", "install-hermes", "info", "doctor", "memory", "hooks", "codex-hooks", "codex-plugin", "rules", "mcp", "update-check", None):
         _check_stale()

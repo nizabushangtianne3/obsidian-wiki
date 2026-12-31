@@ -1,9 +1,16 @@
-"""Tell the user when a newer obsidian-wiki is on PyPI.
+"""Tell the user when a newer release of this repository is out.
 
-Checks PyPI at most once a day and caches the answer next to the global
-config. Every failure is silent: no network, a slow PyPI or an unreadable cache
-only mean no notice, never a broken command. Set
+Checks the GitHub Releases of this repository at most once a day and caches
+the answer next to the global config. Every failure is silent: no network, a
+slow GitHub or an unreadable cache only mean no notice, never a broken
+command. Set
 ``OBSIDIAN_WIKI_NO_UPDATE_CHECK=1`` to switch the check off; CI runs skip it too.
+
+Not PyPI. The ``obsidian-wiki`` project there belongs to the upstream
+repository: its calendar versions (``2026.12.x``) always sort above this
+fork's ``1.x`` line, and ``pipx upgrade obsidian-wiki`` would install upstream
+over the fork — every local fix gone. A fork release is compared with the
+fork's releases only, and the hint reinstalls from the fork.
 """
 
 from __future__ import annotations
@@ -15,13 +22,19 @@ import time
 import urllib.request
 from pathlib import Path
 
-PYPI_URL = "https://pypi.org/pypi/obsidian-wiki/json"
+REPO = "nizabushangtianne3/obsidian-wiki"
+FORK_URL = f"https://github.com/{REPO}"
+LATEST_RELEASE_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 CHECK_INTERVAL = 24 * 60 * 60
 TIMEOUT = 2.0
-UPGRADE_HINT = "pipx upgrade obsidian-wiki  (or: uv tool upgrade obsidian-wiki / pip install -U obsidian-wiki)"
 # `.dev4`, `.dev4+gabc1234`, `+gabc1234`, `+dev`: built from a source checkout
 # at a commit no release names.
 SOURCE_BUILD = re.compile(r"\.dev\d+|\+g[0-9a-f]{7,}|\+dev")
+# The wheel on PyPI is upstream's; the fork's wheel is the tag's source.
+UPGRADE_HINT = (
+    f"pipx install --force git+{FORK_URL}@v{{latest}}  "
+    f"(or: pip install --force-reinstall git+{FORK_URL}@v{{latest}})"
+)
 
 
 def _key(version: str) -> tuple:
@@ -41,13 +54,16 @@ def is_newer(latest: str, current: str) -> bool:
 
 
 def _fetch_latest() -> str:
-    req = urllib.request.Request(PYPI_URL, headers={"User-Agent": "obsidian-wiki-update-check"})
+    req = urllib.request.Request(
+        LATEST_RELEASE_URL,
+        headers={"User-Agent": "obsidian-wiki-update-check", "Accept": "application/vnd.github+json"},
+    )
     with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-        return str(json.load(resp)["info"]["version"])
+        return str(json.load(resp)["tag_name"]).lstrip("v")
 
 
 def latest_version(cache_file: Path, now: float | None = None) -> str:
-    """The newest PyPI version, from a cache younger than a day or a fresh fetch."""
+    """The newest release tag, from a cache younger than a day or a fresh fetch."""
     now = time.time() if now is None else now
     cached: dict = {}
     try:
@@ -78,9 +94,9 @@ def notice(current: str, cache_file: Path) -> str:
     if not is_newer(latest, current):
         return ""
     if SOURCE_BUILD.search(current):
-        # A PyPI install would replace a source build — and whatever it carries
-        # that the release does not — with the release.
-        return (f"⬆️  obsidian-wiki {latest} is on PyPI; this is a source build ({current}). "
+        # A release install would replace a source build — and whatever it
+        # carries that the release does not — with the release.
+        return (f"⬆️  obsidian-wiki {latest} is released; this is a source build ({current}). "
                 "Update it from the checkout it was built from, not with pip or pipx.")
-    return f"⬆️  obsidian-wiki {latest} is available (you have {current}). Upgrade: {UPGRADE_HINT}"
+    return f"⬆️  obsidian-wiki {latest} is available (you have {current}). Upgrade: {UPGRADE_HINT.format(latest=latest)}"
 

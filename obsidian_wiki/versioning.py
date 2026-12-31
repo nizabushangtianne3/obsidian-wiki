@@ -14,11 +14,18 @@ VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
-    """Return ``(major, minor, patch)`` for a release version."""
+    """Return ``(major, minor, patch)`` for a release version.
+
+    Minor and patch are single digits: ``1.0.10`` and ``1.10.0`` are not
+    release versions under this policy, so they are rejected instead of
+    being ordered after ``1.0.9`` and ``1.9.9``.
+    """
     match = VERSION_RE.match(version.strip())
     if not match:
         raise ValueError(f"version must be MAJOR.MINOR.PATCH: {version!r}")
     major, minor, patch = (int(part) for part in match.groups())
+    if minor > 9 or patch > 9:
+        raise ValueError(f"minor and patch carry at 9, so {version!r} is not a release version")
     return major, minor, patch
 
 

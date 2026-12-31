@@ -8,6 +8,10 @@ name: mcp-registry
 #
 # No secrets: `mcp-publisher login github-oidc` proves this repository's owner
 # controls the io.github.Ar9av/* namespace.
+#
+# Opt-in: the registry checks the PyPI package and the GHCR image first, and a
+# fork of a PyPI project has neither under its own name, so this job runs only
+# when the repository variable `MCP_REGISTRY_PUBLISH` is `true`.
 
 on:
   push:
@@ -15,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to (re)publish, e.g. v2026.11.6"
+        description: "Release tag to (re)publish, e.g. v1.0.1"
         required: true
 
 permissions:
@@ -25,6 +29,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    if: vars.MCP_REGISTRY_PUBLISH == 'true'
     permissions:
       id-token: write  # GitHub OIDC login to the registry
       contents: read
@@ -53,16 +58,17 @@ jobs:
       - name: Wait for the PyPI release and the GHCR image
         run: |
           set -euo pipefail
+          image_ref="ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"
           for i in $(seq 1 60); do
             pypi=$(curl -fsS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/obsidian-wiki/$VERSION/json" || true)
             image=0
-            docker manifest inspect "ghcr.io/ar9av/obsidian-wiki:$TAG" >/dev/null 2>&1 && image=1
+            docker manifest inspect "$image_ref" >/dev/null 2>&1 && image=1
             if [ "$pypi" = "200" ] && [ "$image" = "1" ]; then
-              echo "PyPI $VERSION and ghcr.io/ar9av/obsidian-wiki:$TAG are both live"; exit 0
+              echo "PyPI $VERSION and $image_ref are both live"; exit 0
             fi
             echo "waiting (pypi=$pypi image=$image)..."; sleep 20
           done
-          echo "::error::PyPI $VERSION or image $TAG never appeared; re-run with workflow_dispatch once they exist"
+          echo "::error::PyPI $VERSION or image $image_ref never appeared; re-run with workflow_dispatch once they exist"
           exit 1
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
