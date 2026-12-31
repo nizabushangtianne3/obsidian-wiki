@@ -1234,8 +1234,10 @@ def test_pinned_entries_see_the_directory_a_process_runs_in(tmp_path: Path) -> N
     holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=live,
                               creationflags=cp.no_window_flags())
     try:
-        # The child opens its working directory as it starts, a beat after Popen returns.
-        for _ in range(100):
+        # The child opens its working directory as it starts, a beat after Popen returns —
+        # and a loaded machine (the full suite spawning children, a virus scanner looking
+        # at each python.exe) can take seconds; 5 s was seen to be too short, so wait 20.
+        for _ in range(400):
             held = cp.pinned_entries(home)
             if held:
                 break
