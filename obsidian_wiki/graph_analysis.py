@@ -41,7 +41,7 @@ import os
 import random
 import re
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -892,8 +892,18 @@ def _label_community(
     """Most common tag; qualify a taken label until every label is unique.
 
     Repeated disambiguation paths are still possible, so resolve ties with a
-    deterministic counter rather than silently reusing a label.
+    deterministic suffix rather than silently reusing a label.
     """
+    taken = set(taken or ())
+
+    def unique(base: str) -> str:
+        if base not in taken:
+            return base
+        suffix = 1
+        while f"{base}-{suffix}" in taken:
+            suffix += 1
+        return f"{base}-{suffix}"
+
     freq: dict[str, int] = defaultdict(int)
     for p in pages:
         for tag in tags_map.get(p, []):
@@ -907,9 +917,9 @@ def _label_community(
                 cand = f"{label}/{alt}"
                 if cand not in taken:
                     return cand
-            return f"{label}/{pages[0]}"
+            return unique(f"{label}/{pages[0]}")
         return label
-    fallbacks = Counter(taken or ())
+
     # Fallback: shared prefix of page names
     if len(pages) == 1:
         candidate = pages[0]
@@ -922,9 +932,7 @@ def _label_community(
                 break
         candidate = prefix.rstrip("-_")
     candidate = candidate or f"cluster-{pages[0][:20]}"
-    suffix = fallbacks[candidate]
-    fallbacks[candidate] += 1
-    return candidate if not suffix else f"{candidate}-{suffix}"
+    return unique(candidate)
 
 
 # ---------------------------------------------------------------------------

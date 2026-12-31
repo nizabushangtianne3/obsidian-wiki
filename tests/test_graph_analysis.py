@@ -611,10 +611,12 @@ class TestUniqueCommunityLabels:
     def test_prefix_fallback_labels_stay_unique(self, vault):
         assert _label_community(["a-left", "a-right"], {}, set()) == "a"
         assert _label_community(["a-left", "a-right"], {}, {"a"}) == "a-1"
+        assert _label_community(["a-left", "a-right"], {}, {"a", "a-1"}) == "a-2"
         assert _label_community(["a-left", "b-left"], {}, set()) == "cluster-a-left"
         assert _label_community(["a-left", "b-left"], {}, {"cluster-a-left"}) == "cluster-a-left-1"
         assert _label_community(["abc", "xyz"], {}, set()) == "cluster-abc"
         assert _label_community(["abc", "xyz"], {}, {"cluster-abc"}) == "cluster-abc-1"
+        assert _label_community(["a", "b"], {"a": ["x"], "b": ["x"]}, {"x", "x/a"}) == "x/a-1"
 
 
 # ---------------------------------------------------------------------------
