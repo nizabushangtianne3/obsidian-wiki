@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --quiet packaging
-          # hatch-vcs normalises the tag the way PyPI does: v2026.05.2 -> 2026.5.2.
+          # Normalise the tag the way PyPI does: v1.0.0 -> 1.0.0.
           version=$(python3 -c "import sys; from packaging.version import Version; print(Version(sys.argv[1]))" "${TAG#v}")
           echo "VERSION=$version" >> "$GITHUB_ENV"
           jq --arg v "$version" --arg tag "$TAG" '

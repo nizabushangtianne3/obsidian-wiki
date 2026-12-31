@@ -19,6 +19,7 @@ from obsidian_wiki import update_check
         ("2026.11.3", "2026.11.4.dev4+gfc5e714", False),  # dev build ahead of last release
         ("2026.11.4", "2026.11.4", False),
         ("2026.12.0", "2026.11.10", True),  # numeric, not string, comparison
+        ("1.1.0", "1.0.9", True),  # 1.0.9 rolls into 1.1.0
         ("", "2026.11.4", False),
     ],
 )
@@ -66,7 +67,7 @@ def test_notice_never_sends_a_source_build_to_pypi(tmp_path: Path, monkeypatch: 
     monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
     monkeypatch.setattr(update_check, "_fetch_latest", lambda: "2099.1.1")
     cache = tmp_path / "c.json"
-    for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833"):
+    for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833", "1.0.0+dev"):
         line = update_check.notice(current, cache)
         assert "2099.1.1" in line and "source build" in line, line
         assert "pipx upgrade" not in line and "pip install" not in line, line

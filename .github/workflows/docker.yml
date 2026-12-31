@@ -30,5 +30,3 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # .git is not in the build context, so hatch-vcs needs the tag passed in.
-          build-args: VERSION=${{ steps.meta.outputs.version }}

@@ -19,9 +19,9 @@ PYPI_URL = "https://pypi.org/pypi/obsidian-wiki/json"
 CHECK_INTERVAL = 24 * 60 * 60
 TIMEOUT = 2.0
 UPGRADE_HINT = "pipx upgrade obsidian-wiki  (or: uv tool upgrade obsidian-wiki / pip install -U obsidian-wiki)"
-# `.dev4`, `.dev4+gabc1234`, `+gabc1234`: built from a source checkout at a
-# commit no release names.
-SOURCE_BUILD = re.compile(r"\.dev\d+|\+g[0-9a-f]{7,}")
+# `.dev4`, `.dev4+gabc1234`, `+gabc1234`, `+dev`: built from a source checkout
+# at a commit no release names.
+SOURCE_BUILD = re.compile(r"\.dev\d+|\+g[0-9a-f]{7,}|\+dev")
 
 
 def _key(version: str) -> tuple:

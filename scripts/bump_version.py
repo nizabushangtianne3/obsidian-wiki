@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Bump every release version source together.
+
+Usage:
+  python scripts/bump_version.py --dry-run
+  python scripts/bump_version.py             # 1.0.0 -> 1.0.1
+  python scripts/bump_version.py --version 1.2.3
+  python scripts/bump_version.py --check     # exit 1 if any source disagrees
+
+The rule is in ``obsidian_wiki.versioning``: a component at 9 carries into the
+next one (``1.0.9 -> 1.1.0``, ``1.9.9 -> 2.0.0``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from obsidian_wiki.versioning import next_version, parse_version  # noqa: E402
+
+PYPROJECT = ROOT / "pyproject.toml"
+PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
+SERVER = ROOT / "server.json"
+VERSION_PY = ROOT / "obsidian_wiki" / "_version.py"
+
+
+def _pyproject_version() -> str:
+    match = re.search(
+        r'^version = "([^"]+)"$', PYPROJECT.read_text(encoding="utf-8"), re.MULTILINE
+    )
+    if not match:
+        raise SystemExit(f"no static version in {PYPROJECT}")
+    return match.group(1)
+
+
+def _set_pyproject(version: str) -> None:
+    text, count = re.subn(
+        r'^version = "[^"]+"$',
+        f'version = "{version}"',
+        PYPROJECT.read_text(encoding="utf-8"),
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise SystemExit(f"could not replace the version in {PYPROJECT}")
+    PYPROJECT.write_text(text, encoding="utf-8")
+
+
+def _plugin_version() -> str:
+    return json.loads(PLUGIN.read_text(encoding="utf-8"))["version"]
+
+
+def _set_plugin(version: str) -> None:
+    data = json.loads(PLUGIN.read_text(encoding="utf-8"))
+    data["version"] = version
+    PLUGIN.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _server_versions() -> tuple[str, str, str]:
+    data = json.loads(SERVER.read_text(encoding="utf-8"))
+    packages = {package["registryType"]: package for package in data["packages"]}
+    return data["version"], packages["pypi"]["version"], packages["oci"]["identifier"]
+
+
+def _set_server(version: str) -> None:
+    data = json.loads(SERVER.read_text(encoding="utf-8"))
+    data["version"] = version
+    for package in data["packages"]:
+        if package["registryType"] == "pypi":
+            package["version"] = version
+        elif package["registryType"] == "oci":
+            package["identifier"] = f"ghcr.io/ar9av/obsidian-wiki:v{version}"
+    SERVER.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _source_version() -> str:
+    match = re.search(
+        r'^__version__ = "([^"]+)"$',
+        VERSION_PY.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if not match:
+        raise SystemExit(f"no __version__ in {VERSION_PY}")
+    return match.group(1)
+
+
+def _set_source(version: str) -> None:
+    text, count = re.subn(
+        r'^__version__ = "[^"]+"$',
+        f'__version__ = "{version}"',
+        VERSION_PY.read_text(encoding="utf-8"),
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise SystemExit(f"could not replace __version__ in {VERSION_PY}")
+    VERSION_PY.write_text(text, encoding="utf-8")
+
+
+def check(expected: str | None = None) -> int:
+    expected = expected or _pyproject_version()
+    server, pypi, oci = _server_versions()
+    sources = {
+        "pyproject.toml": _pyproject_version(),
+        ".claude-plugin/plugin.json": _plugin_version(),
+        "server.json": server,
+        "server.json pypi": pypi,
+        "server.json oci": oci.rsplit(":v", 1)[-1],
+        "obsidian_wiki/_version.py": _source_version(),
+    }
+    wrong = {name: value for name, value in sources.items() if value != expected}
+    if wrong:
+        for name, value in wrong.items():
+            print(f"{name}: {value} != {expected}", file=sys.stderr)
+        return 1
+    print(f"release versions agree: {expected}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="print the bump, change nothing")
+    parser.add_argument("--version", help="set this exact version instead of computing the next")
+    parser.add_argument("--check", action="store_true", help="verify every source agrees")
+    args = parser.parse_args(argv)
+    if args.check:
+        return check(args.version)
+
+    old = _pyproject_version()
+    new = args.version or next_version(old)
+    parse_version(new)
+    print(f"{old} -> {new}")
+    if args.dry_run:
+        return 0
+    _set_pyproject(new)
+    _set_plugin(new)
+    _set_server(new)
+    _set_source(new)
+    return check(new)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

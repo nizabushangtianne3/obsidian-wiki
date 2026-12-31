@@ -15,7 +15,7 @@ Three faces onto the same vault:
       memory.recap()
 """
 
-def _version() -> str:
+def _installed_version() -> str:
     """Resolve the installed version on first access, not on import.
 
     `importlib.metadata` costs ~87 ms cold (it drags in `email.message` and
@@ -29,7 +29,9 @@ def _version() -> str:
     try:
         return version("obsidian-wiki")
     except PackageNotFoundError:  # running from a source tree without an install
-        return "0.0.0+dev"
+        from obsidian_wiki._version import __version__ as source_version
+
+        return f"{source_version}+dev"
 
 
 def __getattr__(name: str):
@@ -37,7 +39,7 @@ def __getattr__(name: str):
     # only needed by CLI/UI entry points, and the version only by code that
     # prints it or compares against the setup record.
     if name == "__version__":
-        value = _version()
+        value = _installed_version()
         globals()["__version__"] = value  # cache: the second access is free
         return value
     if name in ("Memory", "MemoryError_", "resolve_vault"):

@@ -16,10 +16,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends git openssh-cli
 
 WORKDIR /src
 COPY . .
-# .git is excluded from the build context, so hatch-vcs cannot read the tag.
-# CI passes the real one: docker build --build-arg VERSION=2026.8.1
-ARG VERSION=0.0.0
-ENV HATCH_VCS_PRETEND_VERSION=$VERSION SETUPTOOLS_SCM_PRETEND_VERSION=$VERSION
 RUN pip install --no-cache-dir '.[server]'
 
 RUN useradd --create-home wiki && mkdir -p /vault && chown wiki:wiki /vault

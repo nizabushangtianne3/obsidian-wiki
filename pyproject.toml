@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
 name = "obsidian-wiki"
-dynamic = ["version"]
+version = "1.0.0"
 description = "A skill-based framework for building and maintaining an AI-maintained Obsidian knowledge base (Karpathy's LLM Wiki pattern) across any AI coding agent."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -72,10 +72,8 @@ obsidian-wiki = "obsidian_wiki.cli:main"
 [dependency-groups]
 dev = ["pytest"]
 
-# Version is derived from the git tag (CalVer, e.g. v2026.05.2 -> 2026.5.2),
-# matching the repo's release tags. Tagging a release is the version bump.
-[tool.hatch.version]
-source = "vcs"
+# Version is maintained by scripts/bump_version.py: 1.0.0, 1.0.1, ...,
+# 1.0.9, 1.1.0, ...; a component at 9 carries into the next one.
 
 # ── Build configuration ──────────────────────────────────────────────────────
 # The Python package is just the thin CLI in obsidian_wiki/. The actual product
