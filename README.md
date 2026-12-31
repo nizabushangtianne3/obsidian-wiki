@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/obsidian-wiki/"><img src="https://img.shields.io/pypi/v/obsidian-wiki?color=blue" alt="PyPI" /></a>
+  <a href="https://github.com/nizabushangtianne3/obsidian-wiki/releases"><img src="https://img.shields.io/github/v/release/nizabushangtianne3/obsidian-wiki?color=blue" alt="Release" /></a>
   <a href="https://github.com/ar9av/obsidian-wiki/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome" /></a>
   <a href="https://x.com/_ar9av"><img src="https://img.shields.io/badge/@__ar9av-black?logo=x&logoColor=white" alt="X" /></a>
   <a href="https://discord.gg/FH2PRX754c"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
@@ -38,7 +38,8 @@ Every skill here is a markdown file that any agent — Claude Code, Cursor, Code
 ## 60 seconds
 
 ```bash
-pip install obsidian-wiki
+# Installs this fork from its own repository; PyPI's `obsidian-wiki` is upstream's build.
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 obsidian-wiki setup --vault ~/brain
 ```
 
@@ -46,7 +47,7 @@ That also registers the two session hooks, so every new session starts with who 
 
 Setup also adds a short set of rules to the global instructions of the agents on your machine (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and so on), so they look things up in the wiki and save finished work, decisions and fixes to it without being asked. Pass `--no-rules` to skip them, or run `obsidian-wiki rules remove` later. For an agent with no such file, paste the output of `obsidian-wiki rules show`.
 
-Using `uv` or `pipx`? `uv tool install obsidian-wiki` and `pipx install obsidian-wiki` work the same way. (Not `uvx` — see [Installation](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended).)
+Using `uv` or `pipx`? `uv tool install` and `pipx install` take the same requirement and work the same way. (Not `uvx` — see [Installation](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended).)
 
 Then open any project in your agent and say **"set up my wiki"**.
 
@@ -129,7 +130,7 @@ Or export the whole graph to `graph.json`, GraphML (Gephi/yEd), Neo4j Cypher, Po
 No Obsidian needed. The vault comes with a local web viewer:
 
 ```bash
-pip install 'obsidian-wiki[server]'   # Python 3.10+
+pip install 'obsidian-wiki[server] @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'   # Python 3.10+
 obsidian-wiki ui                      # opens http://127.0.0.1:3114/ui
 ```
 

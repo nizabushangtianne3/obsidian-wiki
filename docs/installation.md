@@ -16,16 +16,18 @@ All full setup entry points — `obsidian-wiki setup`, `setup.sh`, and an agent 
 
 ## Install via pip, uv, or pipx (recommended)
 
+Install from this repository: the `obsidian-wiki` project on PyPI is upstream's build and has none of this fork's changes.
+
 ```bash
-pip install obsidian-wiki
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 obsidian-wiki setup --vault /path/to/your/digital/brain
 ```
 
 `uv` and `pipx` work just as well — use whichever you already have:
 
 ```bash
-uv tool install obsidian-wiki     # or: uv pip install obsidian-wiki
-pipx install obsidian-wiki
+uv tool install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'   # or: uv pip install
+pipx install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 ```
 
 Upgrades come from the fork's tag: `pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@vX.Y.Z` (or `pip install --force-reinstall` with the same URL); `pipx upgrade` on the bare name would install upstream's PyPI package over the fork. The next `obsidian-wiki` command refreshes the skills in every agent that setup already installed into, so new skills appear without re-running setup (a run with `--hook`, the hooks' own `recall` and `sync`, does not count: its output is discarded, so the refresh and the upgrade notice wait for a command you can see). If you switch to a different install (say, from pip to pipx) and keep the old one, run `obsidian-wiki setup` once from the new one. The CLI and the SessionStart hook print a one-line notice when a newer release is on the fork's GitHub Releases (checked at most once a day; set `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` to turn it off). A checkout — an editable install (`pip install -e`), or a source build with `.dev`, `+g` or `+dev` in the version — is told to update from the checkout instead: a release install would replace it.

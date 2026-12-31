@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/obsidian-wiki/"><img src="https://img.shields.io/pypi/v/obsidian-wiki?color=blue" alt="PyPI" /></a>
+  <a href="https://github.com/nizabushangtianne3/obsidian-wiki/releases"><img src="https://img.shields.io/github/v/release/nizabushangtianne3/obsidian-wiki?color=blue" alt="Release" /></a>
   <a href="https://github.com/ar9av/obsidian-wiki/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome" /></a>
   <a href="https://x.com/_ar9av"><img src="https://img.shields.io/badge/@__ar9av-black?logo=x&logoColor=white" alt="X" /></a>
   <a href="https://discord.gg/FH2PRX754c"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
@@ -38,7 +38,8 @@
 ## 60 秒上手
 
 ```bash
-pip install obsidian-wiki
+# 由本 fork 自己的倉庫安裝；PyPI 上的 `obsidian-wiki` 是上游構建。
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 obsidian-wiki setup --vault ~/brain
 ```
 
@@ -46,7 +47,7 @@ obsidian-wiki setup --vault ~/brain
 
 setup 也會在這台電腦上各個 agent 的全域指示檔（`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 等）加入一小段規則，讓它們不用你開口，就會先查 wiki，並把完成的工作、決定和修正存進去。加上 `--no-rules` 可以略過，之後也能執行 `obsidian-wiki rules remove` 移除。如果某個 agent 沒有這種檔案，就把 `obsidian-wiki rules show` 的輸出貼給它。
 
-使用 `uv` 或 `pipx`？`uv tool install obsidian-wiki` 與 `pipx install obsidian-wiki` 的效果相同。（不要用 `uvx`，原因見[安裝說明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended)。）
+使用 `uv` 或 `pipx`？`uv tool install` 與 `pipx install` 帶同一個 requirement，效果相同。（不要用 `uvx`，原因見[安裝說明](https://github.com/Ar9av/obsidian-wiki/blob/main/docs/installation.md#install-via-pip-uv-or-pipx-recommended)。）
 
 然後在你的 agent 裡打開任何專案，說 **「set up my wiki」**。
 
@@ -129,7 +130,7 @@ obsidian-wiki sessions-query "the auth bug with the weird retry loop"
 不需要 Obsidian。vault 附帶一個本機網頁檢視器：
 
 ```bash
-pip install 'obsidian-wiki[server]'   # Python 3.10 以上
+pip install 'obsidian-wiki[server] @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'   # Python 3.10 以上
 obsidian-wiki ui                      # 開啟 http://127.0.0.1:3114/ui
 ```
 

@@ -483,18 +483,31 @@ def test_no_shipped_command_resolves_the_upstream_pypi_name() -> None:
     installs upstream over the fork, whatever the user was told they were getting —
     an upgrade, the server extra, the litellm extra, a repair. Found in the CLI's
     server-extra hint, the skills-dir error, the context-pack skill, two docs, the
-    brain host and the web UI after update_check and SECURITY.md were fixed.
-
-    The bare *first* install in README and docs (`pip install obsidian-wiki`) is
-    upstream's identity, kept until the owner decides otherwise — the READMEs'
-    install block, server extra included. Every upgrade form, every form with an
-    extra outside that block, and every command in code must name the fork.
-    `update_check.py` is not scanned: its docstring names the hazard."""
+    brain host and the web UI after update_check and SECURITY.md were fixed; the
+    bare first install in README and docs (the PyPI badge with it) was the last
+    of it, kept as upstream's identity until the owner chose the fork's address.
+    No exemption is left: every install or upgrade command the fork ships must
+    name the fork. `update_check.py` is not scanned: its docstring names the hazard."""
     offenders = []
     for path, text, is_code in _shipped_texts():
-        readme_install_block = path.parent == ROOT and path.name.startswith("README")
         for line_no, line in enumerate(text.splitlines(), 1):
-            if (_UPGRADE.search(line) or (not readme_install_block and _EXTRA.search(line))
-                    or (is_code and (_BARE.search(line) or _QUOTED_EXTRA.search(line)))):
+            if (_UPGRADE.search(line) or _EXTRA.search(line) or _BARE.search(line)
+                    or (is_code and _QUOTED_EXTRA.search(line))):
                 offenders.append(f"{path.relative_to(ROOT)}:{line_no}: {line.strip()[:120]}")
     assert offenders == [], "\n".join(offenders)
+
+
+def test_readme_install_commands_are_the_fork_requirement() -> None:
+    """README's "60 seconds" block, its uv/pipx sentence and the viewer's server
+    extra, in all three languages, plus the install docs, name the fork's address:
+    the requirement `install_spec` spells, so the CLI's own hints and the docs cannot
+    drift apart. The PyPI badge went with the PyPI install: it showed upstream's version."""
+    requirement = update_check.install_spec()
+    for name in ("README.md", "README_CN.md", "README_TW.md"):
+        readme = (ROOT / name).read_text(encoding="utf-8")
+        assert f"pip install '{requirement}'" in readme, name
+        assert f"pip install '{update_check.install_spec('server')}'" in readme, name
+        assert "img.shields.io/pypi/v/obsidian-wiki" not in readme, name
+        assert "img.shields.io/github/v/release/nizabushangtianne3/obsidian-wiki" in readme, name
+    for name in ("docs/installation.md", "docs/installation.zh-CN.md", "docs/python-api.md", "docs/cli.md"):
+        assert f"pip install '{requirement}'" in (ROOT / name).read_text(encoding="utf-8"), name

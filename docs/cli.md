@@ -3,7 +3,7 @@
 The `obsidian-wiki` Python package ships a CLI for setup, inspection, and the deterministic parts of the workflow — the things that don't need an LLM. Everything else is a [skill](skills.md) your agent runs.
 
 ```bash
-pip install obsidian-wiki
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 obsidian-wiki --help
 obsidian-wiki --version
 ```

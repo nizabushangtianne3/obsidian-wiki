@@ -3,7 +3,7 @@
 A vault can be used as agent memory by importing it, not just from the CLI.
 
 ```bash
-pip install obsidian-wiki
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 ```
 
 ```python

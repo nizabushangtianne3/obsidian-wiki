@@ -18,16 +18,18 @@
 
 ## 通过 pip、uv 或 pipx 安装（推荐）
 
+从这个仓库安装：PyPI 上的 `obsidian-wiki` 是上游构建，没有本 fork 的任何改动。
+
 ```bash
-pip install obsidian-wiki
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 obsidian-wiki setup --vault /path/to/your/digital/brain
 ```
 
 `uv` 和 `pipx` 同样可用——用你手边已有的：
 
 ```bash
-uv tool install obsidian-wiki     # 或：uv pip install obsidian-wiki
-pipx install obsidian-wiki
+uv tool install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'   # 或：uv pip install
+pipx install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 ```
 
 升级从 fork 的 tag 装：`pipx install --force git+https://github.com/nizabushangtianne3/obsidian-wiki@vX.Y.Z`（或同一地址用 `pip install --force-reinstall`）；对裸包名执行 `pipx upgrade` 会把上游的 PyPI 包盖到 fork 上。下一条 `obsidian-wiki` 命令会刷新 setup 已装进每个 agent 的 skill，新 skill 无需重跑 setup 就会出现（带 `--hook` 的调用——钩子自己的 `recall` 与 `sync`——不算：它们的输出被丢弃，刷新与升级提示留给用户看得见的命令）。fork 的 GitHub Releases 有新版本时，CLI 和 SessionStart hook 会打一行提示（最多每天查一次；设 `OBSIDIAN_WIKI_NO_UPDATE_CHECK=1` 关闭）。检出（`pip install -e` 的可编辑安装，或版本号带 `.dev`、`+g`、`+dev` 的源码构建）只提示「从自己的检出更新」——装正式版会把它覆盖掉；缺 server extra 时建议的也是 `pip install -e '<检出>[server]'`，而不是装一个发布版顶掉它。

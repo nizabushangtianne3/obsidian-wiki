@@ -5,7 +5,7 @@ Setup documentation has moved to **[docs/installation.md](docs/installation.md)*
 Quick version:
 
 ```bash
-pip install obsidian-wiki
+pip install 'obsidian-wiki @ git+https://github.com/nizabushangtianne3/obsidian-wiki@main'
 obsidian-wiki setup --vault /path/to/your/vault
 ```
 
