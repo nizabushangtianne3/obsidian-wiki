@@ -691,6 +691,7 @@ Runs are ranked by pass rate, then include recall, then fewest violations. `--mi
 `wiki-context-pack` compiles a task-scoped snapshot from existing Markdown.
 Notes do not need to be moved into wiki-generated folders or migrated to the
 full frontmatter schema. The command is read-only.
+`obsidian-wiki context` is an alias of `context-pack`.
 
 ```bash
 obsidian-wiki context-pack "authentication architecture" --budget 8000
@@ -1119,6 +1120,7 @@ Available for automation, scripting, and debugging. Skills call some of these in
 | `cache-update <vault> <source> [--key <pseudo-key>] [--pages <page>...]` | Record a source's SHA-256 in `.manifest.json` after ingest. The stored key is normalised to a portable form; `--key` sets it explicitly (`repo:`/`url:`/`agent:`) for sources outside the vault and `$HOME`. If `_raw/_archived/<basename>` exists, that is the stored key and the file that is hashed — even when you pass a staging `_raw/<name>.md` path |
 | `projects-check <vault> [--pretty]` | How far each `.manifest.json` `projects` entry has drifted from its checkout: `behind` (with a commit count), `current`, `unreachable` (the recorded sha no longer resolves or is no longer an ancestor — history was rewritten), `unsynced` (no `last_commit_synced` yet), `unavailable` (no usable checkout on this machine). Exits **2** when anything is `behind` or `unreachable`, so a scheduled run can branch on it; `unavailable`/`unsynced` exit 0, because an absent checkout is an absence of evidence, not a finding |
 | `cache-hash <path>` | Compute a file or directory hash (no manifest I/O) |
+| `raw-expire [--vault <vault>] [--apply] [--delete]` | List unpromoted `_raw/` notes whose bare-date `expires:` has passed — a note expires the day *after* its date, and notes without the key never expire. `--apply` moves them to `_raw/_expired/` (keeping their task subfolder), `--delete` removes them instead; notes already promoted or in `_raw/_archived/` are never swept. See [Expiry](configuration.md#expiry) |
 | `ast-extract <path>` | Extract classes, functions, and imports from code — no LLM, no API calls |
 | `code-understand --project <dir> [--backend auto\|builtin\|codegraph\|graphify] [--since <sha>] [--changed <file>...] [--max-symbols N] [--pretty]` | Emit a ranked code-understanding focus map (symbols + file:line citations) for a project; CodeGraph when available, then an existing Graphify `graphify-out/graph.json`, built-in AST + rg otherwise. `--backend` beats the resolved `CODE_UNDERSTANDING_*` config (env, then project `.env`, then global config). Used by wiki-update Step 3b. |
 

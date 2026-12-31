@@ -127,3 +127,25 @@ def test_the_scanner_catches_a_command_and_a_flag_that_do_not_exist(tmp_path: Pa
 
 def test_prose_and_root_flags_are_not_commands() -> None:
     assert drift("Commits are authored as `obsidian-wiki server`; see `obsidian-wiki --version`.") == []
+
+
+def test_every_subcommand_is_in_the_cli_reference() -> None:
+    """The reverse of the test above: the README calls docs/cli.md the reference
+    for "Every `obsidian-wiki` subcommand", and `raw-expire` was not in it (only
+    configuration.md had it). A command counts as documented under a heading, as
+    an `obsidian-wiki <name>` invocation, or as the first cell of a table row."""
+    parser = cli.build_parser()
+    names = [name for action in parser._actions if isinstance(getattr(action, "choices", None), dict) for name in action.choices]
+    assert len(names) >= 50, names
+    doc = (ROOT / "docs" / "cli.md").read_text(encoding="utf-8")
+
+    def documented(name: str) -> bool:
+        escaped = re.escape(name)
+        return bool(
+            re.search(rf"^#+\s.*\b{escaped}\b", doc, re.MULTILINE)
+            or re.search(rf"obsidian-wiki {escaped}\b(?![-\w])", doc)
+            or re.search(rf"^\| `{escaped}\b", doc, re.MULTILINE)
+        )
+
+    missing = [name for name in names if not documented(name)]
+    assert missing == [], f"registered but not in docs/cli.md: {missing}"
