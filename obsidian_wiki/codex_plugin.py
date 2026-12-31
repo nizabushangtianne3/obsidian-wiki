@@ -639,6 +639,36 @@ def staged_render(codex_home: Optional[Path] = None) -> Optional[dict]:
     return {"version": version, "path": str(root), "written": written}
 
 
+def stale_staged_render(codex_home: Optional[Path] = None) -> dict:
+    """Whether the render waiting in staging predates the installed package.
+
+    ``install`` writes a fresh render only when it runs. A package upgraded
+    afterwards leaves the older one staged, and the waiter then activates
+    that: on 01-01 a render staged at 02:33 — its setup skill still fetching
+    a hook from upstream — waited behind a package fixed at 06:45, and both
+    status commands showed the staged version without saying it was old.
+    Compared by mtime: the staged manifest against the package's newest
+    module (``package_written_at``). Nothing staged, or no installed package
+    to judge by, says nothing.
+    """
+    result: dict = {"stale": False, "rendered": None, "package_written": None, "detail": ""}
+    staged = staged_render(codex_home)
+    written = package_written_at(codex_home)
+    if not staged or written is None:
+        return result
+    try:
+        rendered = datetime.fromisoformat(str(staged["written"]))
+    except ValueError:
+        return result
+    result["rendered"], result["package_written"] = staged["written"], written.isoformat()
+    if rendered >= written:
+        return result
+    result["stale"] = True
+    result["detail"] = (f"the staged render v{staged['version']} ({rendered:%m-%d %H:%M}) predates the installed "
+                        f"package (written {written:%m-%d %H:%M}); the waiter would activate the older copy")
+    return result
+
+
 def pinned_entries(codex_home: Optional[Path] = None) -> dict[str, int]:
     """Installed cache entries a process holds as its working directory, with the error.
 
@@ -1091,6 +1121,10 @@ def doctor_checks(codex_home: Optional[Path] = None, vault: Optional[Path] = Non
                         "activates by itself")
         hints.append("re-armed at the next session start, or run: obsidian-wiki codex-plugin install "
                      "--vault <path> --trust-hooks --when-codex-exits")
+    staged_stale = state.get("staged_stale") or {}
+    if staged_stale.get("stale"):
+        problems.append(str(staged_stale["detail"]))
+        hints.append("re-stage the current package: obsidian-wiki codex-plugin install --vault <path> --trust-hooks")
 
     entry = str(running.get("entry") or "")
     if problems:
@@ -1534,6 +1568,7 @@ def status(codex_home: Optional[Path] = None) -> dict:
         "running": running_codex(home),
         "mcp": stale_mcp(home),
         "staged": staged_render(home),
+        "staged_stale": stale_staged_render(home),
         "pending": record if record and record.get("state") in ("waiting", "installing") else None,
         "activation": record if record and record.get("state") not in ("waiting", "installing") else None,
     }

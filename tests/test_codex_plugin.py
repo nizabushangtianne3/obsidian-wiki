@@ -1493,3 +1493,35 @@ def test_doctor_command_carries_the_plugin_lines(home: Path, monkeypatch, tmp_pa
     assert line in report["checks"]
     assert seen == [{"vault": vault}]
     assert cli._doctor_status(report["checks"]) in {"warn", "fail"}
+
+
+def test_a_staged_render_older_than_the_package_is_named(home: Path, fake_install, monkeypatch) -> None:
+    """`install` re-stages only when it runs. A package upgraded after a render
+    was staged leaves the older copy waiting, and the waiter would activate it:
+    on 01-01 the 02:33 render — its setup skill still fetching a hook from
+    upstream — sat behind a package fixed at 06:45, and both status commands
+    showed the staged version without saying it was old. Compared by mtime."""
+    _install(home)
+    _enabled(home)
+    _quiet(monkeypatch, _running(pids=()), _server(pids=()))
+    manifest = cp.staging_root(home) / "render" / cp.MANIFEST_DIR / "plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"version": "1.0.0+render.old"}), encoding="utf-8")
+    written = datetime(2027, 1, 1, 6, 45).astimezone()
+    monkeypatch.setattr(cp, "package_written_at", lambda *_args, **_kwargs: written)
+    old = written - timedelta(hours=4)
+    os.utime(manifest, (old.timestamp(), old.timestamp()))
+
+    stale = cp.stale_staged_render(home)
+    assert stale["stale"] is True and "predates the installed package" in stale["detail"]
+    assert cp.status(home)["staged_stale"]["stale"] is True
+    checks = {check["name"]: check for check in cp.doctor_checks(home, vault=None)}
+    assert checks["codex-plugin"]["status"] == "warn"
+    assert "predates the installed package" in checks["codex-plugin"]["detail"]
+    assert "codex-plugin install" in checks["codex-plugin"]["hint"]
+
+    # Re-staged after the upgrade: nothing said. Nothing to judge by: nothing said.
+    os.utime(manifest, ((written + timedelta(minutes=1)).timestamp(),) * 2)
+    assert cp.stale_staged_render(home)["stale"] is False
+    monkeypatch.setattr(cp, "package_written_at", lambda *_args, **_kwargs: None)
+    assert cp.stale_staged_render(home) == {"stale": False, "rendered": None, "package_written": None, "detail": ""}

@@ -4528,6 +4528,13 @@ def cmd_codex_hooks(args: argparse.Namespace) -> int:
                 lines.append(f"{'ok ' if healthy else '-- '}{entry.event:16} {entry.name:10} {detail}")
             if stale_server.get("stale"):
                 lines.append(f"-- {'MCP':16} {'stale':10} {stale_server['detail']}")
+            # A render staged before the last upgrade would, once Codex quits,
+            # replace the package with its own older copy: the hooks that come
+            # back would be the ones that were fixed since.
+            staged_stale = codex_plugin.stale_staged_render()
+            if staged_stale.get("stale"):
+                lines.append(f"-- {'STAGED':16} {'stale':10} {staged_stale['detail']}")
+                lines.append("     fix: rerun: obsidian-wiki codex-plugin install --vault <path> --trust-hooks")
             if stale:
                 lines.append(f"     fix: {open_codex['detail']}. Quit and reopen Codex; an install cannot fix it")
             else:
@@ -4695,6 +4702,11 @@ def cmd_codex_plugin(args: argparse.Namespace) -> int:
                 lines.append(f"  staged:   v{staged['version']} ({_clock(staged['written'])}), waiting in "
                              f"{staged['path']} — the marketplace keeps v{outcome['version'] or '(none)'} "
                              "until Codex has quit")
+            staged_stale = outcome.get("staged_stale") or {}
+            if staged_stale.get("stale"):
+                lines.append(f"  -- STAGED  {staged_stale['detail']}")
+                lines.append("     fix: rerun: obsidian-wiki codex-plugin install --vault <path> --trust-hooks "
+                             "(it re-stages the current package)")
             pending = outcome.get("pending")
             if pending:
                 who = f"pid {pending['pid']}" if pending.get("pid") else "starting"
