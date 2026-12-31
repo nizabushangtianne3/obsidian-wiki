@@ -30,6 +30,10 @@ TIMEOUT = 2.0
 # `.dev4`, `.dev4+gabc1234`, `+gabc1234`, `+dev`: built from a source checkout
 # at a commit no release names.
 SOURCE_BUILD = re.compile(r"\.dev\d+|\+g[0-9a-f]{7,}|\+dev")
+# Upstream's calendar line, which this fork left for `1.x`. An install built
+# before the switch still reports one (`2026.12.6.dev317+g...`), and as plain
+# numbers 2026 beats 1 — so it would never hear of a fork release.
+CALENDAR_LINE = re.compile(r"^20\d\d\.\d")
 # The wheel on PyPI is upstream's; the fork's wheel is the tag's source.
 UPGRADE_HINT = (
     f"pipx install --force git+{FORK_URL}@v{{latest}}  "
@@ -38,15 +42,18 @@ UPGRADE_HINT = (
 
 
 def _key(version: str) -> tuple:
-    """Order release versions; a dev/pre build sorts below its release.
+    """Order release versions; a dev/pre build sorts below its release, and the
+    calendar line this fork left sorts below every `1.x` version.
 
-    ``2026.11.4.dev4+gabc`` -> ((2026, 11, 4), 0), ``2026.11.4`` -> ((2026, 11, 4), 1).
+    ``2026.11.4.dev4+gabc`` -> (0, (2026, 11, 4), 0), ``2026.11.4`` -> (0, (2026, 11, 4), 1),
+    ``1.0.0`` -> (1, (1, 0, 0), 1).
     """
     m = re.match(r"(\d+(?:\.\d+)*)(.*)", version.strip())
     if not m:
-        return ((), 0)
+        return (1, (), 0)
     release = tuple(int(p) for p in m.group(1).split("."))
-    return (release, 0 if m.group(2).lstrip(".+") else 1)
+    line = 0 if CALENDAR_LINE.match(version.strip()) else 1
+    return (line, release, 0 if m.group(2).lstrip(".+") else 1)
 
 
 def is_newer(latest: str, current: str) -> bool:

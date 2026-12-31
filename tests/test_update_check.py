@@ -20,11 +20,27 @@ from obsidian_wiki import update_check
         ("2026.11.4", "2026.11.4", False),
         ("2026.12.0", "2026.11.10", True),  # numeric, not string, comparison
         ("1.1.0", "1.0.9", True),  # 1.0.9 rolls into 1.1.0
+        ("1.0.0", "2026.12.6.dev317+g1a2b3c4", True),  # built before the fork left the calendar line
+        ("1.0.0", "2026.12.6", True),  # the calendar line is behind 1.x even without a dev marker
+        ("2026.12.6", "1.0.0", False),  # and never the other way round
         ("", "2026.11.4", False),
     ],
 )
 def test_is_newer(latest: str, current: str, expected: bool) -> None:
     assert update_check.is_newer(latest, current) is expected
+
+
+def test_an_install_from_before_the_version_line_switch_hears_of_the_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Mac that still reports `2026.12.6.dev317+g...` was built from the
+    fork before it moved to `1.x`. 2026 sorts above 1 as numbers, so it was
+    never told `1.0.0` is out; the notice is the source-build one, as for any
+    `.dev` build."""
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr(update_check, "_fetch_latest", lambda: "1.0.0")
+    line = update_check.notice("2026.12.6.dev317+g1a2b3c4", tmp_path / "c.json")
+    assert "1.0.0 is released" in line and "source build (2026.12.6.dev317+g1a2b3c4)" in line, line
+    assert "Upgrade:" not in line and "git+" not in line, line
 
 
 def test_latest_version_caches_for_a_day_and_survives_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,17 +78,18 @@ def test_notice_respects_opt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_notice_never_sends_a_source_build_to_pypi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A `.dev`/`+g` version was built from a checkout. A release install would
     put the release over it — and over whatever the checkout carries that the
-    release does not — so the notice names the checkout, not the install command."""
+    release does not — so the notice names the checkout, not the install command.
+    The release is on the fork's `1.x` line, the only line its releases have."""
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("OBSIDIAN_WIKI_NO_UPDATE_CHECK", raising=False)  # off for the whole suite
-    monkeypatch.setattr(update_check, "_fetch_latest", lambda: "2099.1.1")
+    monkeypatch.setattr(update_check, "_fetch_latest", lambda: "1.99.1")
     cache = tmp_path / "c.json"
     for current in ("2099.1.0.dev7+g0abc123", "2099.1.0+g0abc123", "0.1.dev477+gc583f0833", "1.0.0+dev"):
         line = update_check.notice(current, cache)
-        assert "2099.1.1 is released" in line and "source build" in line, line
+        assert "1.99.1 is released" in line and "source build" in line, line
         assert "Upgrade:" not in line and "git+" not in line, line
-    release = update_check.notice("2099.1.0", cache)
-    assert "Upgrade: pipx install --force git+" in release and "@v2099.1.1" in release, release
+    release = update_check.notice("1.99.0", cache)
+    assert "Upgrade: pipx install --force git+" in release and "@v1.99.1" in release, release
 
 
 def test_a_fork_release_is_never_pointed_at_pypi(
