@@ -2146,7 +2146,7 @@ wheels = [
 
 [[package]]
 name = "obsidian-wiki"
-version = "1.0.0"
+version = "1.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },

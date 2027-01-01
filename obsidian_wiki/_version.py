@@ -8,7 +8,7 @@ command, and ``update_check`` pulls in ``urllib`` (measured 77 ms). This module
 imports nothing.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 REPO = "nizabushangtianne3/obsidian-wiki"
 FORK_URL = f"https://github.com/{REPO}"

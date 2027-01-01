@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "obsidian-wiki"
-version = "1.0.0"
+version = "1.0.1"
 description = "A skill-based framework for building and maintaining an AI-maintained Obsidian knowledge base (Karpathy's LLM Wiki pattern) across any AI coding agent."
 readme = "README.md"
 requires-python = ">=3.9"
