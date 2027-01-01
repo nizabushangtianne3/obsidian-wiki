@@ -54,12 +54,13 @@ Versions start at `1.0.0` and carry at 9: `1.0.8 -> 1.0.9 -> 1.1.0`, and
 `1.9.9 -> 2.0.0`. There is no `1.0.10`.
 
 1. Run `python scripts/bump_version.py`. It updates `pyproject.toml`,
-   `.claude-plugin/plugin.json`, `server.json`, and `obsidian_wiki/_version.py`
-   together, then verifies they agree.
+   `.claude-plugin/plugin.json`, `server.json`, `obsidian_wiki/_version.py`, and
+   the root entry of `uv.lock` (a checkout without a lock is skipped) together,
+   then verifies they agree.
 2. Commit the version bump.
 3. Tag and push it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-`python scripts/bump_version.py --check` verifies the four version sources
+`python scripts/bump_version.py --check` verifies the five version sources
 without changing anything; `--dry-run` prints the next version. A minor or
 patch above 9 (`1.0.10`) is refused: the policy has no such version.
 

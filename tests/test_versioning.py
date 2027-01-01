@@ -91,6 +91,20 @@ def test_security_policy_known_alerts_name_versions_the_lock_still_carries() -> 
         ), (package, version)
 
 
+def test_contributing_release_steps_name_every_version_source() -> None:
+    """contributing.md lists the files `bump_version.py` updates. `uv.lock` was
+    added to the script after the list was written and the list stayed at four:
+    the doc must name every `ROOT / ...` source the script declares."""
+    script = (ROOT / "scripts" / "bump_version.py").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "contributing.md").read_text(encoding="utf-8")
+    section = doc.split("## Releases", 1)[1].split("\n## ", 1)[0]
+    sources = re.findall(r'^\w+ = ROOT / (.+)$', script, re.MULTILINE)
+    assert len(sources) >= 5, sources
+    for source in sources:
+        file_name = re.findall(r'"([^"]+)"', source)[-1]
+        assert file_name in section, (file_name, source)
+
+
 def test_bump_script_check_and_dry_run() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     version = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE).group(1)
