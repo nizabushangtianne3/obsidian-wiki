@@ -17,5 +17,6 @@ Everything beyond the [README](../README.md) landing page ([繁體中文](../REA
 | [Browser Extension](browser-extension.md) | Capture pages into the vault, and fill web forms from it |
 | [Deployment](deployment.md) | Self-host a vault (Docker or `obsidian-wiki serve`) that agents reach over MCP or REST, with TLS, a read-only key and git sync |
 | [Contributing](contributing.md) | Adding skills, keeping the two READMEs in sync |
+| [Release notes](releases/) | One file per tag, the hand-written part of each GitHub Release |
 
 New here? Read [Installation](installation.md), then [Skills Reference](skills.md).

@@ -57,8 +57,13 @@ Versions start at `1.0.0` and carry at 9: `1.0.8 -> 1.0.9 -> 1.1.0`, and
    `.claude-plugin/plugin.json`, `server.json`, `obsidian_wiki/_version.py`, and
    the root entry of `uv.lock` (a checkout without a lock is skipped) together,
    then verifies they agree.
-2. Commit the version bump.
-3. Tag and push it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+2. Write `docs/releases/vX.Y.Z.md`: what changed since the previous tag, and
+   how to upgrade. It becomes the Release's notes, in front of GitHub's
+   generated ones. This repository is pushed to directly, so the generated
+   notes list no pull requests and are only a compare link; without the file
+   that one line is the whole Release.
+3. Commit the version bump and the notes.
+4. Tag and push it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 `python scripts/bump_version.py --check` verifies the five version sources
 without changing anything; `--dry-run` prints the next version. A minor or

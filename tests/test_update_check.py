@@ -483,7 +483,8 @@ def test_an_editable_install_is_not_sent_to_a_release(tmp_path: Path, monkeypatc
 
 def _shipped_texts():
     """(path, text, is_code) for everything that can tell a user what to run."""
-    docs = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("skills/*/SKILL.md")]
+    docs = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("docs/releases/*.md"),
+            *ROOT.glob("skills/*/SKILL.md")]
     code = [
         *(p for p in (ROOT / "obsidian_wiki").rglob("*.py") if p.name != "update_check.py"),
         *(ROOT / "obsidian_wiki/webui/assets").glob("*.js"),  # the committed bundle

@@ -148,3 +148,33 @@ def test_deployment_pin_matches_the_image_tag_scheme() -> None:
     pin = re.search(r"WIKI_VERSION=(\S+?)`", (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8"))
     assert pin, "deployment.md must show how to pin an image"
     assert pin.group(1).startswith("v") is not ("type=semver" in docker), pin.group(1)
+
+
+def test_every_release_has_its_notes_file_and_the_workflow_prepends_it() -> None:
+    """`docs/releases/vX.Y.Z.md` is the Release's hand-written part: publish.yml
+    passes it to `gh release create --notes-file` next to `--generate-notes`,
+    and GitHub puts the file in front of the generated notes. This fork takes
+    direct pushes, so the generated notes list no pull requests and are one
+    compare link — v1.0.0's Release had to be written by hand through the API
+    after the tag ran. The version pyproject declares must already have its
+    file: the workflow's tag check requires tag == pyproject, so a tag can only
+    reach the Release step with its notes in the tagged commit. And the file
+    is only found if the release job checks the directory out, by the exact
+    name the job looks up (`${TAG}.md`, a `vX.Y.Z` under the carry-at-9 rule)."""
+    workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    job = workflow.split("\n  release:", 1)[1].split("\n  publish:", 1)[0]
+    assert "sparse-checkout: docs/releases" in job
+    assert "TAG: ${{ github.ref_name }}" in job
+    assert "--notes-file" in job and "--generate-notes" in job
+    assert "docs/releases/${TAG}.md" in job
+    section = (ROOT / "docs" / "contributing.md").read_text(encoding="utf-8").split("## Releases", 1)[1]
+    assert "docs/releases/vX.Y.Z.md" in section
+
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    version = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE).group(1)
+    files = sorted(path.name for path in (ROOT / "docs" / "releases").iterdir())
+    assert files, "docs/releases/ holds no notes"
+    for name in files:
+        assert name.startswith("v") and name.endswith(".md"), name
+        parse_version(name[1:-3])
+    assert f"v{version}.md" in files, files
