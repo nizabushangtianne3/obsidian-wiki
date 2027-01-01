@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -136,6 +137,53 @@ def test_bump_script_refuses_a_version_that_skips_the_carry() -> None:
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
         assert result.returncode == 1, result
         assert "1.0.10" in result.stderr and "Traceback" not in result.stderr, result
+
+
+def test_bump_rewrites_only_the_version_strings(tmp_path, monkeypatch) -> None:
+    """A bump touches the version strings and nothing else. The setters used to
+    `json.dumps` plugin.json and server.json whole — every compact object
+    exploded onto its own lines, 35 changed lines for three version strings —
+    and wrote in text mode, which on Windows turned every LF into CRLF
+    (`_version.py` ships in the wheel). The five sources are copied into a
+    temp tree — pyproject with CRLF, as a Windows checkout can have it —
+    bumped there, and compared line by line."""
+    spec = importlib.util.spec_from_file_location(
+        "_bump_version_under_test", ROOT / "scripts" / "bump_version.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sources = [
+        ("pyproject.toml", "PYPROJECT"),
+        (".claude-plugin/plugin.json", "PLUGIN"),
+        ("server.json", "SERVER"),
+        ("obsidian_wiki/_version.py", "VERSION_PY"),
+        ("uv.lock", "UV_LOCK"),
+    ]
+    old = module._pyproject_version()
+    new = next_version(old)
+    for relative, attribute in sources:
+        copy = tmp_path / relative
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        data = (ROOT / relative).read_bytes()
+        if relative == "pyproject.toml":
+            data = data.replace(b"\n", b"\r\n")
+        copy.write_bytes(data)
+        monkeypatch.setattr(module, attribute, copy)
+    before = {relative: (tmp_path / relative).read_bytes() for relative, _ in sources}
+
+    assert module.main(["--version", new]) == 0
+
+    for relative, _ in sources:
+        after = (tmp_path / relative).read_bytes()
+        old_lines = before[relative].splitlines(keepends=True)
+        new_lines = after.splitlines(keepends=True)
+        assert len(old_lines) == len(new_lines), relative
+        changed = [(was, now) for was, now in zip(old_lines, new_lines) if was != now]
+        assert len(changed) == (2 if relative == "server.json" else 1), (relative, len(changed))
+        for was, now in changed:
+            assert now == was.replace(old.encode(), new.encode()), (relative, was, now)
+        assert after.count(b"\r\n") == before[relative].count(b"\r\n"), relative
+    assert b"\r\n" in (tmp_path / "pyproject.toml").read_bytes()
 
 
 def test_deployment_pin_matches_the_image_tag_scheme() -> None:

@@ -17,6 +17,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,17 +48,26 @@ def _pyproject_version() -> str:
     return match.group(1)
 
 
+def _rewrite(
+    path: Path, pattern: str, replacement: Callable[[re.Match[str]], str], expected: int, what: str
+) -> None:
+    """Replace exactly `expected` matches, in place, as bytes.
+
+    Nothing else in the file changes — not a byte, not a line ending. The
+    setters used to `json.dumps` plugin.json and server.json whole: every
+    compact object exploded onto its own lines, 35 changed lines for three
+    version strings. They wrote in text mode too, which on Windows turned
+    every LF into CRLF — and `_version.py` ships in the wheel.
+    """
+    text = path.read_bytes().decode("utf-8")
+    text, count = re.subn(pattern, replacement, text, flags=re.MULTILINE)
+    if count != expected:
+        raise SystemExit(f"expected {expected} {what} in {path.name}, found {count}")
+    path.write_bytes(text.encode("utf-8"))
+
+
 def _set_pyproject(version: str) -> None:
-    text, count = re.subn(
-        r'^version = "[^"]+"$',
-        f'version = "{version}"',
-        PYPROJECT.read_text(encoding="utf-8"),
-        count=1,
-        flags=re.MULTILINE,
-    )
-    if count != 1:
-        raise SystemExit(f"could not replace the version in {PYPROJECT}")
-    PYPROJECT.write_text(text, encoding="utf-8")
+    _rewrite(PYPROJECT, r'^version = "[^"]+"', lambda _: f'version = "{version}"', 1, "version")
 
 
 def _plugin_version() -> str:
@@ -65,9 +75,7 @@ def _plugin_version() -> str:
 
 
 def _set_plugin(version: str) -> None:
-    data = json.loads(PLUGIN.read_text(encoding="utf-8"))
-    data["version"] = version
-    PLUGIN.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _rewrite(PLUGIN, r'^  "version": "[^"]+"', lambda _: f'  "version": "{version}"', 1, "version")
 
 
 def _server_versions() -> dict[str, str]:
@@ -89,13 +97,16 @@ def _server_versions() -> dict[str, str]:
 
 def _set_server(version: str) -> None:
     data = json.loads(SERVER.read_text(encoding="utf-8"))
-    data["version"] = version
+    _rewrite(SERVER, r'^  "version": "[^"]+"', lambda _: f'  "version": "{version}"', 1, "version")
     for package in data["packages"]:
         if package["registryType"] == "pypi":
-            package["version"] = version
+            # The top-level line above is already at the new version, so an
+            # occurrence of the package's own version is its line.
+            old = re.escape(package["version"])
+            _rewrite(SERVER, f'"version": "{old}"', lambda _: f'"version": "{version}"', 1, "pypi package version")
         elif package["registryType"] == "oci":
-            package["identifier"] = f"{OCI_IMAGE}:v{version}"
-    SERVER.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            identifier = re.escape(package["identifier"])
+            _rewrite(SERVER, identifier, lambda _: f"{OCI_IMAGE}:v{version}", 1, "oci package identifier")
 
 
 def _source_version() -> str:
@@ -110,16 +121,7 @@ def _source_version() -> str:
 
 
 def _set_source(version: str) -> None:
-    text, count = re.subn(
-        r'^__version__ = "[^"]+"$',
-        f'__version__ = "{version}"',
-        VERSION_PY.read_text(encoding="utf-8"),
-        count=1,
-        flags=re.MULTILINE,
-    )
-    if count != 1:
-        raise SystemExit(f"could not replace __version__ in {VERSION_PY}")
-    VERSION_PY.write_text(text, encoding="utf-8")
+    _rewrite(VERSION_PY, r'^__version__ = "[^"]+"', lambda _: f'__version__ = "{version}"', 1, "__version__")
 
 
 def _lock_version() -> str:
@@ -130,10 +132,7 @@ def _lock_version() -> str:
 
 
 def _set_lock(version: str) -> None:
-    text, count = LOCK_ROOT.subn(lambda m: f"{m.group(1)}{version}{m.group(3)}", UV_LOCK.read_text(encoding="utf-8"))
-    if count != 1:
-        raise SystemExit(f"could not replace the root version in {UV_LOCK}")
-    UV_LOCK.write_text(text, encoding="utf-8")
+    _rewrite(UV_LOCK, LOCK_ROOT.pattern, lambda m: f"{m.group(1)}{version}{m.group(3)}", 1, "root package version")
 
 
 def check(expected: str | None = None) -> int:
